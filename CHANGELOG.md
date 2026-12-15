@@ -3,6 +3,14 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## Unreleased (next = 1.3)
+
+## 1.2 (stamp 202612160231)
+- "me know" phrase only after let/tell/give... (no "call you me know").
+- Recent-typing boost made gentler (bench top-1 was down 1.2 pts in 1.1): at most one recent word, placed second; needs stronger recency evidence; no "the X" phrase after a/that/about/with.
+- iPhone: recent-topic words and phrases (parity with Mac); stale suggestion results dropped; "the office now" / "the office now." no longer both shown; version pill kept on an empty field.
+- Android: recent-topic word (one, placed second) from what he typed in the last 3 days.
+
 ## 1.1 (stamp 202612160043)
 - Short version numbers (1.N) on Mac, iPhone and Android; stamp kept internally.
 - Mac bug fix: typing in the Grok Bot app (and ChatGPT / Claude) was never learned. Only code editors and terminals are excluded now.

@@ -1106,6 +1106,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 var ctxSeen = Set(ctxPicks.map { $0.lowercased() })
                 primaryPool = ctxPicks + primaryPool.filter { ctxSeen.insert($0.lowercased()).inserted }
             }
+            // 1.2: what he typed in the last 3 days (any app): topic words first on a 2+ letter prefix, "the Play store" after to/the.
+            let topic = store.recentTopic(prefix: prefix, previousWord: prevWord)
+            if !topic.words.isEmpty {
+                var tSeen = Set<String>()
+                primaryPool = (topic.words.map { matchCase($0) } + primaryPool).filter { tSeen.insert($0.lowercased()).inserted }
+            }
             var uniqueWords = Array((primaryPool + extraFallback).filter { !echoesPrev($0) }.prefix(12))
             // Mid-word: only words that complete the typed letters (or the correction of a typo); no
             // look-alikes such as "which" for "quicly", and never a misspelled word.
@@ -1164,13 +1170,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 let rest = uniquePhrases.filter { !ownSet.contains($0.lowercased()) && !recalled.contains($0) }
                     .compactMap { store.naturalPrefix($0) }
                 var seenP = Set<String>()
-                var merged = (recalled + historyOwn + extPhrases + rest).filter { seenP.insert($0.lowercased()).inserted }
+                func pkey(_ x: String) -> String { x.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) }
+                var merged = (recalled + topic.phrases + historyOwn + extPhrases + rest).filter { seenP.insert(pkey($0)).inserted }
                 merged = merged.filter { p in !merged.contains { q in q.count > p.count && q.lowercased().hasPrefix(p.lowercased() + " ") } }
                 uniquePhrases = merged
             }
             let shownPhrases = uniquePhrases
+            if Task.isCancelled { return }
             await MainActor.run {
-                self?.updateCandidateBar(words: uniqueWords, phrases: shownPhrases)
+                // v1.2: drop a stale result (the text changed while this one was computed).
+                guard let me = self, me.lastSentenceContext == sentence, me.lastWordPrefix == prefix else { return }
+                me.updateCandidateBar(words: uniqueWords, phrases: shownPhrases)
             }
 
             #if canImport(FoundationModels)

@@ -1476,6 +1476,31 @@ class PersonalHistoryStore private constructor(context: Context) :
         return rows.take(limit)
     }
 
+    /** v1.2 (parity with Swift recentTopic): uncommon words he typed in the last 3 days, weighted by recency, that complete the prefix. */
+    fun recentTopicWords(prefix: String, limit: Int = 1): List<String> {
+        val lp = prefix.lowercase()
+        if (lp.length < 2) return emptyList()
+        val now = System.currentTimeMillis() / 1000.0
+        val single = HashMap<String, Pair<String, Double>>()
+        readableDatabase.rawQuery(
+            "SELECT sentence, last_used FROM style_sentences WHERE last_used > ? ORDER BY last_used DESC LIMIT 400;",
+            arrayOf((now - 3 * 86400).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val hours = maxOf(0.0, (now - c.getDouble(1)) / 3600.0)
+                val w = 1 + 6 * Math.pow(0.5, hours / 12)
+                for (tok in ctxTokens(c.getString(0))) {
+                    val l = tok.lowercase()
+                    if (l.length < 3 || !l.all { it.isLetter() || it == '\'' }) continue
+                    if (commonEnglishWordSet.contains(l) || (typoCorrector.rank(l) ?: Int.MAX_VALUE) < 1500) continue
+                    if (!l.startsWith(lp) || l == lp) continue
+                    val e = single[l]; single[l] = Pair(e?.first ?: tok, (e?.second ?: 0.0) + w)
+                }
+            }
+        }
+        return single.values.filter { it.second >= 5 }.sortedByDescending { it.second }.take(limit).map { it.first }
+    }
+
     /** Full-sentence recall: the whole sentence typed before, verbatim, when the typed start (2+ words) matches. Device-only. */
     fun recalledSentence(typed: String): String? {
         val t = typed.trim()

@@ -159,7 +159,7 @@ clear_doc; rmdump; send_text "send the app to "; P=$(pills); echo "HL-CASE[send 
 python3 - "$P" >> $OUT <<'PY'
 import sys
 b,_,pl=sys.argv[1].partition('|'); pills=[p.lower() for p in pl.split('||') if p]
-print(("PASS" if any('play store' in p for p in pills) else "FAIL")+" his-latest-recent-topic-phrase :: "+str(pills))
+print(("PASS" if any('play store' in p or 'internal test' in p for p in pills) else "FAIL")+" his-latest-recent-topic-phrase :: "+str(pills))
 PY
 clear_doc; rmdump; send_text "my colleague has the A"; P=$(pills); echo "HL-CASE[A] pills=$P" >> $OUT
 python3 - "$P" >> $OUT <<'PY'

@@ -825,7 +825,11 @@ class AIKeyboardService : InputMethodService() {
                     else -> lw.startsWith(lp) && store.isPresentableWord(lw)
                 }
             }
-            val uniqueWords = (ctxPicks.map(::matchCase) + ownPicks.map(::matchCase) + guessed + fitWords)
+            val topicPicks = if (isSecureField()) emptyList() else store.recentTopicWords(prefix, 1).map(::matchCase)
+            val baseWords = (ctxPicks.map(::matchCase) + ownPicks.map(::matchCase) + guessed + fitWords)
+            // v1.2: one word from what he typed recently goes second, after the top pick.
+            val withTopic = if (topicPicks.isEmpty()) baseWords else baseWords.take(1) + topicPicks + baseWords.drop(1)
+            val uniqueWords = withTopic
                 .filter { store.isShowablePill(it, prefix) }
                 .filter { seen.add(it.lowercase()) }
                 .take(12)

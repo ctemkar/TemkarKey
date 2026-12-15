@@ -149,6 +149,16 @@ import XCTest
       sfClear(); typeStr("zzq"); usleep(2_000_000); r = rows()
       check("search-nomatch-falls-back", !r.words.isEmpty && !r.words.contains("Grab"), "words=\(r.words)")
       sfClear()
+            // his-latest: what he typed a moment ago drives the next suggestions (normal field)
+      tf.tap(); sleep(1); clear()
+      typeStr("My colleague uploaded the APK to the internal test on the Play store"); submit()
+      clear(); typeStr("send the app to "); usleep(2_500_000); r = rows()
+      check("his-latest-recent-topic-phrase", (r.phrases + r.words).contains { $0.lowercased().contains("play store") || $0.lowercased().contains("internal test") }, "words=\(r.words) phrases=\(r.phrases)")
+      clear(); typeStr("by the "); usleep(2_500_000); r = rows()
+      check("his-latest-by-the-way", r.words.prefix(3).contains { $0.lowercased() == "way" }, "words=\(r.words)")
+      clear(); typeStr("and it "); usleep(2_500_000); r = rows()
+      check("his-latest-and-it-worked", r.words.prefix(3).contains { $0.lowercased() == "worked" }, "words=\(r.words)")
+      clear()
       log("E2E-SUMMARY fails=\(fails) stamp=search")
       return
     }

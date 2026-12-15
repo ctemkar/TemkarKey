@@ -100,3 +100,12 @@ Debug logs: Android/iOS no longer log suggestion contents (counts only). Android
 - App suggestions in search boxes (Mac Spotlight/Raycast/Alfred/Launchpad, iOS search fields, Android launcher/search fields).
 - Bench (r12j, before app/topic work): top1 54.7%, top3 71.4%, keys-saved 58.0%, phrase-accepts 22 (was 54.5/71.3/58.5/33).
 - iOS sim e2e: test_e2e 39 PASS / 0 FAIL; test_search 8/8 PASS. Android search e2e 7/7 PASS (in-app search field). iPhone: v1.1 installed and checked with devicectl. Mac: v1.1 candidate staged; the watcher will promote it after the Mac e2e passes (needs idle).
+
+
+## R14 — v1.2 (stamp 202612160231), Dec 16 2026 03:10 (UTC+7)
+- Bench: r12j 54.7/71.4/58.0 -> r13a (1.1 recency) 53.5/70.7/57.4 -> r13b (1.2 gentler) 54.4/71.1/57.7 (top1/top3/keys-saved).
+- his-latest replay letters saved: 86 (before) -> 90 (1.1) -> 91/135 (1.2). Per sentence: By the way...Google store 12 (way/the 0); And it worked 2 (worked 0); Based on what you used 8; Instead of giving such a big number? 13; I hope you are continuing the tests 9 (you/are/the 0; continuing needs 5).
+- iOS sim: test_e2e 39/39 PASS (simfull28); test_search incl. his-latest PASS (search7). simfull27 had found the version pill pushed off an empty field by a stale result + duplicate "the office now."; fixed.
+- iPhone: v1.2 202612160231 installed (devicectl confirmed 03:09).
+- Android 1.2 APK: search e2e fails=0, r8 ANDROID-SUMMARY fails=0, label "TemkarKey v1.2".
+- Mac: v1.2 candidate staged; watcher waits for unlocked + idle and no sim test running. IME still 1915 until then.

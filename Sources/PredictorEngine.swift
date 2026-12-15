@@ -255,7 +255,7 @@ final class PredictorEngine: @unchecked Sendable {
             // 1.2: topic words he typed in the last 3 days (any app) come first when completing a prefix.
             let topic = self.store.recentTopic(prefix: prefix, previousWord: effectivePrevWord)
             if !topic.words.isEmpty {
-                let at = (wordMatches.first?.lowercased() == prefix.lowercased() && !prefix.isEmpty) ? 1 : 0
+                let at = min(1, wordMatches.count)   // the top pick stays; his recent topic word comes right after it
                 wordMatches = self.deduplicate(Array(wordMatches.prefix(at)) + topic.words + Array(wordMatches.dropFirst(at)))
             }
             // Phrases must fit the sentence: none while a word is half typed (no "The pills still

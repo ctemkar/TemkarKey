@@ -1992,12 +1992,12 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
             defer { sqlite3_finalize(stmt) }
             var recentRows: [String] = []
-            let recentCut = Date().timeIntervalSince1970 - 3 * 86400
+            let recentCut = Date().timeIntervalSince1970 - 6 * 3600
             while sqlite3_step(stmt) == SQLITE_ROW {
                 guard let c = sqlite3_column_text(stmt, 0) else { continue }
                 let w = String(cString: c)
                 let lastUsed = prefix.isEmpty ? 0 : sqlite3_column_double(stmt, 2)
-                if prefix.count >= 2, recentRows.count < 2, lastUsed > recentCut {
+                if prefix.count >= 2, recentRows.count < 1, lastUsed > recentCut {
                     // A word he typed in the last 3 days (any app) is a current topic word: it goes first, whatever its count.
                     let lw = w.lowercased()
                     if !(Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500) { recentRows.append(w); continue }
@@ -2011,7 +2011,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 }
                 rows.append(w)
             }
-            rows = recentRows + rows
+            rows = rows.isEmpty ? recentRows : [rows[0]] + recentRows + rows.dropFirst()   // top pick stays, his recent word comes second
             return Array(rows.prefix(limit))
         }
     }
@@ -2189,7 +2189,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 if brk { low.append("|"); d.append("|") }   // clause boundary marker: no n-gram spans it
             }
             let days = max(0, (now - t) / 86400)
-            return (low, d, Double(min(n, 5)) * (1 + 2 / (1 + days) + 6 * pow(0.5, days * 2)))
+            return (low, d, Double(min(n, 5)) * (1 + 2 / (1 + days) + 3 * pow(0.5, days * 4)))
         }
         var pos: [String: [(Int, Int)]] = [:]
         var bigrams = Set<String>(), trigrams = Set<String>()
@@ -2285,6 +2285,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let hadBreak = marked.isEmpty && !Self.ctxTokensMarked(context).isEmpty
         let c = marked.map { $0.tok.lowercased() }
         let p = Self.ctxTokens(phrase).map { $0.lowercased() }
+        // "me know ..." is only the tail of "let me know": it needs a word before it that takes an object ("let", "tell", "give" ...).
+        if p.first == "me", let c1 = c.last,
+           !["let", "give", "send", "tell", "show", "call", "text", "remind", "help", "bring", "get", "ask", "hey", "hi", "for", "with", "to", "by", "about", "from", "at", "like", "but", "and", "so", "email", "message"].contains(c1) { return false }
         // Right after a comma / full stop a phrase has to read like the start of a clause ("so I will", not "morning back when").
         if hadBreak, let f = p.first {
             let starters: Set<String> = ["i", "we", "you", "it", "the", "so", "and", "but", "let", "please", "thanks", "thank", "if", "can", "could", "would", "will", "do", "what", "how", "when", "where", "why", "this", "that", "there", "he", "she", "they", "my", "your", "just", "also", "then", "yes", "no", "sure", "ok", "okay", "hi", "hello", "see", "sorry", "or", "because", "since", "maybe", "i'm", "i'll", "it's", "that's", "don't", "can't", "just"]
@@ -3339,14 +3342,14 @@ extension PersonalHistoryStore {
         let lp = prefix.lowercased()
         let prev = (previousWord ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)
         if !lp.isEmpty {
-            let words = single.filter { lp.count >= 2 && $0.value.w >= 2.5 && $0.key.hasPrefix(lp) && $0.key != lp }.sorted { $0.value.w > $1.value.w }.prefix(2).map { $0.value.disp }
-            let phr = pair.filter { $0.key.hasPrefix(lp) && $0.value.w >= 2.5 }.sorted { $0.value.w > $1.value.w }.prefix(1).map { $0.value.disp }
+            let words = single.filter { lp.count >= 2 && $0.value.w >= 5 && $0.key.hasPrefix(lp) && $0.key != lp }.sorted { $0.value.w > $1.value.w }.prefix(2).map { $0.value.disp }
+            let phr = pair.filter { $0.key.hasPrefix(lp) && $0.value.w >= 5 }.sorted { $0.value.w > $1.value.w }.prefix(1).map { $0.value.disp }
             return (words, phr)
         }
-        let best = pair.filter { $0.value.w >= 2.5 }.sorted { $0.value.w > $1.value.w }.first?.value.disp
-        guard let b = best else { return ([], []) }
-        if ["to", "at", "in", "on", "from", "into"].contains(prev) { return ([], ["the " + b]) }
-        if ["the", "a", "our", "this", "that", "my", "your", "about", "with"].contains(prev) { return ([], [b]) }
+        let best = pair.filter { $0.value.w >= 5 }.sorted { $0.value.w > $1.value.w }.prefix(2).map { $0.value.disp }
+        guard !best.isEmpty else { return ([], []) }
+        if ["to", "at", "in", "on", "from", "into"].contains(prev) { return ([], best.map { "the " + $0 }) }
+        if ["the", "our", "this", "my", "your"].contains(prev) { return ([], best) }
         return ([], [])
     }
 }
