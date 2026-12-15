@@ -13,7 +13,7 @@ import XCTest
     try? FileManager.default.createDirectory(atPath: "/tmp/emu_shots_r7d", withIntermediateDirectories: true)
     let app = XCUIApplication(bundleIdentifier: "com.local.inputmethod.AIKeyboardiOS")
     app.launch()
-    let appVer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'TemkarKey build'")).firstMatch
+    let appVer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'TemkarKey v1.'")).firstMatch
     let appVerLabel = appVer.waitForExistence(timeout: 5) ? appVer.label : "not found"
     app.swipeUp(); let tf = app.textFields.firstMatch
     log("textfield exists=\(tf.waitForExistence(timeout: 10))")
@@ -120,6 +120,38 @@ import XCTest
       if b.exists { b.tap(); usleep(900_000) }
     }
     func submit() { let r = btn("return"); if r.exists { r.tap() } else { log("NO RETURN KEY") }; usleep(800_000); ensureKeyboard("submit") }
+    if mode == "search" {
+      var fails = 0
+      func check(_ name: String, _ ok: Bool, _ detail: String) { if !ok { fails += 1 }; log((ok ? "PASS " : "FAIL ") + name + " :: " + detail) }
+      // normal field first: app names must not crowd out ordinary words
+      clear(); typeStr("gr"); usleep(2_500_000)
+      var r = rows()
+      check("normal-field-no-app-names", !(r.words + r.phrases).contains { ["Grab", "Grok"].contains($0) } && !r.words.isEmpty, "words=\(r.words) phrases=\(r.phrases)")
+      clear()
+      // search field
+      let sf = app.textFields["searchField"]
+      if !sf.exists { app.swipeUp() }
+      check("search-field-exists", sf.waitForExistence(timeout: 8), "")
+      sf.tap(); sleep(2)
+      func sfText() -> String { (sf.value as? String) ?? "" }
+      func sfClear() { for _ in 0..<12 { if btn("\u{232B}").exists { btn("\u{232B}").tap() } }; usleep(500_000) }
+      sfClear(); usleep(2_000_000); r = rows()
+      check("search-empty-shows-apps", r.words.contains("Grab") && r.words.contains("Grok"), "words=\(r.words) phrases=\(r.phrases)")
+      typeStr("gr"); usleep(2_500_000); r = rows()
+      check("search-gr-grab-grok", Array(r.words.prefix(2)) == ["Grab", "Grok"], "words=\(r.words)")
+      shot("search_gr")
+      if let g = app.buttons.matching(NSPredicate(format: "label == %@", "Grok")).allElementsBoundByIndex.first(where: { $0.frame.minY > 0 }) { g.tap(); usleep(900_000) }
+      check("search-accept-grok-no-space", sfText() == "Grok", "field=[\(sfText())]")
+      sfClear(); typeStr("gr"); usleep(2_500_000); r = rows()
+      check("search-learns-pick-grok-first", r.words.first == "Grok", "words=\(r.words)")
+      sfClear(); typeStr("w"); usleep(2_500_000); r = rows()
+      check("search-w-whatsapp", r.words.contains("WhatsApp") && r.words.contains("Wise"), "words=\(r.words)")
+      sfClear(); typeStr("zzq"); usleep(2_000_000); r = rows()
+      check("search-nomatch-falls-back", !r.words.isEmpty && !r.words.contains("Grab"), "words=\(r.words)")
+      sfClear()
+      log("E2E-SUMMARY fails=\(fails) stamp=search")
+      return
+    }
     if mode == "cap" {
       var fails = 0
       func check(_ name: String, _ ok: Bool, _ detail: String) { if !ok { fails += 1 }; log((ok ? "PASS " : "FAIL ") + name + " :: " + detail) }
@@ -228,11 +260,11 @@ import XCTest
         return (!dupes && !frag && !bad && !ws.isEmpty, "dupes=\(dupes) fragmentEchoed=\(frag) misspelled=\(bad)")
       }
       let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
-      check("container-app-version", appVerLabel.hasPrefix("TemkarKey build 2026"), appVerLabel)
+      check("container-app-version", appVerLabel.hasPrefix("TemkarKey v1."), appVerLabel)
       clear(); usleep(2_500_000)
       var r = rows()
       check("empty-never-empty", !r.words.isEmpty, "words=\(r.words) phrases=\(r.phrases)")
-      check("keyboard-version-pill", (r.words + r.phrases).contains { $0.hasPrefix("ⓘ TemkarKey build 2026") }, "phrases=\(r.phrases)")
+      check("keyboard-version-pill", (r.words + r.phrases).contains { $0.hasPrefix("ⓘ TemkarKey v1.") }, "phrases=\(r.phrases)")
       if !fast {
       // autocorrect
       for (typo, fix) in [("thier", "their"), ("becasue", "because"), ("adn", "and"), ("acheive", "achieve"), ("quicly", "quickly")] {
@@ -364,6 +396,7 @@ import XCTest
   func test_e2e() throws { try setupAndRun(mode: "e2e") }
   func test_e2efast() throws { try setupAndRun(mode: "e2efast") }
   func test_cap() throws { try setupAndRun(mode: "cap") }
+  func test_search() throws { try setupAndRun(mode: "search") }
   func test_tail() throws { try setupAndRun(mode: "tail") }
   func test_dbg() throws { try setupAndRun(mode: "dbg") }
   func test_dbg2() throws { try setupAndRun(mode: "dbg2") }

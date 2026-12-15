@@ -200,6 +200,7 @@ class AIKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        AppSuggester.refresh(applicationContext)
         val latest = loadKeyboardSize()
         if (latest != keyboardSize) {
             applyKeyboardSize(latest)
@@ -523,6 +524,7 @@ class AIKeyboardService : InputMethodService() {
      * replace it in the text field. Returns (original, replacement) so backspace can undo it.
      */
     private fun applyAutocorrectIfNeeded(ic: InputConnection): Pair<String, String>? {
+        if (isSearchField()) return null   // never autocorrect app names / searches
         val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         if (before.isEmpty() || !before.last().isLetter()) return null
         var start = before.length
@@ -605,6 +607,7 @@ class AIKeyboardService : InputMethodService() {
                 schedulePredictions()
             }
             "return" -> {
+                if (isSearchField() && !isSecureField()) AppSuggester.recordTyped(this, ic.getTextBeforeCursor(60, 0)?.toString().orEmpty() + ic.getTextAfterCursor(60, 0)?.toString().orEmpty())
                 applyAutocorrectIfNeeded(ic)
                 lastAutocorrection = null
                 commitCurrentWord(isReturn = true)
@@ -660,8 +663,33 @@ class AIKeyboardService : InputMethodService() {
             (cls == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
 
+    private var searchApps = false
+    private var searchQuery = ""
+
+    /** A launcher, or a field whose IME action is Search: suggestions are apps / past searches, learned apart from normal text. */
+    private fun isSearchField(): Boolean {
+        val info = currentInputEditorInfo ?: return false
+        val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        return action == EditorInfo.IME_ACTION_SEARCH || AppSuggester.isLauncherPackage(info.packageName)
+    }
+
     private fun schedulePredictions() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (isSearchField() && !isSecureField()) {
+            val q = currentInputConnection?.getTextBeforeCursor(60, 0)?.toString().orEmpty()
+            if (q.length <= 40 && !q.contains("\n")) {
+                val hits = AppSuggester.suggest(this, q, 6)
+                if (hits.isNotEmpty()) {
+                    searchApps = true
+                    searchQuery = q
+                    lastSentenceContext = q
+                    lastWordPrefix = ""
+                    updateCandidateBar(hits, emptyList())
+                    return
+                }
+            }
+        }
+        searchApps = false
         val sentence = readCurrentSentence()
         val words = sentence.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val hasTrailingSpace = sentence.endsWith(" ")
@@ -833,7 +861,7 @@ class AIKeyboardService : InputMethodService() {
                 uniquePhrases = merged.filter { p -> merged.none { q -> q.length > p.length && q.lowercase().startsWith(p.lowercase() + " ") } }
             }
             // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
-            if (ctxSentence.isBlank()) uniquePhrases = uniquePhrases.take(2) + ("ⓘ TemkarKey build " + BuildConfig.BUILD_STAMP)
+            if (ctxSentence.isBlank()) uniquePhrases = uniquePhrases.take(2) + ("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
 
             updateCandidateBar(uniqueWords, uniquePhrases)
         }
@@ -849,7 +877,7 @@ class AIKeyboardService : InputMethodService() {
             // Contents are never logged, except while a tester has created the dummy-data flag file
             // files/test_suggest_log (adb run-as ... touch files/test_suggest_log); delete it to stop.
             if (File(filesDir, "test_suggest_log").exists()) {
-                android.util.Log.d("TemkarKey", "SUGGEST words=" + words.take(6) + " phrases=" + phrases.take(4))
+                android.util.Log.d("TemkarKey", "SUGGEST words=" + words.take(6) + " phrases=" + phrases.take(4) + (if (searchApps) " apps=1" else ""))
             } else {
                 android.util.Log.d("TemkarKey", "SUGGEST words=" + words.size + " phrases=" + phrases.size)
             }
@@ -935,6 +963,15 @@ class AIKeyboardService : InputMethodService() {
     private fun insertCandidate(selected: String) {
         if (selected.startsWith("ⓘ")) return  // info pill (build stamp): inserts nothing
         lastAutocorrection = null
+        if (searchApps) {
+            val icS = currentInputConnection ?: return
+            icS.deleteSurroundingText(searchQuery.length, 0)
+            icS.commitText(selected, 1)   // no trailing space in a search box
+            AppSuggester.recordPick(this, selected)
+            lastWordPrefix = ""
+            schedulePredictions()
+            return
+        }
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
         if (selected.contains(" ") && (before.endsWith(selected) || before.endsWith("$selected "))) {
@@ -1015,7 +1052,7 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun commitCurrentWord(isReturn: Boolean) {
-        if (isSecureField()) { lastCommittedWord = null; return }
+        if (isSecureField() || isSearchField()) { lastCommittedWord = null; return }
         run {
             // Round 10: a word he went back and corrected (same paragraph) is unlearned.
             val ic = currentInputConnection

@@ -90,3 +90,13 @@ Debug logs: Android/iOS no longer log suggestion contents (counts only). Android
 - 2122 committed ccb4f76; iPhone installed 2122 at ~22:55 (devicectl confirmed).
 - R12d 2319: phrases after a comma/full stop must start a clause; clause-opener words after a comma; relaxed junction check on all phrases. Bench ALL: top1 54.5% / top3 71.3% / keys 58.5% (2122-era 54.7/71.3/58.7). Strict all-phrase filter cost keystrokes, so relaxed.
 - iOS sim e2e 2319: fails=0. Still shows "me know" after "I will call you", "your help today" ok. iPhone install of 2319 pending (device unavailable); installer waiting until 08:00.
+
+
+## R13 — v1.1 (stamp 202612160043), Dec 16 2026 01:25 (UTC+7)
+- Versioning: visible "TemkarKey v1.N" (CFBundleShortVersionString / Android versionName from VERSION); CFBundleVersion = stamp; Android versionCode = 100+N; CHANGELOG.md; tags v1.N.
+- Mac learning bug: com.anysphere.sand (Grok Bot app) was in noLearningApps, so nothing he typed there was learned (user_vocab had no "colleague"/"APK"). Removed it plus ChatGPT/Claude; editors/terminals stay excluded.
+- Recent typing (last 3 days, any app) weighted by recency: topic words first on a 2+ letter prefix; "the Play store" style phrase after to/the; sentence n-gram weights get a recency spike.
+- his-latest replay (real history copy + his recent chat lines), letters saved: before 86/135 -> after 90/135. "way" and "worked" now predicted with 0 letters; "send the app to " -> "the Play store".
+- App suggestions in search boxes (Mac Spotlight/Raycast/Alfred/Launchpad, iOS search fields, Android launcher/search fields).
+- Bench (r12j, before app/topic work): top1 54.7%, top3 71.4%, keys-saved 58.0%, phrase-accepts 22 (was 54.5/71.3/58.5/33).
+- iOS sim e2e: test_e2e 39 PASS / 0 FAIL; test_search 8/8 PASS. Android search e2e 7/7 PASS (in-app search field). iPhone: v1.1 installed and checked with devicectl. Mac: v1.1 candidate staged; the watcher will promote it after the Mac e2e passes (needs idle).

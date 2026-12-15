@@ -25,6 +25,7 @@ final class AIKeyboardController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
+        AppSuggester.shared.refreshInstalledApps()
         isServerActive = true
         CandidatePanel.shared.hidePanel()
         rollingBuffer = ""
@@ -179,6 +180,7 @@ final class AIKeyboardController: IMKInputController {
                 Task { @MainActor [weak self] in
                     guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
                     self.currentCandidates = suggestions
+                self.searchApps = false
                     Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                     self.selectedIndex = 0
                     self.hasNavigatedCandidates = false
@@ -223,7 +225,8 @@ final class AIKeyboardController: IMKInputController {
                 let (prevWord, _) = extractWordContext(from: withSpace)
                 lastSentenceContext = withSpace
                 lastWordPrefix = ""
-                if withSpace.count >= 2 {
+                if showAppSuggestions(query: withSpace) {
+                } else if withSpace.count >= 2 {
                     PredictorEngine.shared.predictSentences(
                         sentence: withSpace,
                         previousContext: prevSentences,
@@ -233,6 +236,7 @@ final class AIKeyboardController: IMKInputController {
                         Task { @MainActor [weak self] in
                             guard let self, self.isServerActive, self.predictionGeneration == expectedGen, !suggestions.isEmpty else { return }
                             self.currentCandidates = suggestions
+                self.searchApps = false
                             Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                             self.selectedIndex = 0
                             self.hasNavigatedCandidates = false
@@ -251,7 +255,7 @@ final class AIKeyboardController: IMKInputController {
         var insertedCapital = false
         if mods.isEmpty, keyCode != 51, chars.count == 1, let f = chars.first, f.isLetter, f.isLowercase,
            UserDefaults.standard.object(forKey: "AIKeyboardAutoCapitalize") as? Bool ?? true,
-           !IsSecureEventInputEnabled(), Self.atSentenceStart(client) {
+           !IsSecureEventInputEnabled(), !AppSuggester.isSearchBundle(client.bundleIdentifier()), Self.atSentenceStart(client) {
             let up = chars.uppercased()
             client.insertText(up, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
             chars = up
@@ -301,6 +305,8 @@ final class AIKeyboardController: IMKInputController {
             hasNavigatedCandidates = false
         }
 
+        if showAppSuggestions(query: updatedSentence) { return insertedCapital }
+        searchApps = false
         guard currentPrefix.count >= 2 || updatedSentence.count >= 5 else {
             return insertedCapital
         }
@@ -314,6 +320,7 @@ final class AIKeyboardController: IMKInputController {
             Task { @MainActor [weak self] in
                 guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
                 self.currentCandidates = suggestions
+                self.searchApps = false
                 Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                 self.selectedIndex = 0
                 self.hasNavigatedCandidates = false
@@ -456,6 +463,21 @@ final class AIKeyboardController: IMKInputController {
 
         // One space after an accepted word, never two. Decide it BEFORE inserting (the text field's
         // selection can lag behind the insert) and insert word + space as one string.
+        if searchApps {
+            // App suggestion in a search box: replace the whole query, no trailing space (Return then opens it).
+            let sel = client.selectedRange()
+            if sel.location != NSNotFound, sel.location >= searchQueryLen {
+                client.insertText(selected, replacementRange: NSRange(location: sel.location - searchQueryLen, length: searchQueryLen))
+            } else {
+                client.insertText(selected, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+            }
+            AppSuggester.shared.recordPick(selected)
+            Self.testKeyLog("accepted search app")
+            searchApps = false; rollingBuffer = selected; lastWordPrefix = ""; lastSentenceContext = selected
+            currentCandidates = []; selectedIndex = 0; hasNavigatedCandidates = false
+            CandidatePanel.shared.hidePanel()
+            return
+        }
         let preSel = client.selectedRange()
         var nextIsSpaceBefore = false
         if preSel.location != NSNotFound,
@@ -549,12 +571,34 @@ final class AIKeyboardController: IMKInputController {
     /// code, commands) is not his messaging style, and editors such as Cursor report half-typed words,
     /// so nothing is learned from them.
     static let noLearningApps: Set<String> = [
-        "com.anysphere.sand", "com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
-        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.openai.chat",
-        "com.anthropic.claudefordesktop", "com.google.antigravity", "com.exafunction.windsurf", "com.apple.dt.Xcode"
+        // Code editors and terminals only. Chat apps (Grok Bot / com.anysphere.sand, ChatGPT, Claude) are where he writes prose: learn it.
+        "com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
+        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
+        "com.google.antigravity", "com.exafunction.windsurf", "com.apple.dt.Xcode"
     ]
 
+    private var searchApps = false
+    private var searchQueryLen = 0
+    /// In Spotlight / Raycast / Alfred / Launchpad: suggest apps (ranked by use) instead of words. False: not a search box or no app matches.
+    private func showAppSuggestions(query: String) -> Bool {
+        guard let client = self.client(), AppSuggester.isSearchBundle(client.bundleIdentifier()) else { return false }
+        let matches = AppSuggester.shared.suggest(query: query, limit: 6)
+        guard !matches.isEmpty else { return false }
+        searchApps = true
+        searchQueryLen = query.utf16.count
+        currentCandidates = matches
+        selectedIndex = 0
+        hasNavigatedCandidates = false
+        Self.testKeyLog("show n=\(matches.count) (reset sel) search-apps")
+        CandidatePanel.shared.show(candidates: matches, selectedIndex: 0, client: client) { [weak self] idx in
+            guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
+            self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
+        }
+        return true
+    }
+
     private func learningAllowed() -> Bool {
+        if AppSuggester.isSearchBundle(client()?.bundleIdentifier()) { return false }   // search boxes are learned separately
         // Never learn from password / secure fields: secure event input is on while one has focus.
         if IsSecureEventInputEnabled() { return false }
         guard let bundle = client()?.bundleIdentifier() else { return true }
@@ -596,8 +640,8 @@ final class AIKeyboardController: IMKInputController {
         personaRoot.submenu = sub
         menu.addItem(personaRoot)
         menu.addItem(NSMenuItem.separator())
-        let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
-        let versionItem = NSMenuItem(title: "TemkarKey build \(stamp)", action: nil, keyEquivalent: "")
+        let stamp = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+        let versionItem = NSMenuItem(title: "TemkarKey v\(stamp)", action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)
         return menu

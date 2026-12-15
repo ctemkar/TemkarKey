@@ -1142,6 +1142,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "send me": ["the", "a", "your", "an"],
         "me the": ["details", "link", "file", "address", "report"],
         "so much": ["for"],
+        "by the": ["way"],
+        "and it": ["worked", "is", "was", "will"],
+        "it worked": ["well", "perfectly", "fine"],
+        "you are": ["welcome", "going", "doing", "right", "free"],
         "much for": ["your", "the", "everything"],
         "for your": ["help", "time", "reply", "patience"],
         "me know": ["if", "when", "what"],
@@ -1979,17 +1983,25 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 sqlite3_bind_int(stmt, 2, Int32(limit))
             } else {
                 let esc = prefix.lowercased().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-                let sql = "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND v.display != ? ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT ?;"
+                let sql = "SELECT v.display, v.count, v.last_used FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND v.display != ? ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT ?;"
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
                 sqlite3_bind_text(stmt, 1, esc, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(stmt, 2, prefix, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(stmt, 3, prev, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_int(stmt, 4, Int32(limit * 3))
+                sqlite3_bind_int(stmt, 4, Int32(limit * 12))
             }
             defer { sqlite3_finalize(stmt) }
+            var recentRows: [String] = []
+            let recentCut = Date().timeIntervalSince1970 - 3 * 86400
             while sqlite3_step(stmt) == SQLITE_ROW {
                 guard let c = sqlite3_column_text(stmt, 0) else { continue }
                 let w = String(cString: c)
+                let lastUsed = prefix.isEmpty ? 0 : sqlite3_column_double(stmt, 2)
+                if prefix.count >= 2, recentRows.count < 2, lastUsed > recentCut {
+                    // A word he typed in the last 3 days (any app) is a current topic word: it goes first, whatever its count.
+                    let lw = w.lowercased()
+                    if !(Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500) { recentRows.append(w); continue }
+                }
                 if !prefix.isEmpty {
                     // A common dictionary word he has typed only once or twice ("their", "do") is not "his"
                     // word yet: it must not outrank the normal ranking ("the" for "th").
@@ -1999,6 +2011,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 }
                 rows.append(w)
             }
+            rows = recentRows + rows
             return Array(rows.prefix(limit))
         }
     }
@@ -2176,7 +2189,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 if brk { low.append("|"); d.append("|") }   // clause boundary marker: no n-gram spans it
             }
             let days = max(0, (now - t) / 86400)
-            return (low, d, Double(min(n, 5)) * (1 + 2 / (1 + days)))
+            return (low, d, Double(min(n, 5)) * (1 + 2 / (1 + days) + 6 * pow(0.5, days * 2)))
         }
         var pos: [String: [(Int, Int)]] = [:]
         var bigrams = Set<String>(), trigrams = Set<String>()
@@ -2237,6 +2250,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func phraseIsNatural(_ phrase: String) -> Bool {
         let t = Self.ctxTokens(phrase).map { $0.lowercased() }
         guard t.count >= 2 else { return false }
+        // A phrase never stops on a dangling function word ("much and", "see you at"), unless it ends with punctuation.
+        if let l = t.last, let lc = phrase.last, lc.isLetter || lc.isNumber,
+           ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its"].contains(l) { return false }
         let cache = ownSentenceRows()
         var curatedPair: [Bool] = []
         for k in 0..<(t.count - 1) {
@@ -2276,7 +2292,16 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
         guard let p0 = p.first, let c1 = c.last else { return true }
         let cache = ownSentenceRows()
-        if relaxed { return cache.bigrams.contains(c1 + " " + p0) || isStrongBigram(c1, p0) }
+        if relaxed {
+            guard cache.bigrams.contains(c1 + " " + p0) || isStrongBigram(c1, p0) else { return false }
+            // A phrase that opens with a little word ("me know", "the delay") has to fit the two words before it.
+            if p.count >= 2, Self.phraseFunctionWords.contains(p0) {
+                let t3 = c1 + " " + p0 + " " + p[1]
+                return cache.trigrams.contains(t3) || Self.extraTrigrams.contains(t3)
+                    || Self.commonTwoWordNextWords[c1 + " " + p0]?.contains(where: { $0.lowercased() == p[1] }) == true
+            }
+            return true
+        }
         // (last context word + first two phrase words) must be a known trigram too: "for the update", not "for the same time".
         if p.count >= 2 {
             let p1 = p[1]
@@ -2311,7 +2336,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     static let phraseFunctionWords: Set<String> = ["the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "was", "were", "be", "been", "but", "or", "by", "as", "if", "so", "my", "your", "i", "you", "it", "that", "this", "we", "he", "she", "they", "me", "him", "her", "them", "us", "there", "here", "then", "than", "not", "do", "did", "have", "has", "had", "will", "would", "can", "could", "what", "which", "who", "when", "am"]
-    static let extraTrigrams: Set<String> = ["as soon as", "as much as", "as well as", "let me know", "thank you so", "thank you for", "see you soon", "see you later", "talk to you", "on my way", "a lot of", "in a few", "a few minutes", "at the moment", "by the way", "in the morning", "for the update", "how are you", "what do you", "do you want", "do you have", "i am going", "i will be", "i have been", "it is not", "is it possible"]
+    static let extraTrigrams: Set<String> = ["and it worked", "i hope you", "hope you are", "it worked well", "as soon as", "as much as", "as well as", "let me know", "thank you so", "thank you for", "see you soon", "see you later", "talk to you", "on my way", "a lot of", "in a few", "a few minutes", "at the moment", "by the way", "in the morning", "for the update", "how are you", "what do you", "do you want", "do you have", "i am going", "i will be", "i have been", "it is not", "is it possible"]
     private func ownBigramFrequent(_ a: String, _ b: String) -> Bool {
         queue.sync {
             guard let db else { return false }
@@ -3150,5 +3175,178 @@ final class TypoCorrector: @unchecked Sendable {
             result += 0.3
         }
         return result
+    }
+}
+
+// MARK: - App and search-box suggestions (1.2)
+// Spotlight / Raycast / Alfred / Launchpad on the Mac, and search fields on iPhone: suggest app names (and, on iPhone,
+// search words he typed before) ranked by use, instead of English words. Learned separately from normal text.
+#if os(macOS)
+import CoreServices
+#endif
+
+final class AppSuggester: @unchecked Sendable {
+    static let shared = AppSuggester()
+    static let starterApps = ["Grab", "Grok", "WhatsApp", "LINE", "Gmail", "Outlook", "Binance", "Airbnb", "Agoda", "Maps", "Settings", "Camera", "Photos", "Messages", "TrueMoney", "Wise", "ChatGPT", "Gemini"]
+    static let searchBundles: Set<String> = ["com.apple.Spotlight", "com.raycast.macos", "com.runningwithcrayons.Alfred", "com.apple.dock"]
+    static func isSearchBundle(_ id: String?) -> Bool { id.map { searchBundles.contains($0) } ?? false }
+
+    struct Installed { let name: String; let score: Double }
+    private let lock = NSLock()
+    private var installed: [Installed] = []
+    private var lastScan = Date.distantPast
+    #if os(macOS)
+    var useStarter = false
+    #else
+    var useStarter = true
+    #endif
+
+    private var picksKey: String {
+        let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/e2e_sandbox.on"
+        return FileManager.default.fileExists(atPath: flag) ? "TemkarKeyAppPicks.e2e" : "TemkarKeyAppPicks"
+    }
+    private func loadPicks() -> [String: Int] { (UserDefaults.standard.dictionary(forKey: picksKey) as? [String: Int]) ?? [:] }
+    private func savePicks(_ p: [String: Int]) {
+        var p = p
+        if p.count > 300 { for (k, _) in p.sorted(by: { $0.value < $1.value }).prefix(p.count - 300) { p.removeValue(forKey: k) } }
+        UserDefaults.standard.set(p, forKey: picksKey)
+    }
+
+    /// He picked this suggestion: rank it higher next time.
+    func recordPick(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n.count <= 60 else { return }
+        var p = loadPicks()
+        let key = p.keys.first(where: { $0.lowercased() == n.lowercased() }) ?? n
+        p[key, default: 0] += 1
+        savePicks(p)
+    }
+
+    /// He submitted this text in a search box: remember it (short queries only, never emails, numbers or links).
+    func recordTyped(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count >= 2, t.count <= 40, t.split(separator: " ").count <= 4, !t.contains("@"), !t.contains("://"), !t.contains("."),
+              t.unicodeScalars.filter({ CharacterSet.decimalDigits.contains($0) }).count <= 2 else { return }
+        let lower = t.lowercased()
+        let known = (Self.starterApps + lock.withLock { installed.map { $0.name } }).first(where: { $0.lowercased() == lower })
+        recordPick(known ?? t)
+    }
+
+    /// Suggestions for what is typed so far in a search box (empty query: the top ones). Empty result: nothing matches.
+    func suggest(query: String, limit: Int = 6) -> [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var best: [String: (name: String, score: Double)] = [:]
+        func add(_ name: String, _ s: Double) {
+            let k = name.lowercased()
+            if let e = best[k] { best[k] = (e.name, e.score + s) } else { best[k] = (name, s) }
+        }
+        if useStarter { for (i, a) in Self.starterApps.enumerated() { add(a, 20 - Double(i) * 0.5) } }
+        for a in lock.withLock({ installed }) { add(a.name, 1 + a.score) }
+        for (n, c) in loadPicks() { add(n, Double(c) * 100) }
+        var rows: [(name: String, tier: Int, score: Double)] = []
+        for (k, v) in best {
+            if q.isEmpty { rows.append((v.name, 0, v.score)); continue }
+            if k.hasPrefix(q) { rows.append((v.name, 0, v.score)); continue }
+            let words = k.split(whereSeparator: { " -._".contains($0) })
+            if words.dropFirst().contains(where: { $0.hasPrefix(q) }) { rows.append((v.name, 1, v.score)) }
+        }
+        rows.sort { $0.tier != $1.tier ? $0.tier < $1.tier : ($0.score != $1.score ? $0.score > $1.score : $0.name < $1.name) }
+        return rows.prefix(limit).map { $0.name }
+    }
+
+    #if os(macOS)
+    /// Lists the apps in /Applications, ~/Applications and /System/Applications with Spotlight's use count and last-used date.
+    func refreshInstalledApps(force: Bool = false) {
+        let due = lock.withLock { () -> Bool in
+            if !force, Date().timeIntervalSince(lastScan) < 600 { return false }
+            lastScan = Date(); return true
+        }
+        guard due else { return }
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let fm = FileManager.default
+            let home = NSHomeDirectory()
+            let roots = ["/Applications", "/System/Applications", home + "/Applications", "/Applications/Utilities", "/System/Applications/Utilities"]
+            var out: [Installed] = []
+            var seen = Set<String>()
+            for root in roots {
+                guard let items = try? fm.contentsOfDirectory(atPath: root) else { continue }
+                for it in items where it.hasSuffix(".app") {
+                    let path = root + "/" + it
+                    var name = fm.displayName(atPath: path)
+                    if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
+                    guard seen.insert(name.lowercased()).inserted else { continue }
+                    var score = 0.0
+                    if let item = MDItemCreateWithURL(nil, URL(fileURLWithPath: path) as CFURL) {
+                        if let n = MDItemCopyAttribute(item, "kMDItemUseCount" as CFString) as? Int { score += Double(n) }
+                        if let d = MDItemCopyAttribute(item, "kMDItemLastUsedDate" as CFString) as? Date {
+                            let days = -d.timeIntervalSinceNow / 86400
+                            if days < 60 { score += (60 - days) * 0.5 }
+                        }
+                    }
+                    out.append(Installed(name: name, score: score))
+                }
+            }
+            lock.withLock { installed = out }
+        }
+    }
+    #endif
+}
+
+// MARK: - What he typed recently (1.2): topic words and word pairs from the last 3 days, any app, weighted by recency
+extension PersonalHistoryStore {
+    func recentTopic(prefix: String, previousWord: String?) -> (words: [String], phrases: [String]) {
+        let now = Date().timeIntervalSince1970
+        let rows: [(String, Double)] = queue.sync {
+            guard let db else { return [] }
+            var st: OpaquePointer?
+            var out: [(String, Double)] = []
+            guard sqlite3_prepare_v2(db, "SELECT sentence, last_used FROM style_sentences WHERE last_used > ? ORDER BY last_used DESC LIMIT 400;", -1, &st, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(st) }
+            sqlite3_bind_double(st, 1, now - 3 * 86400)
+            while sqlite3_step(st) == SQLITE_ROW {
+                guard let c = sqlite3_column_text(st, 0) else { continue }
+                out.append((String(cString: c), sqlite3_column_double(st, 1)))
+            }
+            return out
+        }
+        guard !rows.isEmpty else { return ([], []) }
+        var single: [String: (disp: String, w: Double)] = [:]
+        var pair: [String: (disp: String, w: Double)] = [:]
+        let stop = Self.functionWords
+        func content(_ t: String) -> Bool {
+            let l = t.lowercased()
+            return l.count >= 3 && !stop.contains(l) && l.allSatisfy { $0.isLetter || $0 == "'" }
+        }
+        func uncommon(_ l: String) -> Bool { !Self.commonEnglishWordSet.contains(l) && (TypoCorrector.shared.rank(of: l) ?? Int.max) >= 1500 }
+        for (s, t) in rows {
+            let hours = max(0, (now - t) / 3600)
+            let w = 1 + 6 * pow(0.5, hours / 12)
+            var prev: String? = nil
+            for (tok, brk) in Self.ctxTokensMarked(s) {
+                if content(tok) {
+                    let l = tok.lowercased()
+                    if uncommon(l) { let e = single[l]; single[l] = (e?.disp ?? tok, (e?.w ?? 0) + w) }
+                    if let p = prev {
+                        let key = p.lowercased() + " " + l
+                        let known = Self.commonNextWordBigrams[p.lowercased()]?.contains(where: { $0.lowercased() == l }) ?? false
+                        if !known { let e = pair[key]; pair[key] = (e?.disp ?? (p + " " + tok), (e?.w ?? 0) + w) }
+                    }
+                    prev = tok
+                } else { prev = nil }
+                if brk { prev = nil }
+            }
+        }
+        let lp = prefix.lowercased()
+        let prev = (previousWord ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if !lp.isEmpty {
+            let words = single.filter { lp.count >= 2 && $0.value.w >= 2.5 && $0.key.hasPrefix(lp) && $0.key != lp }.sorted { $0.value.w > $1.value.w }.prefix(2).map { $0.value.disp }
+            let phr = pair.filter { $0.key.hasPrefix(lp) && $0.value.w >= 2.5 }.sorted { $0.value.w > $1.value.w }.prefix(1).map { $0.value.disp }
+            return (words, phr)
+        }
+        let best = pair.filter { $0.value.w >= 2.5 }.sorted { $0.value.w > $1.value.w }.first?.value.disp
+        guard let b = best else { return ([], []) }
+        if ["to", "at", "in", "on", "from", "into"].contains(prev) { return ([], ["the " + b]) }
+        if ["the", "a", "our", "this", "that", "my", "your", "about", "with"].contains(prev) { return ([], [b]) }
+        return ([], [])
     }
 }

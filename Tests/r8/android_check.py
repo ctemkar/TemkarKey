@@ -9,7 +9,7 @@ def case(name):
     m=re.search(r'CASE\['+re.escape(name)+r'\] \{words=\[(.*?)\] phrases=\[(.*?)\]\}', t)
     if not m: return None
     return [w.strip() for w in m.group(1).split(',') if w.strip()], m.group(2)
-m=re.search(r'APPVERSION text="TemkarKey build (\d{12})"',t); check('container-app-version',bool(m),m.group(1) if m else 'missing')
+m=re.search(r'APPVERSION text="TemkarKey v(1\.\d+)"',t); check('container-app-version',bool(m),m.group(1) if m else 'missing')
 for n in ['to%sdo%sit%squi','qui','quicly','th','wh','xyzq']:
     c=case(n)
     if not c: check('pills-'+n,False,'no log'); continue

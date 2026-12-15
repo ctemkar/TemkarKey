@@ -13,9 +13,12 @@ android {
         applicationId = "com.aikeyboard.android"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "202612151754"
-        buildConfigField("String", "BUILD_STAMP", "\"202612151754\"")
+        // Visible version 1.N comes from ../VERSION; versionCode = 100 + N always increases; the stamp stays internal.
+        val appVer = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.1"
+        val minor = appVer.substringAfter('.', "1").toIntOrNull() ?: 1
+        versionCode = 100 + minor
+        versionName = appVer
+        buildConfigField("String", "BUILD_STAMP", "\"" + ((project.findProperty("buildStamp") as String?) ?: "202612160000") + "\"")
     }
 
     buildTypes {

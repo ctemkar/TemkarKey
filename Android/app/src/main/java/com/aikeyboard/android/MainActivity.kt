@@ -39,7 +39,7 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(title)
         root.addView(TextView(this).apply {
-            text = "TemkarKey build " + BuildConfig.BUILD_STAMP
+            text = "TemkarKey v" + BuildConfig.VERSION_NAME
             textSize = 14f
             contentDescription = "buildStamp"
             setPadding(0, 0, 0, 24)

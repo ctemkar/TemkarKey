@@ -30,7 +30,7 @@ clear
 echo "--- r8 ---" >> $OUT
 $A shell am force-stop $P; sleep 1; start
 $A shell am start -n $P/.MainActivity >/dev/null; sleep 2; $A shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
-echo "APPVERSION $($A shell cat /sdcard/u.xml | grep -o 'text="TemkarKey build [0-9]*"' | head -1)" >> $OUT
+echo "APPVERSION $($A shell cat /sdcard/u.xml | grep -o 'text="TemkarKey v1\.[0-9]*"' | head -1)" >> $OUT
 start
 clear; $A logcat -c; $A shell input tap 540 1767; echo "CASE[empty2] {$(sug)}" >> $OUT
 case1 "to%sdo%sit%squi"

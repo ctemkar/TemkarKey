@@ -57,7 +57,9 @@ swiftc \
 cp "$SRC_DIR/Info.plist" "$CONTENTS_DIR/Info.plist"
 BUILD_STAMP="${BUILD_STAMP:-$(date +%Y%m%d%H%M)}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_STAMP" "$CONTENTS_DIR/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $BUILD_STAMP" "$CONTENTS_DIR/Info.plist"
-echo "Build stamp: $BUILD_STAMP"
+APP_VERSION="${APP_VERSION:-$(cat "$ROOT_DIR/VERSION" 2>/dev/null || echo 1.0)}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$CONTENTS_DIR/Info.plist"
+echo "Build stamp: $BUILD_STAMP  version: $APP_VERSION"
 plutil -lint "$CONTENTS_DIR/Info.plist"
 
 if [[ -d "$SRC_DIR/Resources" ]]; then

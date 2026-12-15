@@ -132,8 +132,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             hint = hasFullAccess ? "ⓘ Phrases: Apple model error, retrying" : "ⓘ Phrases need Allow Full Access"
         }
         // Always show which build this is (same stamp on every platform) when there is nothing else to show.
-        let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
-        let versionPill = "ⓘ TemkarKey build " + stamp
+        let stamp = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+        let versionPill = "ⓘ TemkarKey v" + stamp
         updateCandidateBar(words: currentCandidates, phrases: [hint.map { $0 + " · " + stamp } ?? versionPill])
     }
 
@@ -172,7 +172,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     /// Learning is off in password / secure fields (nothing typed there is stored).
-    private var learningOK: Bool { textDocumentProxy.isSecureTextEntry != true }
+    private var learningOK: Bool { textDocumentProxy.isSecureTextEntry != true && !isSearchField }
+    /// A search box (home-screen / app search, address bar): suggestions are app names and past searches, learned separately.
+    private var isSearchField: Bool {
+        let k = textDocumentProxy.keyboardType, r = textDocumentProxy.returnKeyType
+        return k == .webSearch || r == .search || r == .google || r == .yahoo
+    }
+    private var searchApps = false
+    private var searchQuery = ""
 
     nonisolated static func looksLikeMessage(_ text: String) -> Bool {
         guard text.count >= 6, text.count <= 2000 else { return false }
@@ -856,6 +863,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             updateAutoShift()
             schedulePredictions()
         case "return":
+            if isSearchField, textDocumentProxy.isSecureTextEntry != true { AppSuggester.shared.recordTyped(ctxBefore() + (textDocumentProxy.documentContextAfterInput ?? "")) }
             _ = applyAutocorrectIfNeeded()
             lastAutocorrection = nil
             commitCurrentWord(isReturn: true)
@@ -915,6 +923,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         debounceTask?.cancel()
         llmTask?.cancel()
         let rawBefore = ctxBefore()
+        if isSearchField, textDocumentProxy.isSecureTextEntry != true, rawBefore.count <= 40, !rawBefore.contains("\n") {
+            let hits = AppSuggester.shared.suggest(query: rawBefore, limit: 6)
+            if !hits.isEmpty {
+                searchApps = true
+                searchQuery = rawBefore
+                lastSentenceContext = rawBefore; lastWordPrefix = ""
+                updateCandidateBar(words: hits, phrases: [])
+                return
+            }
+        }
+        searchApps = false
         let hasTrailingSpace = rawBefore.last?.isWhitespace == true || rawBefore.last?.isNewline == true
         let (prevSentences, sentence) = readContext()
         let words = sentence.split(separator: " ").map(String.init)
@@ -1279,7 +1298,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let beforeText = (ctxBefore()).trimmingCharacters(in: .whitespacesAndNewlines)
         if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
             if phrases.count >= 3 { phrases = Array(phrases.prefix(2)) }  // keep a slot for the version pill
-            phrases.append("ⓘ TemkarKey build " + ((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"))
+            phrases.append("ⓘ TemkarKey v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
         }
         currentCandidates = words
         currentPhrases = phrases
@@ -1595,6 +1614,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func insertCandidate(_ selected: String) {
         lastAutocorrection = nil
+        if searchApps {
+            for _ in 0..<searchQuery.count { proxyDelete() }
+            proxyInsert(selected)
+            AppSuggester.shared.recordPick(selected)
+            lastCommittedWord = nil; lastWordPrefix = ""; lastSwipedWord = nil
+            schedulePredictions()
+            return
+        }
         let raw = ctxBefore()
         if selected.contains(" ") && (raw.hasSuffix(selected) || raw.hasSuffix(selected + " ")) {
             return
@@ -1743,6 +1770,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     /// replace it in the text field. Returns what was replaced so backspace can undo it.
     private func applyAutocorrectIfNeeded() -> (original: String, corrected: String)? {
         func dbg(_ c: String) { UserDefaults.standard.set(c, forKey: "acReason") }
+        guard !isSearchField else { dbg("S"); return nil }   // never autocorrect app names / searches
         guard keyboardMode == .letters || keyboardMode == .numbers || keyboardMode == .symbols else { dbg("A"); return nil }
         let before = ctxBefore()
         guard let lastChar = before.last, lastChar.isLetter else { dbg("B:" + String(before.count)); return nil }

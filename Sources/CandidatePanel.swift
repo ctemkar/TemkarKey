@@ -97,7 +97,7 @@ final class CandidatePanel: NSPanel {
         let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"
         if FileManager.default.fileExists(atPath: flag) {
             let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
-            let json: [String: Any] = ["build": stamp, "pills": self.candidates, "t": Date().timeIntervalSince1970]
+            let json: [String: Any] = ["build": stamp, "ver": ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"), "pills": self.candidates, "t": Date().timeIntervalSince1970]
             if let d = try? JSONSerialization.data(withJSONObject: json) {
                 // Write to both the classic /tmp path and Application Support (some launches cannot write /tmp).
                 var okTmp = true

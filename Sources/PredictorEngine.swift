@@ -252,6 +252,12 @@ final class PredictorEngine: @unchecked Sendable {
                     .prefix(lp.isEmpty ? 2 : 2).map { $0.word }
                 if !ctxWords.isEmpty { wordMatches = self.deduplicate(ctxWords + wordMatches) }
             }
+            // 1.2: topic words he typed in the last 3 days (any app) come first when completing a prefix.
+            let topic = self.store.recentTopic(prefix: prefix, previousWord: effectivePrevWord)
+            if !topic.words.isEmpty {
+                let at = (wordMatches.first?.lowercased() == prefix.lowercased() && !prefix.isEmpty) ? 1 : 0
+                wordMatches = self.deduplicate(Array(wordMatches.prefix(at)) + topic.words + Array(wordMatches.dropFirst(at)))
+            }
             // Phrases must fit the sentence: none while a word is half typed (no "The pills still
             // don't show up..." after "th"), and after a space only short ones led by a top word.
             let prevTokenForPhrases = ctxSentence.split(separator: " ").last.map(String.init) ?? ""
@@ -298,6 +304,13 @@ final class PredictorEngine: @unchecked Sendable {
             }
             // A phrase that is just the start of another one ("a few" next to "a few minutes") is dropped.
             func normP(_ x: String) -> String { x.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
+            phraseCands = topic.phrases + phraseCands   // what he just wrote about ("the Play store"), after the join filter
+            // No phrase pill stops on a dangling function word ("much and") unless it ends with punctuation.
+            let dangling: Set<String> = ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its"]
+            phraseCands = phraseCands.filter { p in
+                guard let lc = p.last, lc.isLetter || lc.isNumber, let l = p.split(separator: " ").last else { return true }
+                return !dangling.contains(l.lowercased())
+            }
             do { var seenN = Set<String>(); phraseCands = phraseCands.filter { seenN.insert(normP($0)).inserted } }
             phraseCands = phraseCands.filter { p in !phraseCands.contains { q in normP(q).count > normP(p).count && normP(q).hasPrefix(normP(p) + " ") } }
             let phraseList: [String] = Array(phraseCands.prefix(3))

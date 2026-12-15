@@ -7,6 +7,7 @@ final class WindowContextReader: @unchecked Sendable {
     private var lastFetchTime: CFTimeInterval = 0
     private var cachedContext: String = ""
     private let lock = NSLock()
+    private var axEnabledPIDs = Set<pid_t>()
 
     private init() {}
 
@@ -30,6 +31,12 @@ final class WindowContextReader: @unchecked Sendable {
 
         if AXIsProcessTrusted() {
             let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
+            // Chromium / Electron apps (Grok Bot, Slack, Discord, Chrome) only build their accessibility tree when asked.
+            if !axEnabledPIDs.contains(frontApp.processIdentifier) {
+                AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                axEnabledPIDs.insert(frontApp.processIdentifier)
+            }
             var focusedWindowRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
                let windowEl = focusedWindowRef {
@@ -59,10 +66,10 @@ final class WindowContextReader: @unchecked Sendable {
                 // Collect recent visible text snippets from the window (e.g. recent chat lines)
                 var snippets: [String] = []
                 // The other person's messages: skip the field being typed in and secure fields.
-                collectVisibleText(from: win, depth: 0, maxDepth: 14, skip: focusedElement, into: &snippets)
+                collectVisibleText(from: win, depth: 0, maxDepth: 40, skip: focusedElement, into: &snippets)
                 if !snippets.isEmpty {
-                    let joined = snippets.suffix(6).joined(separator: " | ")
-                    parts.append("Visible: \(String(joined.suffix(480)))")
+                    let joined = snippets.suffix(14).joined(separator: " | ")
+                    parts.append("Visible: \(String(joined.suffix(1400)))")
                 }
             }
         }
@@ -84,7 +91,7 @@ final class WindowContextReader: @unchecked Sendable {
     }
 
     private func collectVisibleText(from element: AXUIElement, depth: Int, maxDepth: Int, skip: AXUIElement? = nil, into out: inout [String]) {
-        guard depth <= maxDepth, out.count < 24 else { return }
+        guard depth <= maxDepth, out.count < 60 else { return }
         if let skip, CFEqual(skip, element) { return }
         if stringAttribute(kAXSubroleAttribute, on: element) == (kAXSecureTextFieldSubrole as String) { return }
 
@@ -111,7 +118,7 @@ final class WindowContextReader: @unchecked Sendable {
         // Focus on the tail of child lists where recent messages/content usually live
         let slice = children.count > 16 ? Array(children.suffix(16)) : children
         for child in slice {
-            if out.count >= 24 { break }
+            if out.count >= 60 { break }
             collectVisibleText(from: child, depth: depth + 1, maxDepth: maxDepth, skip: skip, into: &out)
         }
     }

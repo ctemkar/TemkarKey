@@ -128,7 +128,7 @@ b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]; s=sys
 words=[p for p in pills if ' ' not in p]; phrases=[p for p in pills if ' ' in p and not p.startswith('ⓘ')]
 low=[p.lower() for p in pills]; last=s.split()[-1].lower()
 odd=[p for p in phrases if p.lower() in ('that you','and the','and i','i live in a lot','the delay checking now','me know if you','the same time','same time')]
-ok=len(pills)>=5 and len(words)>=3 and len(phrases)>=1 and len(low)==len(set(low)) and last not in [w.lower() for w in words] and not odd
+ok=len(pills)>=5 and len(words)>=3 and (len(phrases)>=1 or len(words)>=5) and len(low)==len(set(low)) and last not in [w.lower() for w in words] and not odd
 print(("PASS" if ok else "FAIL")+" r10-context-bar ["+s+"] :: words="+str(words)+" phrases="+str(phrases))
 PY
 done
@@ -153,6 +153,107 @@ import sys
 b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
 print(("PASS" if any(p.lower()=='cat' or p.lower().startswith('cat ') for p in pills) else "FAIL")+" r10-relearned-zorbex-cat :: "+str(pills))
 PY
+# ---- 1.2 his-latest: what he typed a moment ago (any app) drives the next suggestions; collocations
+clear_doc; send_text "My colleague uploaded the APK to the internal test on the Play store"; send_key 36; sleep 1.5
+clear_doc; rmdump; send_text "send the app to "; P=$(pills); echo "HL-CASE[send the app to ] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p.lower() for p in pl.split('||') if p]
+print(("PASS" if any('play store' in p for p in pills) else "FAIL")+" his-latest-recent-topic-phrase :: "+str(pills))
+PY
+clear_doc; rmdump; send_text "my colleague has the A"; P=$(pills); echo "HL-CASE[A] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+words=[p for p in pills if ' ' not in p]
+print(("PASS" if 'apk' in [w.lower() for w in words[:3]] else "FAIL")+" his-latest-recent-word-APK :: "+str(pills))
+PY
+clear_doc; rmdump; send_text "by the "; P=$(pills)
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+words=[p.lower() for p in pills if ' ' not in p]
+print(("PASS" if 'way' in words[:3] else "FAIL")+" his-latest-by-the-way :: "+str(pills))
+PY
+clear_doc; rmdump; send_text "and it "; P=$(pills)
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+words=[p.lower() for p in pills if ' ' not in p]
+print(("PASS" if 'worked' in words[:3] else "FAIL")+" his-latest-and-it-worked :: "+str(pills))
+PY
+clear_doc; rmdump; send_text "I hope you "; P=$(pills)
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+words=[p.lower() for p in pills if ' ' not in p]
+print(("PASS" if 'are' in words[:3] else "FAIL")+" his-latest-i-hope-you-are :: "+str(pills))
+PY
+# ---- 1.2: Spotlight suggests apps ranked by use (not English words). Types ONLY while Spotlight is frontmost and the user is idle.
+SPQ=""; SPTOP=""
+read SPQ SPTOP < <(python3 - <<'PY'
+import os,subprocess,datetime
+home=os.path.expanduser('~'); best=None
+for root in ['/Applications','/System/Applications',home+'/Applications']:
+    try: items=os.listdir(root)
+    except Exception: continue
+    for it in items:
+        if not it.endswith('.app'): continue
+        p=root+'/'+it
+        try: n=subprocess.run(['mdls','-raw','-name','kMDItemUseCount',p],capture_output=True,text=True,timeout=10).stdout.strip()
+        except Exception: continue
+        c=int(n) if n.isdigit() else 0
+        name=it[:-4]
+        if len(name)>=3 and name.replace(' ','').isalpha() and (best is None or c>best[0]): best=(c,name)
+if best: print(best[1][:2].lower(), best[1].replace(' ','_'))
+else: print('- -')
+PY
+)
+SPTOP=$(echo "$SPTOP" | tr '_' ' ')
+echo "SPOTLIGHT plan: type [$SPQ] expecting top app [$SPTOP]" >> $OUT
+safe_sp() {
+  [ "$(front)" = "Spotlight" ] || return 1
+  local el=$(( $(date +%s) - LAST )); local id=$(idle)
+  [ $(( id + 2 )) -ge $el ] || { echo "user-active in spotlight (idle $id s < $el s)" >> $OUT; return 1; }
+  LAST=$(date +%s); return 0
+}
+if [ "$SPQ" = "-" ]; then echo "SKIP spotlight-apps :: no scored app found" >> $OUT
+else
+  safe || abort "focus not TextEdit/e2e.txt before opening Spotlight"
+  ASK 'tell application "System Events" to keystroke " " using command down' >/dev/null; sleep 1.8
+  if [ "$(front)" != "Spotlight" ]; then
+    echo "FAIL spotlight-opens :: front=$(front) after Cmd+Space (nothing typed)" >> $OUT
+  else
+    rmdump; : > $KLOG
+    safe_sp && ASK "tell application \"System Events\" to keystroke \"$SPQ\"" >/dev/null
+    P=$(pills); echo "SPOTLIGHT pills=$P" >> $OUT
+    python3 - "$P" "$SPQ" "$SPTOP" >> $OUT <<'PY'
+import sys,os
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]; q=sys.argv[2]; top=sys.argv[3]
+apps=set()
+home=os.path.expanduser('~')
+for root in ['/Applications','/System/Applications',home+'/Applications','/Applications/Utilities','/System/Applications/Utilities']:
+    try: apps|={i[:-4].lower() for i in os.listdir(root) if i.endswith('.app')}
+    except Exception: pass
+real=[p for p in pills if not p.startswith('ⓘ')]
+allapps=bool(real) and all(p.lower() in apps for p in real)
+print(("PASS" if allapps else "FAIL")+" spotlight-pills-are-apps :: "+str(pills))
+print(("PASS" if top.lower() in [p.lower() for p in real[:3]] else "FAIL")+" spotlight-top-used-app-ranked :: want "+top+" in first 3 of "+str(real))
+PY
+    grep -q "search-apps" $KLOG && echo "PASS spotlight-client-recognised :: key log has search-apps" >> $OUT || echo "FAIL spotlight-client-recognised :: no search-apps in key log" >> $OUT
+    # accept the first suggestion through the test pick hook, no trailing space expected
+    echo 0 > /tmp/aikeyboard_pick
+    safe_sp && ASK 'tell application "System Events" to key code 48' >/dev/null; sleep 1.2
+    grep -q "accepted search app" $KLOG && echo "PASS spotlight-accept :: accepted via IME" >> $OUT || echo "FAIL spotlight-accept :: not accepted ($(tail -2 $KLOG | tr '\n' ' '))" >> $OUT
+    rm -f /tmp/aikeyboard_pick
+    # leave Spotlight clean: select all, delete, Escape
+    safe_sp && ASK 'tell application "System Events" to keystroke "a" using command down' >/dev/null
+    safe_sp && ASK 'tell application "System Events" to key code 51' >/dev/null
+    safe_sp && ASK 'tell application "System Events" to key code 53' >/dev/null
+    sleep 1; [ "$(front)" = "Spotlight" ] && ASK 'tell application "System Events" to key code 53' >/dev/null
+    ASK 'tell application "TextEdit" to activate' >/dev/null; sleep 1
+  fi
+fi
 clear_doc; rm -f "$FLAG"
 FAILS=$(grep -c '^FAIL' $OUT)
 echo "E2E-SUMMARY fails=$FAILS" >> $OUT

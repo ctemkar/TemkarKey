@@ -16,6 +16,7 @@ struct ContentView: View {
     private var keyboardSize: String = "standard"
 
     @State private var contextNotes: String = ""
+    @State private var searchText: String = ""
     @State private var promptText = "I am heading to "
     @State private var suggestions: [String] = []
     @State private var recentSnippets: [String] = []
@@ -56,7 +57,7 @@ struct ContentView: View {
                 }
 
                 Section("About") {
-                    Text("TemkarKey build \((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev")")
+                    Text("TemkarKey v\((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev")")
                         .accessibilityIdentifier("buildStamp")
                 }
 
@@ -86,6 +87,13 @@ struct ContentView: View {
                                 .font(.body)
                         }
                     }
+                }
+
+                Section("Search (home-screen style)") {
+                    TextField("Search apps", text: $searchText)
+                        .keyboardType(.webSearch)
+                        .submitLabel(.search)
+                        .accessibilityIdentifier("searchField")
                 }
 
                 Section("Recent Learned Sentences") {
