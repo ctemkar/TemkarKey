@@ -291,6 +291,11 @@ final class PredictorEngine: @unchecked Sendable {
             do { var seenW = Set<String>(); wordsFinal = wordsFinal.filter { seenW.insert($0.lowercased()).inserted } }
 
             var phraseCands = Array(rawSentenceMatches.prefix(2)) + extPhrases
+            do {   // every phrase (also guessed ones) must join the typed text naturally
+                let jctx2 = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
+                let joined = phraseCands.filter { self.store.junctionNatural(context: jctx2, phrase: $0) }
+                if !joined.isEmpty || extPhrases.isEmpty { phraseCands = joined }
+            }
             // A phrase that is just the start of another one ("a few" next to "a few minutes") is dropped.
             func normP(_ x: String) -> String { x.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
             do { var seenN = Set<String>(); phraseCands = phraseCands.filter { seenN.insert(normP($0)).inserted } }

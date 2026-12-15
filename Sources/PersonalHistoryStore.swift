@@ -2452,7 +2452,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         if out.isEmpty {
             let lc = " " + ctxBase.lowercased() + " "
             if [" can you ", " could you ", " would you ", " please ", " send me ", " share the ", " give me "].contains(where: { lc.contains($0) }) {
-                for lead in leads.prefix(2) where !Self.phraseFunctionWords.contains(lead.lowercased()) {
+                for lead in leads.prefix(3) where !Self.phraseFunctionWords.contains(lead.lowercased()) && !["same", "other", "first", "next", "last", "latest", "new", "old", "best", "whole", "rest", "only", "most", "more", "many", "much", "few", "right", "wrong"].contains(lead.lowercased()) {
                     let p = lead + " please"
                     if seen.insert(p.lowercased()).inserted { out.append(p) }
                 }
