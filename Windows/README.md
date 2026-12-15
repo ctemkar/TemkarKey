@@ -1,0 +1,37 @@
+# AIKeyboard for Windows
+
+Commercial-grade, privacy-first local AI typing assistant for Windows 10 and Windows 11.
+
+## Architecture
+
+- **`AIKeyboard.Core`** (`.NET 8` class library)
+  - `PersonalHistoryStore.cs`: Local SQLite (`%LocalAppData%\AIKeyboard\history.db`, WAL mode) with word frequency, bigram transitions, user sentence memory, conversation-context word/phrase matching, fuzzy matching, and embedded `uncensored_words.zlib` dictionary fallback.
+  - `PredictorEngine.cs`: Debounced async ranking pipeline combining context words, SQLite + common English words, uncensored prefix matches, fuzzy fallbacks, and sentence completions.
+- **`AIKeyboard.App`** (`.NET 8` WPF + Tray background app)
+  - `KeyboardHook.cs`: Global `WH_KEYBOARD_LL` keyboard hook + `ToUnicodeEx` + `SendInput` Unicode injection (works across Win32, WPF, UWP, browsers, Electron, and terminal apps without TSF COM DLL registration).
+  - `WindowContextReader.cs`: Windows UI Automation (`AutomationElement`) visible text reader + `GetGUIThreadInfo` caret/focus screen coordinates.
+  - `CandidatePopup.xaml(.cs)`: Borderless, `WS_EX_NOACTIVATE`, Per-Monitor V2 DPI-aware floating candidate popup (`1..6`, click or `Up`/`Down` + `Tab`/`Enter` or `Alt+1..6`).
+  - `App.xaml(.cs)`: Single-instance mutex, system-tray menu (`Enabled`, `Start with Windows`, `Exit`), and rolling sentence/word buffer.
+
+## Building on Windows
+
+Prerequisites:
+- Windows 10/11
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+
+Build & publish a self-contained executable:
+
+```powershell
+cd Windows
+.\build.ps1 -Runtime win-x64
+# Or for Windows on ARM64:
+.\build.ps1 -Runtime win-arm64
+```
+
+Output will be in `Windows\dist\win-x64\AIKeyboard.exe`.
+
+## Commercial Packaging & Signing Notes
+
+1. **Code Signing**: Sign `AIKeyboard.exe` and the installer with an EV/OV Authenticode certificate (`signtool.exe sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ...`) to avoid SmartScreen warnings and ensure smooth `WH_KEYBOARD_LL` + UI Automation operation.
+2. **Installer**: Package `Windows\dist\win-x64\` with Inno Setup (per-user `%LocalAppData%\Programs\AIKeyboard` or machine-wide) or wrap in an MSIX package if distributing via Microsoft Store / enterprise MDM.
+3. **Privacy**: All keystroke history and learned sentences stay strictly local in `%LocalAppData%\AIKeyboard\history.db`.

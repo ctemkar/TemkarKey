@@ -1,0 +1,71 @@
+package com.aikeyboard.android
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TypoCorrectorTest {
+    private val corrector: TypoCorrector by lazy {
+        val candidates = listOf("src/main/assets/en_words_freq.txt", "app/src/main/assets/en_words_freq.txt")
+        val file = candidates.map { File(it) }.first { it.exists() }
+        TypoCorrector(file.readLines())
+    }
+
+    private fun autoFix(word: String): String? {
+        if (corrector.contains(word)) return null
+        val best = corrector.bestCorrection(word) ?: return null
+        return if (best.confident) best.word else null
+    }
+
+    @Test
+    fun correctsTyposThatAreNotInTheOverrideMap() {
+        val typos = mapOf(
+            "acheive" to "achieve", "calender" to "calendar", "wierd" to "weird", "neccessary" to "necessary",
+            "goverment" to "government", "enviroment" to "environment", "tounge" to "tongue", "truely" to "truly",
+            "finaly" to "finally", "adn" to "and", "waht" to "what", "jsut" to "just", "knwo" to "know",
+            "becasue" to "because", "thier" to "their"
+        )
+        val wrong = typos.filter { (typo, want) -> autoFix(typo) != want }.map { it.key + "->" + autoFix(it.key) }
+        assertTrue("wrong corrections: " + wrong, wrong.isEmpty())
+    }
+
+    @Test
+    fun leavesRealWordsAlone() {
+        for (w in listOf("the", "hello", "keyboard", "tested", "colour", "realise", "emails", "quiet", "quite", "desert", "then", "than", "trial")) {
+            assertTrue("$w should be a dictionary word", corrector.contains(w))
+        }
+        assertEquals(null, autoFix("hello"))
+    }
+
+    @Test
+    fun commonWordsAndRareCompletions() {
+        assertTrue(corrector.isCommonWord("quite"))
+        assertTrue(corrector.isCommonWord("quiet"))
+        assertFalse(corrector.isCommonWord("danny"))
+        // "adn" can only grow into rare words, so the slip of "and" may be fixed while typing
+        val rank = corrector.bestCompletionRank("adn")
+        assertTrue("adn completion rank " + rank, rank == null || rank > 20000)
+        assertTrue((corrector.bestCompletionRank("hel") ?: Int.MAX_VALUE) < 20000)
+    }
+
+    @Test
+    fun contextualNextWordsAfterThereIn() {
+        assertEquals("five", PersonalHistoryStore.contextualNextWords("I'll be there in ").firstOrNull())
+        assertEquals("I", PersonalHistoryStore.contextualNextWords("because ").firstOrNull())
+    }
+
+    @Test
+    fun neverCorrectsToNames() {
+        // "danang" must not become the name "Danny"
+        assertFalse(autoFix("danang") == "danny")
+    }
+
+    @Test
+    fun partialWordsThatCanStillGrowAreLeftAlone() {
+        for (p in listOf("hel", "thr", "beau", "comf", "importa", "definit")) {
+            assertTrue(p, corrector.isPrefixOfLongerWord(p))
+        }
+    }
+}

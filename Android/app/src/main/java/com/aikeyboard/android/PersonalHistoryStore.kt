@@ -1,0 +1,2103 @@
+package com.aikeyboard.android
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.io.ByteArrayOutputStream
+import java.util.zip.Inflater
+import kotlin.math.hypot
+import kotlin.math.min
+
+class PersonalHistoryStore private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "history.db", null, 1) {
+
+    private val appContext = context.applicationContext
+
+    private val uncensoredDictionary: List<String> by lazy {
+        loadUncensoredDictionary(appContext)
+    }
+
+    companion object {
+        @Volatile
+        private var instance: PersonalHistoryStore? = null
+
+        fun getInstance(context: Context): PersonalHistoryStore =
+            instance ?: synchronized(this) {
+                instance ?: PersonalHistoryStore(context).also { instance = it }
+            }
+
+        private fun loadUncensoredDictionary(context: Context): List<String> {
+            return try {
+                context.assets.open("uncensored_words.zlib").use { input ->
+                    val compressed = input.readBytes()
+                    val inflater = Inflater(true)
+                    inflater.setInput(compressed)
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(16384)
+                    while (!inflater.finished()) {
+                        val count = inflater.inflate(buffer)
+                        if (count == 0 && inflater.needsInput()) break
+                        out.write(buffer, 0, count)
+                    }
+                    inflater.end()
+                    out.toString(Charsets.UTF_8.name()).split("\n").filter { it.isNotEmpty() }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        private val commonEnglishWords = listOf(
+            "the", "be", "to", "of", "and", "a", "in", "that", "have", "I",
+            "it", "for", "not", "on", "with", "he", "as", "you", "do", "at",
+            "this", "but", "his", "by", "from", "they", "we", "say", "her", "she",
+            "or", "an", "will", "my", "one", "all", "would", "there", "their", "what",
+            "so", "up", "out", "if", "about", "who", "get", "which", "go", "me",
+            "when", "make", "can", "like", "time", "no", "just", "him", "know", "take",
+            "people", "into", "year", "your", "good", "some", "could", "them", "see", "other",
+            "than", "then", "now", "look", "only", "come", "its", "over", "think", "also",
+            "back", "after", "use", "two", "how", "our", "work", "first", "well", "way",
+            "even", "new", "want", "because", "any", "these", "give", "day", "most", "us",
+            "is", "are", "was", "were", "been", "am", "has", "had", "did", "does",
+            "hello", "hi", "hey", "bye", "baby", "thanks", "thank", "please", "sorry", "okay",
+            "yes", "yeah", "nope", "maybe", "sure", "great", "nice", "cool", "love", "miss",
+            "home", "house", "office", "room", "car", "phone", "call", "text", "message", "email",
+            "today", "tomorrow", "tonight", "yesterday", "morning", "afternoon", "evening", "night", "week", "weekend",
+            "soon", "later", "already", "still", "always", "never", "often", "sometimes", "usually", "really",
+            "very", "much", "many", "more", "little", "few", "long", "short", "big", "small",
+            "right", "left", "here", "where", "why", "who", "whose", "whom", "before", "during",
+            "going", "coming", "heading", "leaving", "working", "doing", "making", "looking", "getting", "trying",
+            "waiting", "eating", "drinking", "sleeping", "walking", "driving", "running", "talking", "meeting", "calling",
+            "need", "help", "find", "tell", "ask", "feel", "try", "leave", "keep",
+            "let", "begin", "seem", "talk", "turn", "start", "might", "show", "hear", "play",
+            "run", "move", "live", "believe", "hold", "bring", "happen", "write", "provide", "sit",
+            "stand", "lose", "pay", "meet", "include", "continue", "set", "learn", "change", "lead",
+            "understand", "watch", "follow", "stop", "create", "speak", "read", "allow", "add", "spend",
+            "grow", "open", "walk", "win", "offer", "remember", "consider", "appear", "buy", "wait",
+            "serve", "die", "send", "expect", "build", "stay", "fall", "cut", "reach", "kill",
+            "remain", "suggest", "raise", "pass", "sell", "require", "report", "decide", "pull", "dinner",
+            "lunch", "breakfast", "coffee", "tea", "water", "food", "happy", "tired", "busy", "free",
+            "ready", "done", "late", "early", "fine", "bad", "best", "better", "worse", "same",
+            "different", "next", "last", "own", "able", "true", "false", "real", "full", "easy",
+            "hard", "fast", "slow", "hot", "cold", "warm", "rain", "sun", "friend", "family",
+            "status", "update", "check", "running", "server", "dashboard", "desk", "plan", "trade", "trades",
+            "replied", "replies", "replying", "reply", "received", "responded", "returned", "reached",
+            "reviewed", "removed", "reminded", "reported", "requested", "resolved", "checked", "updated",
+            "tried", "started", "finished", "worked", "sent", "seen", "done", "gone", "taken", "given",
+            "written", "spoken", "broken", "chosen", "known", "shown", "told", "said", "made", "found",
+            "heard", "left", "kept", "felt", "paid", "met", "built", "bought", "brought", "thought",
+            "forgot", "forget", "forgetting", "forgets", "forgotten", "forgive", "forgave", "forgiven",
+            "remembered", "slept", "woke", "woken", "ate", "eaten", "drank", "drunk", "fell", "fallen",
+            "wrote", "grew", "grown", "knew", "three", "through", "throw", "threw", "thrown", "drove", "driven", "stole", "stolen",
+            "wore", "worn", "tore", "torn", "beat", "beaten", "hid", "hidden", "ran", "swam",
+            "began", "begun", "sang", "sung", "rang", "rung", "shook", "shaken", "took", "gave",
+            "came", "went", "got", "gotten", "sat", "stood", "understood", "lost", "won", "held",
+            "led", "fed", "meant", "spent", "lent", "bent", "caught", "taught", "fought", "sought",
+            "clear", "world", "word", "project", "beautiful", "beauty",
+            "comfortable", "comfort", "important", "importance", "definitely", "definite", "spelling",
+            "receive", "address", "separate", "occurred", "weird", "luck", "until"
+        )
+
+        private val commonEnglishWordSet: Set<String> by lazy {
+            commonEnglishWords.map { it.lowercase() }.toSet()
+        }
+
+        private val commonTypoCorrections = mapOf(
+            "teh" to "the",
+            "tehe" to "the",
+            "thx" to "thanks",
+            "helo" to "hello",
+            "recieve" to "receive",
+            "adress" to "address",
+            "adres" to "address",
+            "seperate" to "separate",
+            "occured" to "occurred",
+            "wierd" to "weird",
+            "definitly" to "definitely",
+            "definately" to "definitely",
+            "improtant" to "important",
+            "beutiful" to "beautiful",
+            "comforatble" to "comfortable",
+            "speling" to "spelling",
+            "wich" to "which",
+            "tomorow" to "tomorrow",
+            "tommorrow" to "tomorrow",
+            "untill" to "until",
+            "becuase" to "because",
+            "beleive" to "believe",
+            "freind" to "friend"
+        )
+
+        /** Apostrophe-less contractions; applied on commit, not while the word is being typed. */
+        private val contractionFixes = mapOf(
+            "dont" to "don't", "didnt" to "didn't", "doesnt" to "doesn't", "isnt" to "isn't", "wasnt" to "wasn't",
+            "werent" to "weren't", "arent" to "aren't", "havent" to "haven't", "hasnt" to "hasn't", "hadnt" to "hadn't",
+            "couldnt" to "couldn't", "shouldnt" to "shouldn't", "wouldnt" to "wouldn't", "cant" to "can't", "wont" to "won't",
+            "im" to "I'm", "ive" to "I've", "youre" to "you're", "youve" to "you've", "youll" to "you'll",
+            "theyre" to "they're", "theyve" to "they've", "thats" to "that's", "whats" to "what's", "theres" to "there's",
+            "wheres" to "where's", "hows" to "how's", "aint" to "ain't", "wouldve" to "would've", "couldve" to "could've",
+            "shouldve" to "should've", "alot" to "a lot"
+        )
+
+        /** Chat slang, tech words and common Hinglish that must never be "corrected". */
+        private val protectedWords = setOf(
+            "lol", "lmao", "omg", "btw", "idk", "tbh", "imo", "imho", "brb", "ttyl", "pls", "plz", "ok", "okay",
+            "ya", "yea", "nah", "haha", "hahaha", "hehe", "hmm", "umm", "gonna", "wanna", "gotta", "kinda", "sorta",
+            "dunno", "yep", "nope", "bro", "sis", "wifi", "app", "apps", "emoji", "ios", "android", "mac", "macbook",
+            "iphone", "ipad", "google", "gmail", "whatsapp", "zoom", "uber", "grab", "ai", "api", "url", "http",
+            "https", "www", "com", "github", "xcode", "gradle", "kotlin", "adb", "apk", "danang", "pattaya", "jomtien",
+            "gemini", "chatgpt", "claude", "grok", "binance", "crypto",
+            "kya", "hai", "hain", "nahi", "nahin", "haan", "acha", "accha", "achha", "theek", "thik", "kaise",
+            "kaisa", "kaha", "kahan", "kab", "kyun", "kyu", "kuch", "bhi", "aur", "mein", "tum", "aap", "hum",
+            "yaar", "bhai", "chalo", "abhi", "baad", "pehle", "karo", "karna", "kar", "raha", "rahi", "rahe",
+            "gaya", "gayi", "hoga", "tha", "thi", "hoon", "mujhe", "tujhe", "kal", "aaj", "bas", "matlab", "sab",
+            "wala", "wali", "toh", "phir", "kitna", "kitne", "kaun", "yeh", "woh", "bolo", "dekho", "samjha",
+            "pata", "chahiye", "lekin", "sahi", "galat", "khana", "paani", "ghar", "dost"
+        )
+
+        val validTwoLetterWords = setOf(
+            "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "if", "in", "is", "it", "me",
+            "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we", "ya", "yo", "ah", "eh", "uh"
+        )
+
+        fun contextTokens(text: String): List<String> =
+            text.lowercase().replace('’', '\'').split(Regex("[^\\p{L}\\p{N}']+")).filter { it.isNotEmpty() }
+
+        private val pastParticipleAuxiliaries = setOf(
+            "have", "has", "had", "haven't", "hasn't", "hadn't",
+            "been", "was", "were", "being", "get", "got"
+        )
+
+        private val irregularParticiples = setOf(
+            "been", "done", "gone", "seen", "sent", "taken", "given", "written",
+            "spoken", "broken", "chosen", "known", "shown", "told", "said", "made",
+            "found", "heard", "left", "kept", "felt", "paid", "met", "built",
+            "bought", "brought", "thought", "caught", "taught", "read", "run"
+        )
+
+        private fun looksLikePastParticiple(word: String): Boolean {
+            val lower = word.lowercase()
+            return lower.endsWith("ed") || lower.endsWith("en") || irregularParticiples.contains(lower)
+        }
+
+        private val commonNextWordBigrams = mapOf(
+            "quickly" to listOf("as", "and", "enough", "to"),
+            "as" to listOf("possible", "soon", "well", "much", "long"),
+            "possible" to listOf("to", "for", "and", "after"),
+            "soon" to listOf("as", "after", "enough", "then"),
+            "quite" to listOf("a", "well", "good", "sure"),
+            "quick" to listOf("question", "call", "reply", "look"),
+            "than" to listOf("i", "the", "ever", "you"),
+            "whatever" to listOf("you", "happens", "is"),
+            "sounds" to listOf("good", "great", "like"),
+            "looking" to listOf("forward", "for", "at"),
+            "forgot" to listOf("to", "where", "what", "about", "that", "my"),
+            "forget" to listOf("to", "about", "what", "where", "that", "it"),
+            "remember" to listOf("where", "what", "when", "that", "how", "if"),
+            "where" to listOf("you", "we", "they", "it", "is", "are"),
+            "what" to listOf("you", "happened", "time", "is", "are", "do"),
+            "when" to listOf("you", "we", "it", "is", "are", "did"),
+            "how" to listOf("you", "are", "much", "long", "many", "about"),
+            "why" to listOf("you", "are", "did", "not", "is", "do"),
+            "you" to listOf("were", "are", "want", "need", "have", "can"),
+            "were" to listOf("you", "there", "going", "at", "in", "on"),
+            "are" to listOf("you", "we", "they", "still", "free", "going"),
+            "to" to listOf("tell", "go", "be", "see", "get", "check"),
+            "about" to listOf("it", "that", "the", "you", "this", "what"),
+            "just" to listOf("forgot", "got", "wanted", "checked", "saw", "woke"),
+            "want" to listOf("to", "you", "it", "some", "more", "this"),
+            "need" to listOf("to", "you", "it", "some", "more", "help"),
+            "going" to listOf("to", "home", "out", "now", "back", "there"),
+            "have" to listOf("to", "you", "a", "some", "time", "it"),
+            "did" to listOf("you", "not", "it", "we", "they", "that"),
+            "do" to listOf("you", "not", "it", "we", "they", "that"),
+            "think" to listOf("about", "so", "it", "we", "you", "that"),
+            "know" to listOf("where", "what", "when", "if", "how", "that"),
+            "tell" to listOf("you", "me", "him", "her", "them", "us"),
+            "see" to listOf("you", "what", "if", "it", "that", "him"),
+            "check" to listOf("it", "with", "on", "the", "if", "that"),
+            "that" to listOf("you", "we", "is", "was", "it", "sounds"),
+            "if" to listOf("you", "we", "it", "there", "they", "anything"),
+            "my" to listOf("phone", "place", "way", "car", "friend", "room"),
+            "i" to listOf("am", "was", "will", "just", "think", "forgot"),
+            "i'm" to listOf("in", "on", "at", "going", "not", "sorry"),
+            "it" to listOf("was", "is", "will", "looks", "sounds", "takes"),
+            "this" to listOf("is", "was", "weekend", "morning", "evening", "week"),
+            "good" to listOf("morning", "afternoon", "evening", "night", "idea", "plan", "luck"),
+            "love" to listOf("you", "it", "to", "that", "this", "the"),
+            "hope" to listOf("you", "it", "to", "that", "everything", "so"),
+            "because" to listOf("of", "I", "it", "the", "you", "we"),
+            "thank" to listOf("you"),
+            "thanks" to listOf("for", "a", "so"),
+            "time" to listOf("is", "to", "for", "you", "do", "will"),
+            "please" to listOf("let", "send", "call", "tell", "check", "do"),
+            "its" to listOf("a", "not", "the", "going", "been", "just"),
+            "it's" to listOf("a", "not", "the", "going", "been", "just"),
+            "gonna" to listOf("be", "have", "go", "get", "need", "do"),
+            "wanna" to listOf("go", "be", "see", "get", "know", "do"),
+            "ready" to listOf("to", "for", "when", "now", "soon"),
+            "able" to listOf("to"),
+            "will" to listOf("be", "you", "do", "have", "see", "get"),
+            "would" to listOf("be", "you", "like", "have", "love", "not"),
+            "could" to listOf("you", "be", "not", "have", "we", "I"),
+            "should" to listOf("be", "we", "I", "you", "have", "not"),
+            "can" to listOf("you", "I", "we", "be", "do", "get"),
+            "talk" to listOf("to", "about", "soon", "later", "with"),
+            "call" to listOf("me", "you", "him", "her", "back", "later"),
+            "send" to listOf("me", "it", "the", "you", "them", "a"),
+            "let" to listOf("me", "us", "you", "him", "it", "her"),
+            "get" to listOf("it", "the", "a", "back", "to", "some"),
+            "got" to listOf("it", "a", "the", "to", "my", "your"),
+            "feel" to listOf("like", "better", "good", "bad", "free", "the"),
+            "like" to listOf("to", "a", "the", "this", "that", "it"),
+            "nice" to listOf("to", "one", "work", "day", "meeting", "idea"),
+            "great" to listOf("to", "idea", "job", "news", "day", "work"),
+            "really" to listOf("want", "need", "like", "good", "appreciate", "sorry"),
+            "very" to listOf("much", "good", "well", "nice", "happy", "sorry"),
+            "sorry" to listOf("about", "for", "I", "to", "but", "you"),
+            "hello" to listOf("there", "everyone", "sir", "again", "how"),
+            "hey" to listOf("there", "how", "man", "are", "what", "can"),
+            "okay" to listOf("let", "I", "so", "thanks", "sure", "great"),
+            "ok" to listOf("let", "I", "so", "thanks", "sure", "great"),
+            "yes" to listOf("I", "please", "we", "that", "of", "sure"),
+            "yeah" to listOf("I", "that", "sure", "it", "we", "me"),
+            "sure" to listOf("thing", "I", "let", "will", "no", "that"),
+            "maybe" to listOf("we", "I", "later", "tomorrow", "you", "not"),
+            "tomorrow" to listOf("morning", "at", "I", "is", "we", "afternoon"),
+            "today" to listOf("I", "is", "we", "at", "was", "it"),
+            "tonight" to listOf("I", "at", "we", "is", "after", "maybe"),
+            "for" to listOf("the", "a", "you", "your", "me", "this"),
+            "at" to listOf("the", "home", "work", "least", "a", "my"),
+            "on" to listOf("the", "my", "it", "a", "monday", "time"),
+            "they" to listOf("are", "were", "have", "will", "said", "can"),
+            "we" to listOf("are", "can", "will", "have", "should", "need"),
+            "he" to listOf("is", "was", "has", "said", "will", "would"),
+            "she" to listOf("is", "was", "has", "said", "will", "would"),
+            "there" to listOf("is", "are", "was", "will", "you", "were"),
+            "here" to listOf("is", "you", "we", "are", "it", "to"),
+            "so" to listOf("I", "we", "it", "much", "you", "what"),
+            "but" to listOf("I", "it", "we", "you", "if", "then"),
+            "then" to listOf("we", "I", "you", "it", "what", "the"),
+            "also" to listOf("I", "we", "you", "the", "a", "can"),
+            "not" to listOf("sure", "a", "the", "going", "yet", "really"),
+            "im" to listOf("not", "going", "sorry", "so", "at", "a"),
+            "i'll" to listOf("be", "let", "do", "send", "call", "check"),
+            "i've" to listOf("been", "got", "a", "just", "never", "had"),
+            "don't" to listOf("know", "worry", "forget", "have", "think", "want"),
+            "can't" to listOf("wait", "believe", "find", "make", "do", "see"),
+            "live" to listOf("in", "with", "on", "at", "near", "there"),
+            "in" to listOf("the", "a", "my", "this", "about", "case"),
+            "the" to listOf("same", "best", "other", "first", "next", "one"),
+            "a" to listOf("lot", "few", "little", "bit", "good", "great"),
+            "and" to listOf("then", "I", "the", "a", "we", "you"),
+            "your" to listOf("name", "email", "phone", "number", "message", "help"),
+            "me" to listOf("know", "a", "the", "to", "your", "about"),
+            "us" to listOf("know", "to", "a", "the", "some", "your"),
+            "be" to listOf("a", "able", "there", "back", "sure", "in"),
+            "been" to listOf("a", "there", "to", "thinking", "working", "busy"),
+            "am" to listOf("I", "not", "going", "so", "at", "here"),
+            "was" to listOf("a", "not", "the", "going", "just", "there"),
+            "is" to listOf("a", "the", "it", "not", "there", "this"),
+            "who" to listOf("is", "are", "was", "will", "can", "do"),
+            "which" to listOf("one", "is", "are", "of", "was", "means"),
+            "come" to listOf("to", "back", "on", "here", "over", "with"),
+            "go" to listOf("to", "back", "home", "out", "ahead", "for"),
+            "make" to listOf("sure", "a", "it", "the", "me", "some"),
+            "take" to listOf("a", "it", "the", "care", "me", "your"),
+            "give" to listOf("me", "it", "you", "a", "the", "them"),
+            "ask" to listOf("him", "her", "them", "me", "if", "for"),
+            "use" to listOf("the", "a", "this", "your", "it", "my"),
+            "work" to listOf("on", "with", "at", "for", "out", "from"),
+            "meet" to listOf("you", "me", "at", "up", "him", "her"),
+            "buy" to listOf("a", "it", "the", "some", "me", "this"),
+            "wait" to listOf("for", "a", "until", "I", "let", "here"),
+            "help" to listOf("me", "you", "with", "us", "out", "them"),
+            "free" to listOf("to", "for", "tonight", "tomorrow", "now", "today"),
+            "home" to listOf("now", "soon", "later", "by", "at", "tomorrow")
+        )
+
+        fun contextualNextWords(sentence: String): List<String> {
+            val words = sentence.trim().lowercase().split(Regex("\\s+"))
+                .map { it.trim { c -> !c.isLetterOrDigit() && c != '\'' } }
+                .filter { it.isNotEmpty() }
+            if (words.size >= 3) {
+                val k3 = "${words[words.size - 3]} ${words[words.size - 2]} ${words[words.size - 1]}"
+                commonThreeWordNextWords[k3]?.let { return it }
+            }
+            if (words.size >= 2) {
+                val k2 = "${words[words.size - 2]} ${words[words.size - 1]}"
+                commonTwoWordNextWords[k2]?.let { return it }
+            }
+            words.lastOrNull()?.let { last -> commonOneWordNextWords[last]?.let { return it } }
+            return emptyList()
+        }
+
+        /** Next words after a single common word, used when no longer phrase matches. */
+        private val commonOneWordNextWords = mapOf(
+            "because" to listOf("I", "of", "it", "you", "the", "we"),
+            "their" to listOf("own", "new", "house", "way", "work", "family"),
+            "quite" to listOf("a", "good", "well", "sure", "nice", "busy"),
+            "thanks" to listOf("for", "so", "a", "again"),
+            "thank" to listOf("you", "god", "goodness"),
+            "really" to listOf("good", "nice", "want", "need", "like", "appreciate"),
+            "probably" to listOf("not", "be", "the", "going"),
+            "definitely" to listOf("not", "will", "a", "the"),
+            "tomorrow" to listOf("morning", "at", "is", "night"),
+            "until" to listOf("the", "then", "tomorrow", "next"),
+            "believe" to listOf("me", "it", "that", "you"),
+            "receive" to listOf("the", "a", "it", "your"),
+            "friend" to listOf("of", "and", "is", "who"),
+            "separate" to listOf("from", "the", "rooms", "ways"),
+            "weird" to listOf("and", "but", "that", "thing"),
+            "just" to listOf("a", "wanted", "got", "the"),
+            "know" to listOf("what", "if", "how", "that"),
+            "what" to listOf("is", "are", "do", "about"),
+            "and" to listOf("I", "the", "then", "we"),
+            "with" to listOf("the", "you", "me", "a")
+        )
+
+        private val commonThreeWordNextWords = mapOf(
+            "where did you" to listOf("go", "disappear", "put", "find", "get", "stay"),
+            "what did you" to listOf("say", "do", "get", "mean", "think", "buy"),
+            "when did you" to listOf("get", "leave", "arrive", "send", "come"),
+            "how did you" to listOf("do", "get", "find", "know"),
+            "why did you" to listOf("do", "say", "leave", "ask"),
+            "where are you" to listOf("going", "at", "staying", "now"),
+            "what are you" to listOf("doing", "thinking", "eating", "saying"),
+            "am heading to" to listOf("the", "work", "home", "bed", "town", "sleep"),
+            "i hope you" to listOf("are", "have", "get", "feel", "enjoy", "can"),
+            "let me know" to listOf("when", "if", "what", "how", "asap"),
+            "be there in" to listOf("five", "a", "10", "an", "the"),
+            "be back in" to listOf("five", "a", "10", "an", "the"),
+            "be home in" to listOf("five", "a", "10", "an", "the"),
+            "be ready in" to listOf("five", "a", "10", "an", "the"),
+            "be done in" to listOf("five", "a", "10", "an", "the"),
+            "see you in" to listOf("a", "the", "five", "an")
+        )
+
+        private val commonTwoWordNextWords = mapOf(
+            "did you" to listOf("go", "disappear", "get", "see", "find", "put"),
+            "do you" to listOf("want", "know", "have", "need", "think"),
+            "are you" to listOf("going", "free", "here", "ready", "coming"),
+            "have you" to listOf("been", "seen", "heard", "eaten", "tried"),
+            "can you" to listOf("send", "check", "help", "tell", "let"),
+            "what is" to listOf("the", "your", "this", "that", "it", "going"),
+            "i love" to listOf("you", "it", "that", "this", "to", "the"),
+            "heading to" to listOf("the", "work", "home", "bed", "town", "sleep"),
+            "hope you" to listOf("are", "have", "get", "feel", "enjoy", "can"),
+            "how are" to listOf("you", "things", "your", "we", "they"),
+            "see you" to listOf("soon", "later", "there", "tomorrow", "then"),
+            "sounds good" to listOf("to", "for", "with"),
+            "call you" to listOf("back", "later", "tomorrow", "when", "soon"),
+            "to you" to listOf("later", "soon", "tomorrow"),
+            "send me" to listOf("the", "a", "your", "an"),
+            "me the" to listOf("details", "link", "file", "address", "report"),
+            "so much" to listOf("for"),
+            "much for" to listOf("your", "the", "everything"),
+            "for your" to listOf("help", "time", "reply", "patience"),
+            "me know" to listOf("if", "when", "what"),
+            "know if" to listOf("you"),
+            "if you" to listOf("need", "have", "can", "want", "are"),
+            "you have" to listOf("any", "a", "time"),
+            "have any" to listOf("questions", "updates"),
+            "a little" to listOf("bit", "late", "more"),
+            "running a" to listOf("little", "bit"),
+            "i will" to listOf("be", "call", "send", "check", "let"),
+            "will call" to listOf("you")
+        )
+
+        private val commonThreeWordContinuations = mapOf(
+            "where did you" to listOf("go?", "disappear?", "put it?", "find it?", "get it?", "stay?"),
+            "what did you" to listOf("say?", "do?", "get?", "mean?", "think?", "buy?"),
+            "when did you" to listOf("get back?", "get here?", "leave?", "arrive?"),
+            "how did you" to listOf("do that?", "get there?", "find it?", "know?"),
+            "why did you" to listOf("do that?", "say that?", "leave?", "ask?"),
+            "where are you" to listOf("going?", "right now?", "at?", "staying?"),
+            "what are you" to listOf("doing?", "up to?", "thinking?", "eating?"),
+            "am heading to" to listOf("the office now.", "work now.", "bed soon.", "meet you."),
+            "i hope you" to listOf("are doing well!", "have a great day!", "feel better soon!"),
+            "let me know" to listOf("when you are free.", "if you need anything.", "what you think.")
+        )
+
+        private val commonTwoWordContinuations = mapOf(
+            "did you" to listOf("go?", "disappear?", "get it?", "see that?", "find it?", "make it home?"),
+            "where did" to listOf("you go?", "you put it?", "you find it?"),
+            "what did" to listOf("you say?", "you do?", "you get?"),
+            "are you" to listOf("free today?", "free later?", "on your way?"),
+            "do you" to listOf("want to go?", "have time today?", "know where it is?"),
+            "can you" to listOf("send me that?", "let me know?", "check on that?"),
+            "what is" to listOf("the plan?", "the status?", "the address?", "going on?"),
+            "i love" to listOf("it!", "this so much!", "that idea!", "to hear that!"),
+            "heading to" to listOf("the office now.", "work now.", "bed soon."),
+            "hope you" to listOf("are doing well!", "have a great day!", "feel better soon!"),
+            "see you" to listOf("soon!", "later!", "tomorrow!", "then."),
+            "good morning" to listOf("everyone!", "to you!", "how are you?"),
+            "how are" to listOf("you doing?", "you today?", "things going?")
+        )
+
+        private val commonContinuationPhrases = mapOf(
+            "forgot" to listOf("where you were", "what you said", "to tell you", "about that"),
+            "forget" to listOf("about it", "to tell you", "where you were", "what I said"),
+            "remember" to listOf("where you were", "what you said", "when we met"),
+            "where" to listOf("did you go?", "did you disappear?", "are you?", "are you going?", "is it?"),
+            "what" to listOf("you said", "happened there", "time are you free", "do you think"),
+            "when" to listOf("you are free", "are you coming", "did you get back"),
+            "know" to listOf("where you are", "what you mean", "if you are free"),
+            "think" to listOf("about it", "we should go", "so too"),
+            "want" to listOf("to go out", "to see you", "to check on"),
+            "need" to listOf("to check that", "to go now", "to talk to you"),
+            "going" to listOf("to be there", "home now", "to check on"),
+            "just" to listOf("got home", "woke up", "checking in", "forgot about that"),
+            "sorry" to listOf("for the delay", "I missed that", "about that"),
+            "thanks" to listOf("for letting me know", "for the update", "so much"),
+            "thank" to listOf("you so much", "you for the update")
+        )
+
+        private val qwertyCoords = mapOf(
+            'q' to (0.0 to 0.0), 'w' to (1.0 to 0.0), 'e' to (2.0 to 0.0), 'r' to (3.0 to 0.0), 't' to (4.0 to 0.0),
+            'y' to (5.0 to 0.0), 'u' to (6.0 to 0.0), 'i' to (7.0 to 0.0), 'o' to (8.0 to 0.0), 'p' to (9.0 to 0.0),
+            'a' to (0.4 to 1.0), 's' to (1.4 to 1.0), 'd' to (2.4 to 1.0), 'f' to (3.4 to 1.0), 'g' to (4.4 to 1.0),
+            'h' to (5.4 to 1.0), 'j' to (6.4 to 1.0), 'k' to (7.4 to 1.0), 'l' to (8.4 to 1.0),
+            'z' to (1.0 to 2.0), 'x' to (2.0 to 2.0), 'c' to (3.0 to 2.0), 'v' to (4.0 to 2.0),
+            'b' to (5.0 to 2.0), 'n' to (6.0 to 2.0), 'm' to (7.0 to 2.0)
+        )
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ngrams (
+                prev_word TEXT NOT NULL,
+                word TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 1,
+                last_used REAL NOT NULL,
+                PRIMARY KEY (prev_word, word)
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_ngrams_word ON ngrams(word);")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS style_sentences (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sentence TEXT NOT NULL UNIQUE,
+                count INTEGER NOT NULL DEFAULT 1,
+                last_used REAL NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sentences_last_used ON style_sentences(last_used DESC);")
+        seedDefaultsIfNeeded(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        db.execSQL("CREATE TABLE IF NOT EXISTS user_vocab (lower TEXT PRIMARY KEY, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL);")
+        db.execSQL("CREATE TABLE IF NOT EXISTS user_pairs (prev TEXT NOT NULL, lower TEXT NOT NULL, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL, PRIMARY KEY (prev, lower));")
+        seedDefaultsIfNeeded(db)
+    }
+
+    private fun seedDefaultsIfNeeded(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis() / 1000.0 - 86400.0
+
+        val wordCount = db.rawQuery("SELECT COUNT(*) FROM ngrams;", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        if (wordCount == 0) {
+            val starterWords = listOf(
+                "" to "the", "" to "that", "" to "this", "" to "there", "" to "they", "" to "their",
+                "" to "what", "" to "when", "" to "where", "" to "which", "" to "with", "" to "would",
+                "" to "about", "" to "after", "" to "again", "" to "already", "" to "also", "" to "always",
+                "" to "around", "" to "because", "" to "before", "" to "being", "" to "between", "" to "building",
+                "" to "could", "" to "doing", "" to "going", "" to "good", "" to "great", "" to "have",
+                "" to "having", "" to "heading", "" to "hello", "" to "here", "" to "home", "" to "just",
+                "" to "know", "" to "later", "" to "like", "" to "looking", "" to "make", "" to "maybe",
+                "" to "meeting", "" to "morning", "" to "much", "" to "need", "" to "never", "" to "next",
+                "" to "night", "" to "okay", "" to "other", "" to "people", "" to "please", "" to "probably",
+                "" to "really", "" to "right", "" to "should", "" to "since", "" to "some", "" to "something",
+                "" to "soon", "" to "still", "" to "sure", "" to "thanks", "" to "thank", "" to "think",
+                "" to "today", "" to "tomorrow", "" to "tonight", "" to "want", "" to "well", "" to "will",
+                "" to "work", "" to "working", "" to "yeah", "" to "yesterday",
+                "i" to "am", "am" to "heading", "heading" to "to", "going" to "to", "want" to "to",
+                "need" to "to", "have" to "to", "thank" to "you", "see" to "you", "let" to "me"
+            )
+            db.beginTransaction()
+            try {
+                for ((prev, word) in starterWords) {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO ngrams (prev_word, word, count, last_used) VALUES (?, ?, 1, ?);",
+                        arrayOf(prev, word, now)
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+
+        run {
+            val starterBigrams = listOf(
+                "i" to "am", "i" to "will", "i" to "think", "i" to "need",
+                "am" to "going", "am" to "on", "am" to "heading",
+                "going" to "to", "heading" to "to", "want" to "to", "need" to "to", "have" to "to",
+                "to" to "the", "to" to "be", "to" to "see", "to" to "get",
+                "the" to "office", "the" to "meeting", "the" to "details",
+                "on" to "my", "my" to "way", "way" to "there", "there" to "soon",
+                "let" to "me", "me" to "know", "know" to "when", "when" to "you",
+                "you" to "are", "are" to "free", "are" to "you", "how" to "are",
+                "see" to "you", "you" to "soon", "you" to "later",
+                "thank" to "you", "thanks" to "for", "for" to "the",
+                "sounds" to "good", "good" to "morning", "to" to "me",
+                "i'll" to "be", "be" to "there", "can" to "you", "could" to "you",
+                "at" to "the", "in" to "the", "with" to "you", "right" to "now"
+            )
+            val starterSentences = listOf(
+                "I am heading to the office now.",
+                "On my way there soon.",
+                "Let me know when you are free.",
+                "Let me know if you need anything else.",
+                "Thanks, sounds good to me!",
+                "I'll check and get back to you.",
+                "I'm on it, give me a few minutes.",
+                "Can you share the latest status?",
+                "What is the current status?",
+                "Everything looks good on my end.",
+                "I'll take a look right now.",
+                "Sounds like a good plan.",
+                "Sorry for the delay, checking now.",
+                "Could you send me the details?",
+                "Thank you for the update!"
+            )
+            db.beginTransaction()
+            try {
+                for ((prev, word) in starterBigrams) {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO ngrams (prev_word, word, count, last_used) VALUES (?, ?, 1, ?);",
+                        arrayOf(prev, word, now)
+                    )
+                }
+                for (s in starterSentences) {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO style_sentences (sentence, count, last_used) VALUES (?, 1, ?);",
+                        arrayOf(s, now)
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+    }
+
+    fun recordWord(word: String, previousWord: String = "", force: Boolean = false) {
+        recordToken(word, previousWord)
+        val trimmedWord = word.trim()
+        if (trimmedWord.length < 2) return
+        val lower = trimmedWord.lowercase()
+        if (commonTypoCorrections.containsKey(lower)) return
+        // Never learn multi-word strings or fragments, and don't learn typos the corrector can fix.
+        if (lower.any { it.isWhitespace() }) return
+        if (!force) {
+            if (lower.length == 2 && !validTwoLetterWords.contains(lower) && !protectedWords.contains(lower)) return
+            if (typoCorrection(lower) != null) {
+                val best = typoCorrector.bestCorrection(lower)
+                if (best != null && best.distance <= 0.6 && best.rank < 10000) return
+            }
+            // Half-typed words ("th", "tha", "becau") are not words: a word that isn't in the
+            // dictionary but starts a common one is a fragment, so don't learn it.
+            if (!commonEnglishWordSet.contains(lower) && !protectedWords.contains(lower)) {
+                val rank = typoCorrector.rank(lower)
+                if (lower.length == 3 && (rank ?: Int.MAX_VALUE) >= 6000) return
+                val longer = typoCorrector.bestCompletionRank(lower)
+                if (rank == null && longer != null && longer < 5000) return
+            }
+        }
+        val cleanWord = if (lower == "i" || lower.startsWith("i'")) "I" + lower.drop(1) else lower
+        val rawPrev = previousWord.trim().lowercase()
+        val cleanPrev = commonTypoCorrections[rawPrev] ?: rawPrev
+        val now = System.currentTimeMillis() / 1000.0
+        writableDatabase.execSQL(
+            """
+            INSERT INTO ngrams (prev_word, word, count, last_used)
+            VALUES (?, ?, 1, ?)
+            ON CONFLICT(prev_word, word) DO UPDATE SET
+                count = count + 1,
+                last_used = excluded.last_used;
+            """.trimIndent(),
+            arrayOf(cleanPrev, cleanWord, now)
+        )
+    }
+
+    private val typoCorrector: TypoCorrector by lazy { TypoCorrector.load(appContext) }
+
+    private val prefs by lazy { appContext.getSharedPreferences("aikeyboard_autocorrect", Context.MODE_PRIVATE) }
+
+    /** Words whose autocorrect he undid. Each rejection expires after 14 days, so a stray backspace
+     *  can never permanently switch off a common fix like "becasue" -> "because". */
+    private val rejectedAutocorrections: MutableSet<String> by lazy {
+        val now = System.currentTimeMillis()
+        val ttl = 14L * 24 * 3600 * 1000
+        val live = HashSet<String>()
+        for (e in prefs.getStringSet("rejected_ts", emptySet()) ?: emptySet()) {
+            val i = e.lastIndexOf('|')
+            val t = if (i > 0) e.substring(i + 1).toLongOrNull() else null
+            if (i > 0 && t != null && now - t < ttl) live.add(e.substring(0, i))
+        }
+        // Old builds stored permanent rejections: drop them.
+        prefs.edit().remove("rejected").remove("undone_once").putBoolean("rejected_r8_ttl", true).apply()
+        java.util.Collections.synchronizedSet(live)
+    }
+
+    /** Loads the dictionary off the main thread so the first keystroke is not delayed. */
+    fun warmUp() {
+        typoCorrector.wordCount
+        uncensoredDictionary.size
+    }
+
+    /** Total times the user committed this word, in any context. */
+    fun userWordCount(word: String): Int =
+        readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE lower(word) = ?;",
+            arrayOf(word.lowercase())
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    private fun isDictionaryOrProtected(lower: String): Boolean =
+        commonEnglishWordSet.contains(lower) || typoCorrector.contains(lower) ||
+            protectedWords.contains(lower) || rejectedAutocorrections.contains(lower)
+
+    /** A real word the user meant: dictionary, protected slang/tech/Hinglish, refused correction, or learned twice. */
+    fun isValidWord(word: String): Boolean {
+        val lower = word.trim().lowercase()
+        if (lower.isEmpty()) return false
+        if (userVocabHas(lower)) return true
+        if (commonTypoCorrections.containsKey(lower) || contractionFixes.containsKey(lower)) return false
+        return isDictionaryOrProtected(lower) || userWordCount(lower) >= 2
+    }
+
+    fun isOverrideCorrection(word: String): Boolean {
+        val lower = word.lowercase()
+        return commonTypoCorrections.containsKey(lower) || contractionFixes.containsKey(lower)
+    }
+
+    /**
+     * Typo fix for a word: override map first, then the general dictionary corrector when the word
+     * is not a real word and the best candidate is a clear winner. [isPartial]: the word is still
+     * being typed, so leave it alone while it can still grow into a dictionary word.
+     */
+    fun typoCorrection(word: String, isPartial: Boolean = false): String? {
+        val lower = word.trim().lowercase()
+        // Never autocorrect a word he has typed before.
+        if (userVocabHas(lower)) return null
+        commonTypoCorrections[lower]?.let { return it }
+        if (!isPartial) contractionFixes[lower]?.let { return it }
+        if (lower.length < 3 || !lower.all { it in 'a'..'z' }) return null
+        if (isDictionaryOrProtected(lower)) return null
+        val best = typoCorrector.bestCorrection(lower) ?: return null
+        if (!best.confident) return null
+        // While typing, leave a word that can still grow into a real word alone, unless it is an
+        // obvious slip of a very common word and every completion is rare ("adn" -> "and").
+        if (isPartial) {
+            val completionRank = typoCorrector.bestCompletionRank(lower)
+            if (completionRank != null && !(best.distance <= 0.6 && best.rank < 1000 && completionRank > 20000)) return null
+        }
+        // Repeatedly typed words count as the user's own, except obvious slips of very common words.
+        // (A typo learned a few times by mistake, e.g. "acheive", still gets fixed; only a word typed
+        // many times is treated as deliberate.)
+        val uses = userWordCount(lower)
+        if (uses >= 2 && !(best.distance <= 0.6 && (best.rank < 1000 || (best.rank < 10000 && uses < 6)))) return null
+        return best.word
+    }
+
+    /**
+     * The sentence with already-finished typos fixed ("becasue " -> "because "), so next-word
+     * prediction uses the word the user meant. The word still being typed is left as is.
+     */
+    fun correctedContext(sentence: String): String {
+        if (!sentence.contains(' ')) return sentence
+        val parts = sentence.split(" ").toMutableList()
+        for (i in maxOf(0, parts.size - 4) until parts.size - 1) {
+            val raw = parts[i]
+            val core = raw.trim { !it.isLetterOrDigit() }
+            if (core.length < 2 || !core.all { it in 'a'..'z' || it in 'A'..'Z' }) continue
+            val fix = typoCorrection(core) ?: continue
+            if (fix.equals(core, ignoreCase = true)) continue
+            val cased = if (core.first().isUpperCase()) fix.replaceFirstChar { it.uppercaseChar() } else fix
+            parts[i] = raw.replace(core, cased)
+        }
+        return parts.joinToString(" ")
+    }
+
+    /** Correction to write into the text field when a word is committed (space, punctuation, return). */
+    fun autocorrection(word: String): String? {
+        val fix = typoCorrection(word) ?: return null
+        val lower = word.trim().lowercase()
+        if (isOverrideCorrection(lower)) return fix
+        // No system spell checker here: a word in the big reference list may be rare but real,
+        // so only fix it towards a very close, common word.
+        if (uncensoredDictionary.binarySearch(lower) >= 0) {
+            val best = typoCorrector.bestCorrection(lower) ?: return null
+            if (best.distance > 1.0 || best.rank > 10000 || best.margin < 0.5) return null
+        }
+        return fix
+    }
+
+    /**
+     * The user undid an autocorrect. Their word is kept for the rest of this session; it is kept
+     * for good (and learned) only when they undo the same fix again in a later session, so one
+     * stray backspace doesn't switch off a correction like "becasue" -> "because" forever.
+     */
+    fun rejectAutocorrection(original: String) {
+        val lower = original.lowercase()
+        rejectedAutocorrections.add(lower)
+        val now = System.currentTimeMillis()
+        val ttl = 14L * 24 * 3600 * 1000
+        val kept = (prefs.getStringSet("rejected_ts", emptySet()) ?: emptySet()).filter { e ->
+            val i = e.lastIndexOf('|'); val t = if (i > 0) e.substring(i + 1).toLongOrNull() else null
+            t != null && now - t < ttl && e.substring(0, i) != lower
+        }
+        prefs.edit().putStringSet("rejected_ts", HashSet(kept.takeLast(500) + "$lower|$now")).apply()
+    }
+
+    private fun personalNextWordAllowed(lw: String, count: Int, contextTokens: List<String>, evidence: () -> List<List<String>>): Boolean {
+        if (!lw.all { it.isLetter() || it == '\'' || it == '’' }) return false
+        if (lw.length <= 2 && !validTwoLetterWords.contains(lw)) return false
+        val rank = typoCorrector.rank(lw) ?: Int.MAX_VALUE
+        if (commonEnglishWordSet.contains(lw) || rank < 1500 || lw.contains('\'') || lw.contains('’')) return true
+        val inDictionary = rank != Int.MAX_VALUE || protectedWords.contains(lw)
+        if (!inDictionary && count < 3) return false
+        if (contextTokens.size < 2) return true
+        val p2 = contextTokens[contextTokens.size - 2]
+        val p1 = contextTokens[contextTokens.size - 1]
+        return evidence().any { toks ->
+            (0 until maxOf(0, toks.size - 2)).any { i -> toks[i] == p2 && toks[i + 1] == p1 && toks[i + 2] == lw }
+        }
+    }
+
+    private fun savedSentenceTokens(limit: Int = 400): List<List<String>> {
+        val rows = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT sentence FROM style_sentences ORDER BY last_used DESC LIMIT ?;",
+            arrayOf(limit.toString())
+        ).use { c -> while (c.moveToNext()) rows.add(c.getString(0)) }
+        return rows.map { contextTokens(it) }
+    }
+
+    // Learn only what he typed (round 8): accepted suggested phrases are not his words.
+    private val generatedPhrases = ArrayList<Pair<String, Long>>()
+
+    /** Call when he accepts a multi-word suggestion; unless it is one of his own sentences (recall), it is kept out of learning. */
+    fun markGenerated(phrase: String) {
+        val t = phrase.trim()
+        if (!t.contains(' ') || ownSentenceExists(t)) return
+        synchronized(generatedPhrases) {
+            generatedPhrases.add(t to System.currentTimeMillis())
+            while (generatedPhrases.size > 30) generatedPhrases.removeAt(0)
+        }
+    }
+
+    private fun generatedSpanStart(sentence: String): Int {
+        val now = System.currentTimeMillis()
+        synchronized(generatedPhrases) {
+            for ((g, at) in generatedPhrases.asReversed()) {
+                if (now - at > 3_600_000L) continue
+                val i = sentence.indexOf(g, ignoreCase = true)
+                if (i >= 0) return i
+            }
+        }
+        return -1
+    }
+
+    fun ownSentenceExists(s: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM style_sentences WHERE lower(sentence) = lower(?) LIMIT 1;", arrayOf(s))
+            .use { it.moveToFirst() }
+
+    fun recordSentence(sentence: String, learnTokens: Boolean = true) {
+        invalidateOwnSentenceCache()
+        val clean = sentence.trim()
+        val gen = generatedSpanStart(clean)
+        if (gen >= 0) {
+            // Part came from an accepted suggestion: learn only the words typed before it; never store the sentence.
+            if (learnTokens) {
+                var p = ""
+                for (t in clean.substring(0, gen).split(Regex("\\s+")).filter { it.isNotEmpty() }) { recordToken(t, p); p = t }
+            }
+            return
+        }
+        if (learnTokens) {
+            // Learn once: every word and word pair in what was typed, exact casing.
+            var p = ""
+            for (t in clean.split(Regex("\\s+"))) { recordToken(t, p); p = t }
+        }
+        // Long sentences are usually prompts or notes, not reusable reply phrases.
+        val wordsInSentence = clean.split(Regex("\\s+")).size
+        if (wordsInSentence < 2) return
+        // Long sentences also leave short phrases (clauses, 6-word windows) behind.
+        if (wordsInSentence > 12) {
+            for (chunk in phraseChunks(clean)) recordSentence(chunk, learnTokens = false)
+            if (wordsInSentence > 40 || clean.length > 400) return
+        }
+        val now = System.currentTimeMillis() / 1000.0
+        writableDatabase.execSQL(
+            """
+            INSERT INTO style_sentences (sentence, count, last_used)
+            VALUES (?, 1, ?)
+            ON CONFLICT(sentence) DO UPDATE SET
+                count = count + 1,
+                last_used = excluded.last_used;
+            """.trimIndent(),
+            arrayOf(clean, now)
+        )
+    }
+
+    fun removeWord(word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty()) return
+        writableDatabase.delete("ngrams", "lower(word) = lower(?)", arrayOf(clean))
+    }
+
+    fun removeSentence(sentence: String) {
+        val clean = sentence.trim()
+        if (clean.isEmpty()) return
+        writableDatabase.delete("style_sentences", "lower(sentence) = lower(?)", arrayOf(clean))
+    }
+
+    /**
+     * [contextBefore]: the sentence typed so far. Rare/personal learned words are only offered as the
+     * next word when the user has written them after the same two preceding words.
+     */
+    fun prefixMatches(prefix: String, previousWord: String?, limit: Int = 4, includeUncensoredFallback: Boolean = true, contextBefore: String? = null): List<String> {
+        val own = userWordPicks(prefix, previousWord, limit)
+        val base = prefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore)
+        if (own.isEmpty()) return base
+        val seen = HashSet<String>()
+        return (own + base).filter { seen.add(it.lowercase()) }.take(limit)
+    }
+
+    private fun prefixMatchesBase(prefix: String, previousWord: String?, limit: Int, includeUncensoredFallback: Boolean, contextBefore: String?): List<String> {
+        val rawPrev = (previousWord ?: "").trim().lowercase()
+        val prev = commonTypoCorrections[rawPrev] ?: rawPrev
+        val results = mutableListOf<String>()
+        if (prefix.isEmpty()) {
+            if (prev.isEmpty()) return emptyList()
+            readableDatabase.rawQuery(
+                """
+                SELECT word, count FROM ngrams
+                WHERE prev_word = ?
+                ORDER BY count DESC, last_used DESC
+                LIMIT ?;
+                """.trimIndent(),
+                arrayOf(prev, (limit * 4).toString())
+            ).use { c ->
+                val rawRows = mutableListOf<Pair<String, Int>>()
+                while (c.moveToNext()) rawRows.add(c.getString(0) to c.getInt(1))
+                val ctxTokens = contextTokens(contextBefore.orEmpty()).toMutableList()
+                if (ctxTokens.isEmpty()) ctxTokens.add(prev) else ctxTokens[ctxTokens.size - 1] = prev
+                var evidence: List<List<String>>? = null
+                for ((w, cnt) in rawRows) {
+                    val lw = w.lowercase()
+                    if (commonTypoCorrections.containsKey(lw)) continue
+                    // One-off pairs are noise ("then quite"): a next word needs repeated evidence
+                    // unless it is a known English collocation for this word.
+                    val curated = commonNextWordBigrams[prev]?.any { it.equals(lw, ignoreCase = true) } ?: false
+                    if (cnt <= 1 && !curated) continue
+                    if (!personalNextWordAllowed(lw, cnt, ctxTokens) { evidence ?: savedSentenceTokens().also { evidence = it } }) continue
+                    results.add(w)
+                    if (results.size >= limit) break
+                }
+            }
+            val strongCollocations = setOf("good", "love", "thank", "thanks", "sounds", "see", "in", "at", "on", "of", "by", "right", "no")
+            if (strongCollocations.contains(prev)) {
+                commonNextWordBigrams[prev]?.firstOrNull()?.let { topCol ->
+                    results.removeAll { it.equals(topCol, ignoreCase = true) }
+                    results.add(0, topCol)
+                }
+            }
+            if (results.size < limit) {
+                val seen = results.map { it.lowercase() }.toMutableSet()
+                commonNextWordBigrams[prev]?.forEach { w ->
+                    if (results.size < limit && seen.add(w.lowercase())) results.add(w)
+                }
+            }
+            return results.take(limit)
+        }
+
+        val pattern = "$prefix%"
+        readableDatabase.rawQuery(
+            """
+            SELECT word FROM ngrams
+            WHERE word LIKE ? COLLATE NOCASE
+              AND lower(word) != lower(?)
+            GROUP BY lower(word)
+            ORDER BY
+                MAX(CASE WHEN prev_word = ? THEN 1 ELSE 0 END) DESC,
+                SUM(count) DESC,
+                MAX(last_used) DESC
+            LIMIT ?;
+            """.trimIndent(),
+            arrayOf(pattern, prefix, prev, limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) results.add(c.getString(0))
+        }
+
+        // Drop learned fragments ("th at", "thes") and one-off typos from prefix completions.
+        results.retainAll { w ->
+            val lw = w.lowercase()
+            when {
+                !lw.all { it.isLetter() || it == '\'' || it == '’' } -> false
+                lw.length <= 2 -> validTwoLetterWords.contains(lw)
+                // Three-letter entries in the big list are often fragments ("tha", "hel"): only common ones.
+                lw.length == 3 && !commonEnglishWordSet.contains(lw) && !protectedWords.contains(lw) ->
+                    (typoCorrector.rank(lw) ?: Int.MAX_VALUE) < 6000
+                commonEnglishWordSet.contains(lw) || typoCorrector.contains(lw) || protectedWords.contains(lw) -> true
+                else -> userWordCount(lw) >= 3 && typoCorrection(lw) == null
+            }
+        }
+        val lowerPrefix = prefix.lowercase()
+        val seen = results.map { it.lowercase() }.toMutableSet()
+
+        if (results.size < limit && lowerPrefix.isNotEmpty()) {
+            for (w in commonEnglishWords) {
+                val lw = w.lowercase()
+                if (lw.startsWith(lowerPrefix) && lw != lowerPrefix && seen.add(lw)) {
+                    results.add(w)
+                    if (results.size >= limit * 2) break
+                }
+            }
+        }
+
+        if (includeUncensoredFallback && results.size < limit && lowerPrefix.length >= 3) {
+            for (w in uncensoredPrefixMatches(lowerPrefix, limit * 2)) {
+                val lw = w.lowercase()
+                if (lw != lowerPrefix && seen.add(lw)) {
+                    results.add(w)
+                    if (results.size >= limit * 2) break
+                }
+            }
+        }
+
+        if (pastParticipleAuxiliaries.contains(prev) || prev.endsWith("'ve") || prev.endsWith("'d")) {
+            return results.sortedByDescending { looksLikePastParticiple(it) }.take(limit)
+        }
+
+        return results.take(limit)
+    }
+
+    fun uncensoredPrefixMatches(prefix: String, limit: Int): List<String> {
+        val dict = uncensoredDictionary
+        if (prefix.isEmpty() || dict.isEmpty()) return emptyList()
+        var lo = 0
+        var hi = dict.size
+        while (lo < hi) {
+            val mid = lo + (hi - lo) / 2
+            if (dict[mid] < prefix) lo = mid + 1 else hi = mid
+        }
+        val matches = mutableListOf<String>()
+        var idx = lo
+        while (idx < dict.size && dict[idx].startsWith(prefix)) {
+            if (dict[idx] != prefix) {
+                matches.add(dict[idx])
+                if (matches.size >= limit) break
+            }
+            idx++
+        }
+        return matches
+    }
+
+    fun sentenceMatches(text: String, conversationContext: String = "", limit: Int = 6): List<String> {
+        val hasTrailingSpace = text.lastOrNull()?.isWhitespace() == true
+        val trimmed = text.trim()
+        val contextKeywords = extractKeywords(conversationContext)
+
+        val allSaved = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT sentence FROM style_sentences ORDER BY last_used DESC, count DESC LIMIT 80;",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val s = c.getString(0)
+                val words = s.lowercase().split(Regex("[^a-z']+"))
+                if (words.none { commonTypoCorrections.containsKey(it) }) {
+                    allSaved.add(s)
+                }
+            }
+        }
+
+        if (trimmed.isEmpty()) {
+            if (conversationContext.isBlank()) {
+                return allSaved.take(limit)
+            }
+            val lowerCtx = conversationContext.lowercase()
+            // Reply triggers come from the other person's text, never from Chetan's own "Me:" lines.
+            val recentCtx = lowerCtx.lines().filterNot { it.trimStart().startsWith("me:") }.joinToString("\n").takeLast(240)
+            val reciprocalPairs = listOf(
+                "good morning" to listOf("Good morning!", "Good morning! How are you?"),
+                "good afternoon" to listOf("Good afternoon!"),
+                "good evening" to listOf("Good evening!"),
+                "good night" to listOf("Good night!", "Sleep well!"),
+                "goodnight" to listOf("Good night!", "Sleep well!"),
+                "happy birthday" to listOf("Happy birthday!", "Thank you!"),
+                "how are you" to listOf("I'm doing well, thanks! How about you?", "Good, thanks! You?"),
+                "thank you" to listOf("You're welcome!", "No problem!"),
+                "thanks" to listOf("You're welcome!", "No problem!"),
+                // Replies to the other person's message (screen/clipboard context).
+                "are you free" to listOf("Yes, I'm free!", "Sorry, I'm busy then.", "What time?"),
+                "want to" to listOf("Sounds good!", "Sure, what time?", "I'd love to!"),
+                "where are you" to listOf("On my way!", "Almost there!", "Just leaving now."),
+                "what time" to listOf("Around 7?", "Whenever works for you."),
+                "are you coming" to listOf("Yes, on my way!", "Running a bit late."),
+                "can you" to listOf("Sure, no problem!", "Sorry, I can't right now."),
+                "did you" to listOf("Yes, I did!", "Not yet."),
+                "call me" to listOf("Calling you now.", "Will call you in a bit."),
+                "sorry" to listOf("No worries!", "It's okay!"),
+                "congrat" to listOf("Thank you so much!")
+            )
+            val isQuestion = conversationContext.contains("?")
+            val synthesized = mutableListOf<String>()
+            for ((trigger, replies) in reciprocalPairs) {
+                if (recentCtx.contains(trigger)) synthesized.addAll(replies)
+            }
+
+            if (lowerCtx.contains("search lookup query")) {
+                synthesized.addAll(listOf("How to ", "What is ", "Best way to ", "Latest update on "))
+            } else if (lowerCtx.contains("website link url")) {
+                synthesized.addAll(listOf("https://", "Check out this link:", "Here is the link:"))
+            } else if (lowerCtx.contains("email follow up details")) {
+                synthesized.addAll(
+                    listOf(
+                        "Hi, following up on this.",
+                        "Thanks for reaching out!",
+                        "Please find the details below.",
+                        "Let me know if you have any questions."
+                    )
+                )
+            } else if (lowerCtx.contains("notes writing body") && contextKeywords.isEmpty()) {
+                synthesized.addAll(
+                    listOf(
+                        "Here are the key points:",
+                        "Following up on our discussion,",
+                        "Action items for today:",
+                        "Let me know your thoughts."
+                    )
+                )
+            } else if (lowerCtx.contains("chat message reply") && contextKeywords.isEmpty()) {
+                synthesized.addAll(
+                    listOf(
+                        "On my way there soon.",
+                        "Sounds good to me!",
+                        "I'll check and get back to you.",
+                        "Let me know when you are free."
+                    )
+                )
+            } else if (contextKeywords.isNotEmpty()) {
+                val kw1 = contextKeywords[0]
+                val kw2 = contextKeywords.getOrNull(1)
+                if (isQuestion) {
+                    synthesized.add("Yes, $kw1 looks good.")
+                    synthesized.add("Let me check on $kw1 and get back to you.")
+                    synthesized.add("I'll handle $kw1 shortly.")
+                    synthesized.add("Can you share more about $kw1?")
+                } else {
+                    synthesized.add("Let me check on $kw1 now.")
+                    synthesized.add("Sounds good on $kw1!")
+                    synthesized.add("I'll follow up on $kw1 shortly.")
+                    if (kw2 != null) {
+                        synthesized.add("Checking $kw1 and $kw2 right now.")
+                    }
+                }
+            }
+
+            val sortedScored = allSaved.map { sentence ->
+                val tokens = extractKeywords(sentence).map { it.lowercase() }.toSet()
+                val overlap = contextKeywords.count { tokens.contains(it.lowercase()) }
+                var score = overlap * 30
+                val lower = sentence.lowercase()
+                if (isQuestion && (lower.startsWith("yes") || lower.startsWith("i") || lower.startsWith("sure") || lower.startsWith("on my") || lower.startsWith("let me"))) {
+                    score += 10
+                }
+                sentence to score
+            }.sortedByDescending { it.second }
+            val matchingSaved = sortedScored.filter { it.second >= 30 }.map { it.first }
+            val otherSaved = sortedScored.filter { it.second < 30 }.map { it.first }
+            val orderedCandidates = if (contextKeywords.isEmpty()) {
+                sortedScored.map { it.first } + synthesized
+            } else {
+                matchingSaved + synthesized + otherSaved
+            }
+
+            val result = mutableListOf<String>()
+            val seen = HashSet<String>()
+            for (item in orderedCandidates) {
+                if (seen.add(item.lowercase())) {
+                    result.add(item)
+                    if (result.size >= limit) break
+                }
+            }
+            return result
+        }
+
+        val rawTypedWords = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val typedWords = if (hasTrailingSpace && rawTypedWords.isNotEmpty()) {
+            val last = rawTypedWords.last()
+            val fixed = typoCorrection(last)
+            if (fixed != null) rawTypedWords.dropLast(1) + fixed else rawTypedWords
+        } else {
+            rawTypedWords
+        }
+        val trimmedLower = typedWords.joinToString(" ").lowercase()
+        val sentenceHead = if (hasTrailingSpace) {
+            typedWords.joinToString(" ")
+        } else {
+            typedWords.dropLast(1).joinToString(" ")
+        }
+        val lastTypedLower = typedWords.lastOrNull()?.lowercase()?.trim { c -> !c.isLetterOrDigit() && c != '\'' }.orEmpty()
+
+        // Live n-gram chains ("see you" -> "are free") walk single-word bigrams and drift off topic,
+        // so they are no longer offered as phrases (relevance gate).
+
+        val contextCompletions = mutableListOf<String>()
+        if (hasTrailingSpace && contextKeywords.isNotEmpty() &&
+            lastTypedLower in setOf("on", "about", "for", "with", "the", "checking", "regarding")
+        ) {
+            val kw1 = contextKeywords[0]
+            contextCompletions.add("$kw1 right now.")
+            contextCompletions.add("$kw1 and update you.")
+        }
+
+        val scoredCompletions = mutableListOf<Pair<String, Int>>()
+        for (sentence in allSaved) {
+            val sLower = sentence.lowercase()
+            if (sLower == trimmedLower) continue
+
+            val sTokens = extractKeywords(sentence).map { it.lowercase() }.toSet()
+            val ctxBoost = contextKeywords.count { sTokens.contains(it.lowercase()) } * 15
+
+            if (sLower.startsWith(trimmedLower) && sentence.length > trimmed.length) {
+                val nextChar = sLower[trimmedLower.length]
+                val boundaryOk = !hasTrailingSpace || nextChar.isWhitespace()
+                if (boundaryOk) {
+                    completionSuffix(sentence, sentenceHead)?.let {
+                        scoredCompletions.add(it to (120 + ctxBoost))
+                    }
+                    continue
+                }
+            }
+
+            val genericAnchorStopwords = setOf(
+                "the", "and", "for", "that", "this", "with", "you", "are", "was", "were",
+                "have", "has", "had", "not", "but", "what", "when", "where", "how", "who",
+                "from", "your", "just", "now", "can", "will", "would", "could", "should",
+                "to", "in", "on", "at", "of", "it", "is", "be", "do", "me", "my", "we", "am",
+                "so", "if", "or", "an", "as", "by", "he", "she", "they", "love", "good", "hope", "know", "let"
+            )
+            // Reuse the rest of a saved sentence mid-sentence only when the last 2-3 typed words match
+            // it and include a content word; one shared word leaked unrelated personal text.
+            if (hasTrailingSpace && typedWords.size >= 2) {
+                val anchorWords = typedWords.takeLast(minOf(3, typedWords.size))
+                    .map { w -> w.lowercase().trim { c -> !c.isLetterOrDigit() && c != '\'' } }
+                val hasContentWord = anchorWords.any { it.length >= 3 && !genericAnchorStopwords.contains(it) }
+                if (hasContentWord) {
+                    val anchor = anchorWords.joinToString(" ") + " "
+                    val idx = if (sLower.startsWith(anchor)) 0 else sLower.indexOf(" " + anchor).let { if (it >= 0) it + 1 else -1 }
+                    if (idx >= 0 && idx + anchor.length <= sentence.length) {
+                        val tail = sentence.substring(idx + anchor.length).trim()
+                        if (tail.split(Regex("\\s+")).size >= 2) {
+                            scoredCompletions.add(tail to (60 + ctxBoost))
+                        }
+                    }
+                }
+            }
+        }
+        val rankedSaved = scoredCompletions.sortedByDescending { it.second }.map { it.first }
+        val commonContinuations = mutableListOf<String>()
+        if (hasTrailingSpace) {
+            if (typedWords.size >= 3) {
+                val k3 = "${typedWords[typedWords.size - 3].lowercase()} ${typedWords[typedWords.size - 2].lowercase()} $lastTypedLower"
+                commonContinuations.addAll(commonThreeWordContinuations[k3].orEmpty())
+            }
+            if (typedWords.size >= 2) {
+                val k2 = "${typedWords[typedWords.size - 2].lowercase()} $lastTypedLower"
+                commonContinuations.addAll(commonTwoWordContinuations[k2].orEmpty())
+            }
+            commonContinuations.addAll(commonContinuationPhrases[lastTypedLower].orEmpty())
+        } else if (lastTypedLower.isNotEmpty()) {
+            if (typedWords.size == 1) {
+                commonContinuationPhrases[lastTypedLower]?.forEach { commonContinuations.add("${typedWords[0]} $it") }
+            }
+            val pool = mutableListOf<String>()
+            if (typedWords.size >= 4) {
+                val k3 = "${typedWords[typedWords.size - 4].lowercase()} ${typedWords[typedWords.size - 3].lowercase()} ${typedWords[typedWords.size - 2].lowercase()}"
+                pool.addAll(commonThreeWordContinuations[k3].orEmpty())
+            }
+            if (typedWords.size >= 3) {
+                val k2 = "${typedWords[typedWords.size - 3].lowercase()} ${typedWords[typedWords.size - 2].lowercase()}"
+                pool.addAll(commonTwoWordContinuations[k2].orEmpty())
+            }
+            if (typedWords.size >= 2) {
+                pool.addAll(commonContinuationPhrases[typedWords[typedWords.size - 2].lowercase()].orEmpty())
+            }
+            commonContinuations.addAll(pool.filter { it.lowercase().startsWith(lastTypedLower) })
+        }
+
+        val combined = mutableListOf<String>()
+        val seen = HashSet<String>()
+        for (candidate in contextCompletions + commonContinuations + rankedSaved) {
+            val clean = candidate.trim()
+            val hasJunkToken = clean.split(Regex("\\s+")).any { token ->
+                val t = token.lowercase().trim { c -> !c.isLetterOrDigit() }
+                t.isNotEmpty() && t.length <= 2 && t.all { it.isLetter() } && !validTwoLetterWords.contains(t)
+            }
+            if (hasJunkToken) continue
+            val wordCount = clean.split(Regex("\\s+")).size
+            val isTerminalSingleWord = hasTrailingSpace && typedWords.size >= 2 &&
+                (clean.endsWith("?") || clean.endsWith("!") || clean.endsWith("."))
+            if (wordCount < 2 && !isTerminalSingleWord) continue
+            if (seen.add(clean.lowercase())) {
+                combined.add(clean)
+                if (combined.size >= limit) break
+            }
+        }
+        return combined
+    }
+
+    private fun extractKeywords(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val stopWords = setOf(
+            "the", "and", "for", "that", "this", "with", "you", "are", "was", "were",
+            "have", "has", "had", "not", "but", "what", "when", "where", "how", "who",
+            "from", "your", "just", "now", "can", "will", "would", "could", "should",
+            "timezone", "time", "app", "window", "selected", "visible", "untitled",
+            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "http", "https", "www", "com", "org", "net", "search", "lookup", "query",
+            "email", "follow", "details", "chat", "message", "reply", "website", "link", "url",
+            "notes", "writing", "body"
+        )
+        val rawTokens = text
+            .split(Regex("[^A-Za-z0-9]+"))
+            .filter { it.length in 3..24 && !stopWords.contains(it.lowercase()) }
+        val seen = HashSet<String>()
+        val unique = mutableListOf<String>()
+        for (token in rawTokens.asReversed()) {
+            if (seen.add(token.lowercase())) {
+                unique.add(token)
+            }
+        }
+        return unique
+    }
+
+    private fun completionSuffix(fullSentence: String, head: String): String? {
+        if (head.isEmpty()) return fullSentence
+        if (!fullSentence.lowercase().startsWith(head.lowercase())) return null
+        if (fullSentence.length <= head.length || !fullSentence[head.length].isWhitespace()) return null
+        val tail = fullSentence.drop(head.length).trim()
+        return tail.ifEmpty { null }
+    }
+
+    private fun buildLivePhrases(typedWords: List<String>, hasTrailingSpace: Boolean, maxCount: Int): List<String> {
+        if (typedWords.isEmpty()) return emptyList()
+        val lastRaw = typedWords.last()
+        val prevRaw = typedWords.getOrNull(typedWords.size - 2).orEmpty()
+
+        val startingChains = mutableListOf<List<String>>()
+        if (hasTrailingSpace) {
+            val nextWords = prefixMatches("", lastRaw, limit = maxCount)
+            for (next in nextWords) {
+                startingChains.add(typedWords + next)
+            }
+        } else {
+            val completions = prefixMatches(lastRaw, prevRaw, limit = maxCount)
+            for (comp in completions) {
+                val base = typedWords.dropLast(1).toMutableList()
+                val normalized = if (lastRaw.firstOrNull()?.isUpperCase() == true && comp.isNotEmpty()) {
+                    comp.replaceFirstChar { it.uppercaseChar() }
+                } else {
+                    comp
+                }
+                base.add(normalized)
+                startingChains.add(base)
+            }
+            if (startingChains.isEmpty()) {
+                startingChains.add(typedWords)
+            }
+        }
+
+        val phrases = mutableListOf<String>()
+        for (chain in startingChains) {
+            val words = chain.toMutableList()
+            val used = words.map { it.lowercase() }.toMutableSet()
+            for (step in 0 until 3) {
+                val tail = words.lastOrNull() ?: break
+                val nextCandidates = prefixMatches("", tail, limit = 3)
+                val next = nextCandidates.firstOrNull { commonEnglishWordSet.contains(it.lowercase()) && used.add(it.lowercase()) } ?: break
+                words.add(next)
+                if (words.size >= 6) break
+            }
+            if (words.size >= 3 && words.size > typedWords.size) {
+                phrases.add(words.joinToString(" "))
+            }
+        }
+        return phrases.take(maxCount)
+    }
+
+    fun recentStyleSnippets(limit: Int = 6): List<String> {
+        val results = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT sentence FROM style_sentences ORDER BY last_used DESC LIMIT ?;",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) results.add(c.getString(0))
+        }
+        return results
+    }
+
+    fun topWords(limit: Int = 5): List<String> {
+        val fetched = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            """
+            SELECT word FROM ngrams
+            GROUP BY lower(word)
+            ORDER BY SUM(count) DESC, MAX(last_used) DESC
+            LIMIT ?;
+            """.trimIndent(),
+            arrayOf((limit * 4).toString())
+        ).use { c ->
+            while (c.moveToNext()) fetched.add(c.getString(0))
+        }
+        // Only real, common words as generic next-word fillers: never a typo or a rare one-off.
+        fetched.retainAll { w ->
+            val lw = w.lowercase()
+            (commonEnglishWordSet.contains(lw) || typoCorrector.isCommonWord(lw)) && typoCorrection(lw) == null
+        }
+        val defaults = listOf("the", "I", "to", "you", "and")
+        val seen = fetched.map { it.lowercase() }.toMutableSet()
+        for (d in defaults) {
+            if (seen.add(d.lowercase())) fetched.add(d)
+        }
+        return fetched.take(limit)
+    }
+
+    /**
+     * Whether to offer the typed letters themselves as the first suggestion. Only for a real word
+     * the user is likely finishing ("be", "quite"), never for fragments in the frequency list
+     * ("th", "wh", "hel", "pro", "bec") when a longer word is more common.
+     */
+    // ---- Round 7c: learn once, never empty, full-sentence recall (same policy as the Swift core) ----
+
+    private fun cleanToken(raw: String): String? {
+        var t = raw.trim()
+        val lead = setOf('(', '"', '“', '[', '{', '<', '\'', '‘')
+        val trail = setOf('.', ',', '!', '?', ';', ':', ')', '"', '”', ']', '}', '>', '\'', '’', '‘')
+        while (t.isNotEmpty() && t.first() in lead) t = t.drop(1)
+        while (t.isNotEmpty() && t.last() in trail) t = t.dropLast(1)
+        if (t.length < 2 || t.length > 64 || t.any { it.isWhitespace() }) return null
+        if (t.none { it.isLetterOrDigit() }) return null
+        return t
+    }
+
+    /** Learn a word after one use with its exact casing (names, WhatsApp, emails, +84...). */
+    fun recordToken(raw: String, previous: String = "") {
+        val tok = cleanToken(raw) ?: return
+        val lower = tok.lowercase()
+        if (commonTypoCorrections.containsKey(lower)) return
+        val letterish = tok.all { it.isLetter() || it == '\'' || it == '’' || it == '-' }
+        if (letterish) {
+            if (lower.length == 2 && !validTwoLetterWords.contains(lower) && !protectedWords.contains(lower)) return
+            if (typoCorrection(lower) != null) {
+                val best = typoCorrector.bestCorrection(lower)
+                if (best != null && best.distance <= 0.6 && best.rank < 10000) return
+            }
+            if (!commonEnglishWordSet.contains(lower) && !protectedWords.contains(lower)) {
+                val rank = typoCorrector.rank(lower)
+                if (lower.length == 3 && (rank ?: Int.MAX_VALUE) >= 6000) return
+                val longer = typoCorrector.bestCompletionRank(lower)
+                if (rank == null && longer != null && longer < 5000) return
+            }
+        }
+        var display = tok
+        if (tok.first().isUpperCase() && tok.drop(1).none { it.isUpperCase() } &&
+            (commonEnglishWordSet.contains(lower) || typoCorrector.contains(lower))) display = lower
+        if (lower == "i" || lower.startsWith("i'")) display = "I" + lower.drop(1)
+        val prevLower = cleanToken(previous)?.lowercase().orEmpty()
+        // Round 11: a capital at the start of a sentence is the keyboard's auto-capital, not his casing for the word.
+        if (prevLower.isEmpty() && display == tok && tok.first().isUpperCase() && tok.drop(1).none { it.isUpperCase() } && lower != "i" && !lower.startsWith("i'")) {
+            userDisplay(lower)?.let { display = it }
+        }
+        val now = System.currentTimeMillis() / 1000.0
+        val db = writableDatabase
+        db.execSQL(
+            "INSERT INTO user_vocab (lower, display, count, last_used) VALUES (?, ?, 1, ?) ON CONFLICT(lower) DO UPDATE SET display = CASE WHEN excluded.display = lower(excluded.display) AND display != lower(display) THEN display ELSE excluded.display END, count = count + 1, last_used = excluded.last_used;",
+            arrayOf(lower, display, now)
+        )
+        if (prevLower.isNotEmpty()) {
+            db.execSQL(
+                "INSERT INTO user_pairs (prev, lower, display, count, last_used) VALUES (?, ?, ?, 1, ?) ON CONFLICT(prev, lower) DO UPDATE SET display = CASE WHEN excluded.display = lower(excluded.display) AND display != lower(display) THEN display ELSE excluded.display END, count = count + 1, last_used = excluded.last_used;",
+                arrayOf(prevLower, lower, display, now)
+            )
+        }
+    }
+
+    fun dictionaryCompletions(prefix: String, limit: Int = 6): List<String> = typoCorrector.topCompletions(prefix, limit)
+
+    fun userVocabHas(lower: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(lower)).use { it.moveToFirst() }
+
+    /** Exact casing of a word he has typed (null if never typed). */
+    fun userDisplay(word: String): String? =
+        readableDatabase.rawQuery("SELECT display FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(word.lowercase()))
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** Words he typed before come first: completions of the prefix, or the word he used after the previous word last time. */
+    fun userWordPicks(prefix: String, previousWord: String?, limit: Int = 3): List<String> {
+        val prev = cleanToken(previousWord.orEmpty())?.lowercase().orEmpty()
+        val rows = ArrayList<String>()
+        if (prefix.isEmpty()) {
+            if (prev.isEmpty()) return emptyList()
+            readableDatabase.rawQuery(
+                "SELECT display FROM user_pairs WHERE prev = ? ORDER BY last_used DESC, count DESC LIMIT ?;",
+                arrayOf(prev, limit.toString())
+            ).use { c -> while (c.moveToNext()) rows.add(c.getString(0)) }
+        } else {
+            val esc = prefix.lowercase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            readableDatabase.rawQuery(
+                "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE ? ESCAPE '\\' AND v.display != ? " +
+                    "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT ?;",
+                arrayOf(esc + "%", prefix, prev, (limit * 3).toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val w = c.getString(0); val lw = w.lowercase()
+                    // A common dictionary word typed only once or twice is not "his" word yet.
+                    if (c.getInt(1) < 3 && (commonEnglishWordSet.contains(lw) || (typoCorrector.rank(lw) ?: Int.MAX_VALUE) < 1500)) continue
+                    rows.add(w)
+                }
+            }
+        }
+        return rows.take(limit)
+    }
+
+    /** Full-sentence recall: the whole sentence typed before, verbatim, when the typed start (2+ words) matches. Device-only. */
+    fun recalledSentence(typed: String): String? {
+        val t = typed.trim()
+        if (t.split(Regex("\\s+")).size < 2) return null
+        val esc = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return readableDatabase.rawQuery(
+            "SELECT sentence FROM style_sentences WHERE sentence LIKE ? ESCAPE '\\' AND length(sentence) > CAST(? AS INTEGER) ORDER BY count DESC, last_used DESC LIMIT 1;",
+            arrayOf(esc + "%", t.length.toString())
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+    }
+
+    private val starterWords = listOf("I", "Hi", "The", "Thanks", "Yes", "Hey", "Can", "Sure")
+    private val fillerWords = listOf("the", "a", "to", "I", "you", "and", "it", "is", "that", "of")
+    private val defaultNextWord = mapOf("the" to "same", "a" to "lot", "to" to "be", "you" to "can", "i" to "think", "and" to "then", "it" to "is", "that" to "is", "of" to "the", "is" to "it", "in" to "the", "my" to "own")
+    private val starterPhrases = listOf("How are you?", "Sounds good!", "Thanks, I'll check")
+
+    /** Pads the word pills to at least [count]: starters, next-word n-grams, frequent completions, closest matches. Never empty. */
+    /** Next words after a content word nothing else knows ("quiet ", "colour "), by word shape; null when known. */
+    fun contentWordFallback(previousWord: String): List<String>? {
+        val p = previousWord.lowercase().trim { !it.isLetter() }
+        if (p.length < 3 || !p.all { it.isLetter() }) return null
+        if (commonNextWordBigrams[p] != null || contextualNextWords(p).isNotEmpty()) return null
+        if (p in functionWordsR8) return null
+        if (userWordPicks("", p, 1).isNotEmpty()) return null
+        if (p.endsWith("ly")) return listOf("and", "to", "the")
+        val adj = listOf("ful", "ous", "ive", "able", "ible", "less", "ic", "al", "ish", "est", "er")
+        if (p in adjectiveWordsR8 || adj.any { p.endsWith(it) }) return listOf("and", "enough", "for")
+        if (p.endsWith("ing")) return listOf("the", "to", "a")
+        if (p.endsWith("ed")) return listOf("to", "the", "by")
+        return listOf("and", "is", "of")
+    }
+    private val functionWordsR8 = setOf("the", "and", "but", "for", "nor", "yet", "with", "from", "into", "onto", "upon", "about", "over", "under", "after", "before", "than", "then", "that", "this", "these", "those", "there", "their", "they", "them", "your", "yours", "ours", "his", "her", "hers", "its", "our", "who", "whom", "whose", "which", "what", "when", "where", "why", "how", "are", "was", "were", "been", "being", "has", "had", "having", "does", "did", "doing", "can", "could", "will", "would", "shall", "should", "may", "might", "must", "not", "also", "very", "just", "only")
+    private val adjectiveWordsR8 = setOf("quiet", "nice", "good", "bad", "big", "small", "happy", "sad", "busy", "free", "cool", "warm", "cold", "hot", "new", "old", "great", "fine", "late", "early", "safe", "clean", "cheap", "expensive", "beautiful", "pretty", "quick", "slow", "fast", "easy", "hard", "close", "far", "full", "empty", "tired", "sick", "ready", "sure", "glad", "sorry", "calm", "loud", "soft", "dark", "bright", "huge", "tiny", "rich", "poor", "young", "true", "real", "perfect", "amazing", "awesome", "lovely", "strange", "weird", "funny", "serious", "simple")
+
+
+    // ---- Round 10: corrections unlearn the wrong word ("teh cat" fixed to "the cat") ----
+    @Volatile private var lastFieldText = ""
+
+    /** A word he typed earlier in the same text was replaced by a close variant: (wrong, corrected, previous word). */
+    fun correctionPair(old: String, new: String): Triple<String, String, String>? {
+        fun toks(s: String) = s.split(Regex("\\s+")).map { it.trim { ch -> !ch.isLetterOrDigit() && ch != '\'' } }.filter { it.isNotEmpty() }
+        val o = toks(old); val n = toks(new)
+        var i = 0
+        while (i < o.size && i < n.size && o[i].equals(n[i], ignoreCase = true)) i++
+        if (i >= o.size || i >= n.size) return null
+        val w = o[i]; val c = n[i]; val lw = w.lowercase(); val lc = c.lowercase()
+        if (lw == lc || !lw.all { it.isLetter() || it == '\'' } || !lc.all { it.isLetter() || it == '\'' }) return null
+        val d = editDistance(lw, lc)
+        if (d > (if (maxOf(lw.length, lc.length) <= 4) 1 else 2)) return null
+        return Triple(w, c, if (i > 0) n[i - 1] else "")
+    }
+
+    fun editDistance(a: String, b: String): Int {
+        if (a.isEmpty()) return b.length; if (b.isEmpty()) return a.length
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i; for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) {
+            val c = if (a[i - 1] == b[j - 1]) 0 else 1
+            d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c)
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
+        }
+        return d[a.length][b.length]
+    }
+
+    /** Call with the current paragraph text when a word is committed; unlearns a word he went back and corrected. */
+    fun observeFieldText(text: String): Pair<String, String>? {
+        val old = lastFieldText; lastFieldText = text
+        if (old.isEmpty()) return null
+        val p = correctionPair(old, text) ?: return null
+        return if (unlearnCorrection(p.first, p.second)) Pair(p.first, p.second) else null
+    }
+    fun resetFieldText() { lastFieldText = "" }
+
+    /** Removes a mistyped word he corrected (only if learned from his typing: count <= 3); fixes remembered sentences. */
+    fun unlearnCorrection(wrong: String, corrected: String): Boolean {
+        invalidateOwnSentenceCache()
+        val lw = wrong.lowercase(); val lc = corrected.lowercase()
+        if (lw == lc || lw.isEmpty() || lc.isEmpty()) return false
+        val count = readableDatabase.rawQuery("SELECT count FROM user_vocab WHERE lower = ?;", arrayOf(lw)).use { if (it.moveToFirst()) it.getInt(0) else -1 }
+        if (count < 1 || count > 3) return false
+        val db = writableDatabase
+        db.execSQL("DELETE FROM user_vocab WHERE lower = ?;", arrayOf(lw))
+        db.execSQL("DELETE FROM user_pairs WHERE prev = ? OR lower = ?;", arrayOf(lw, lw))
+        db.execSQL("DELETE FROM ngrams WHERE (lower(word) = ? OR prev_word = ?) AND count <= 3;", arrayOf(lw, lw))
+        val rows = ArrayList<Pair<Long, String>>()
+        db.rawQuery("SELECT id, sentence FROM style_sentences WHERE instr(' ' || lower(sentence) || ' ', ?) > 0 OR instr(' ' || lower(sentence) || ' ', ?) > 0;", arrayOf(" $lw ", " $lw.")).use { c ->
+            while (c.moveToNext()) rows.add(Pair(c.getLong(0), c.getString(1)))
+        }
+        for ((id, s) in rows) {
+            val fixed = s.split(" ").joinToString(" ") { t ->
+                val core = t.trim { !it.isLetterOrDigit() && it != '\'' }
+                if (core.lowercase() == lw && core.isNotEmpty()) t.replaceFirst(core, corrected) else t
+            }
+            db.execSQL("UPDATE OR REPLACE style_sentences SET sentence = ? WHERE id = ?;", arrayOf<Any>(fixed, id))
+        }
+        return true
+    }
+
+
+    // ---- Round 10: context n-grams from his own sentences (3/2/1 words of context, recency weighted) ----
+    private class OwnRows(val at: Long, val toks: List<List<String>>, val disp: List<List<String>>, val w: DoubleArray,
+                          val pos: Map<String, List<IntArray>>, val bigrams: Set<String>, val trigrams: Set<String>)
+    @Volatile private var ownCache: OwnRows? = null
+    fun invalidateOwnSentenceCache() { ownCache = null }
+    private fun ctxTokens(s: String): List<String> =
+        s.split(Regex("\\s+")).map { it.trim { ch -> !ch.isLetterOrDigit() && ch != '\'' } }.filter { it.isNotEmpty() }
+
+    private fun ownRows(): OwnRows {
+        val now = System.currentTimeMillis()
+        ownCache?.let { if (now - it.at < 20_000) return it }
+        val toks = ArrayList<List<String>>(); val disp = ArrayList<List<String>>(); val ws = ArrayList<Double>()
+        readableDatabase.rawQuery("SELECT sentence, count, last_used FROM style_sentences ORDER BY last_used DESC LIMIT 3000;", null).use { c ->
+            while (c.moveToNext()) {
+                val d = ctxTokens(c.getString(0) ?: continue)
+                val n = c.getInt(1); val t = c.getDouble(2)
+                val days = maxOf(0.0, (now / 1000.0 - t) / 86400.0)
+                disp.add(d); toks.add(d.map { it.lowercase() }); ws.add(minOf(n, 5) * (1 + 2 / (1 + days)))
+            }
+        }
+        val pos = HashMap<String, MutableList<IntArray>>(); val bi = HashSet<String>(); val tri = HashSet<String>()
+        toks.forEachIndexed { ri, r ->
+            r.forEachIndexed { j, t ->
+                pos.getOrPut(t) { ArrayList() }.add(intArrayOf(ri, j))
+                if (j + 1 < r.size) bi.add(t + " " + r[j + 1])
+                if (j + 2 < r.size) tri.add(t + " " + r[j + 1] + " " + r[j + 2])
+            }
+        }
+        val o = OwnRows(now, toks, disp, ws.toDoubleArray(), pos, bi, tri)
+        ownCache = o
+        return o
+    }
+
+    data class CtxWord(val word: String, val score: Double, val strong: Boolean)
+
+    /** Next words after the typed context, best first; strong = backed by 2+ words of context or a curated continuation. */
+    fun contextNextWordsScored(sentence: String): List<CtxWord> {
+        val toks = ctxTokens(sentence).toMutableList()
+        if (sentence.isNotEmpty() && !sentence.last().isWhitespace() && toks.isNotEmpty()) toks.removeAt(toks.size - 1)
+        if (toks.isEmpty()) return emptyList()
+        val low = toks.map { it.lowercase() }
+        val score = HashMap<String, Double>(); val strong = HashSet<String>(); val disp = HashMap<String, String>()
+        val rows = ownRows()
+        for (n in minOf(3, low.size) downTo 1) {
+            val key = low.takeLast(n)
+            val wN = if (n == 3) 9.0 else if (n == 2) 4.0 else 1.0
+            for (p in rows.pos[key[0]].orEmpty()) {
+                val r = rows.toks[p[0]]; val j = p[1]
+                if (j + n >= r.size || r.subList(j, j + n) != key) continue
+                val nx = r[j + n]
+                score[nx] = (score[nx] ?: 0.0) + wN * rows.w[p[0]]
+                if (n >= 2) strong.add(nx)
+                if (disp[nx] == null) disp[nx] = rows.disp[p[0]][j + n]
+            }
+        }
+        val curated = contextualNextWords(low.takeLast(3).joinToString(" ")) + commonNextWordBigrams[low.last()].orEmpty()
+        curated.forEachIndexed { k, c ->
+            val lc = c.lowercase()
+            score[lc] = (score[lc] ?: 0.0) + maxOf(0.5, 3 - k * 0.4); strong.add(lc)
+            if (disp[lc] == null) disp[lc] = c
+        }
+        return score.entries.sortedByDescending { it.value }.mapNotNull { (k, v) ->
+            val shown = if (k == "i") "I" else (userDisplay(k) ?: disp[k] ?: k)
+            if (!isShowablePill(shown, "") || shown.any { it.isDigit() }) null else CtxWord(shown, v, k in strong)
+        }
+    }
+
+    private val phraseFunctionWords = setOf("the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "was", "were", "be", "been", "but", "or", "by", "as", "if", "so", "my", "your", "i", "you", "it", "that", "this", "we", "he", "she", "they", "me", "him", "her", "them", "us", "there", "here", "then", "than", "not", "do", "did", "have", "has", "had", "will", "would", "can", "could", "what", "which", "who", "when", "am")
+    private val extraTrigrams = setOf("as soon as", "as much as", "as well as", "let me know", "thank you so", "thank you for", "see you soon", "see you later", "talk to you", "on my way", "a lot of", "in a few", "a few minutes", "at the moment", "by the way", "in the morning", "for the update", "how are you", "what do you", "do you want", "do you have", "i am going", "i will be", "i have been", "it is not", "is it possible")
+
+    private fun ownBigramFrequent(a: String, b: String): Boolean =
+        readableDatabase.rawQuery("SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE prev_word = ? AND lower(word) = ?;", arrayOf(a, b)).use { it.moveToFirst() && it.getInt(0) >= 5 }
+
+    /** A phrase reads naturally: every word pair and triple is backed by his sentences or curated English. */
+    fun phraseIsNatural(phrase: String): Boolean {
+        val t = ctxTokens(phrase).map { it.lowercase() }
+        if (t.size < 2) return false
+        val rows = ownRows()
+        val cur = BooleanArray(t.size - 1)
+        for (k in 0 until t.size - 1) {
+            cur[k] = isStrongBigram(t[k], t[k + 1])
+            if (!cur[k] && (t[k] + " " + t[k + 1]) !in rows.bigrams) return false
+        }
+        for (k in 0 until t.size - 2) {
+            val tri = t[k] + " " + t[k + 1] + " " + t[k + 2]
+            if (tri in rows.trigrams || tri in extraTrigrams) continue
+            if (cur[k] && commonTwoWordNextWords[t[k] + " " + t[k + 1]]?.any { it.equals(t[k + 2], true) } == true) continue
+            return false
+        }
+        return true
+    }
+
+    /** The longest leading part (2+ words) of a phrase that reads naturally, without a dangling tail word. */
+    fun naturalPrefix(phrase: String): String? {
+        val toks = phrase.split(" ").filter { it.isNotEmpty() }.toMutableList()
+        while (toks.size >= 2) {
+            while (toks.size > 2 && toks.last().lowercase().trim { !it.isLetter() } in phraseTailStopR9) toks.removeAt(toks.size - 1)
+            val cand = toks.joinToString(" ")
+            val tail = toks.last().lowercase().trim { !it.isLetter() }
+            val head = toks.first().lowercase().trim { !it.isLetter() }
+            val bothFunction = toks.size == 2 && head in phraseFunctionWords && tail in phraseFunctionWords && !ownBigramFrequent(head, tail)
+            if (!(toks.size == 2 && tail in phraseTailStopR9 && tail != "i") && !bothFunction && phraseIsNatural(cand)) return cand
+            toks.removeAt(toks.size - 1)
+        }
+        return null
+    }
+
+    /** Extends a lead word with the words that most often follow it in this context. */
+    fun contextPhrase(context: String, lead: String, maxWords: Int = 4): String? {
+        val toks = arrayListOf(lead)
+        var s = (if (context.endsWith(" ") || context.isEmpty()) context else "$context ") + lead + " "
+        while (toks.size < maxWords) {
+            val used = toks.map { it.lowercase() }.toSet()
+            val nx = contextNextWordsScored(s).firstOrNull { it.strong && it.word.lowercase() !in used } ?: break
+            toks.add(nx.word); s += nx.word + " "
+        }
+        while (toks.size > 2 && toks.last().lowercase() in phraseTailStopR9) toks.removeAt(toks.size - 1)
+        return if (toks.size >= 2) toks.joinToString(" ") else null
+    }
+
+
+    // ---- Round 9: phrases built from the word pills ("quickly" -> "quickly as possible") ----
+    private val phraseTailStopR9 = setOf("the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "but", "or", "by", "as", "if", "so", "my", "your", "i")
+
+    private fun strings(sql: String, vararg args: String): List<String> {
+        val out = ArrayList<String>()
+        readableDatabase.rawQuery(sql, args as Array<String>).use { c -> while (c.moveToNext()) out.add(c.getString(0)) }
+        return out
+    }
+
+    private fun ownContinuation(word: String, maxExtra: Int): List<String> {
+        val lw = word.lowercase()
+        val sentences = strings("SELECT sentence FROM style_sentences WHERE instr(' ' || lower(sentence) || ' ', ?) > 0 ORDER BY count DESC, last_used DESC LIMIT 6;", " " + lw + " ")
+        val enders = ".,!?;:"
+        for (s in sentences) {
+            val toks = s.trim().split(" ").filter { it.isNotEmpty() }
+            val i = toks.indexOfFirst { it.lowercase() == lw }
+            if (i < 0 || i >= toks.size - 1) continue
+            val out = ArrayList<String>()
+            for (t in toks.drop(i + 1)) { out.add(t); if (t.last() in enders || out.size >= maxExtra) break }
+            val last = out.last().trim { it in enders }
+            if (last.isEmpty()) continue
+            out[out.size - 1] = last
+            return out
+        }
+        return emptyList()
+    }
+
+    /** Likely next words after a word: his own pairs, n-grams, curated continuations, then word-shape guesses. */
+    fun nextWordsAfter(word: String): List<String> {
+        val w = word.lowercase().trim { !it.isLetter() && it != '\'' }
+        if (w.isEmpty()) return emptyList()
+        val all = ArrayList<String>()
+        all += userWordPicks("", w, 3)
+        all += strings("SELECT word FROM ngrams WHERE prev_word = ? AND word != '' ORDER BY count DESC LIMIT 4;", w)
+        all += contextualNextWords(w)
+        all += commonNextWordBigrams[w].orEmpty()
+        all += contentWordFallback(w).orEmpty()
+        val seen = HashSet<String>()
+        return all.map { if (it.lowercase() == "i") "I" else it }
+            .filter { it.lowercase() != w && it.none { ch -> ch.isDigit() } && seen.add(it.lowercase()) && isShowablePill(it, "") }
+    }
+
+    private fun buildPhrase(lead: String, variant: Int, maxWords: Int): String? {
+        val lw = lead.lowercase()
+        val tokens = arrayListOf(lead)
+        val commonLead = commonEnglishWordSet.contains(lw) || (typoCorrector.rank(lw) ?: Int.MAX_VALUE) < 1500
+        if (variant == 0 && !commonLead) {
+            val own = ownContinuation(lw, maxWords - 1)
+            if (own.isNotEmpty() && own.all { isShowablePill(it, "") && it.none { ch -> ch.isDigit() } }) tokens.addAll(own)
+        }
+        if (tokens.size == 1) {
+            var cur = lw
+            val used = hashSetOf(lw)
+            while (tokens.size < 3) {
+                val cands = nextWordsAfter(cur).filter { it.lowercase() !in used }
+                val c = (if (tokens.size == 1) cands.getOrNull(variant) ?: cands.firstOrNull() else cands.firstOrNull()) ?: break
+                tokens.add(c); used.add(c.lowercase()); cur = c.lowercase()
+            }
+        }
+        while (tokens.size > 2 && tokens.last().lowercase() in phraseTailStopR9) tokens.removeAt(tokens.size - 1)
+        return if (tokens.size >= 2) tokens.joinToString(" ") else null
+    }
+
+    /** 2-4 word phrases extending the top word pills; own sentences first, then n-grams, then common continuations. */
+    fun extendWordsToPhrases(words: List<String>, prefix: String, exclude: List<String>, limit: Int = 3, maxWords: Int = 4, context: String = ""): List<String> {
+        val seen = HashSet<String>()
+        (exclude + words).forEach { seen.add(it.lowercase().trim()) }
+        val leads = words.map { it.trim() }.filter { it.isNotEmpty() && !it.contains(' ') && !it.startsWith("ⓘ") && isShowablePill(it, prefix) }.take(3)
+        val out = ArrayList<String>()
+        var ctxBase = context
+        if (prefix.isNotEmpty() && ctxBase.lowercase().endsWith(prefix.lowercase())) ctxBase = ctxBase.dropLast(prefix.length)
+        for (variant in 0..1) for (lead in leads) {
+            if (out.size >= limit) return out
+            val built = if (variant == 0) (contextPhrase(ctxBase, lead, maxWords) ?: buildPhrase(lead, 0, maxWords)) else buildPhrase(lead, variant, maxWords)
+            val p = built?.let { naturalPrefix(it) }
+            if (p != null && seen.add(p.lowercase())) out.add(p)
+        }
+        // A request ("can you send me the ...") with nothing better: finish the noun politely ("details please").
+        if (out.isEmpty()) {
+            val lc = " " + ctxBase.lowercase() + " "
+            if (listOf(" can you ", " could you ", " would you ", " please ", " send me ", " share the ", " give me ").any { lc.contains(it) }) {
+                for (lead in leads.take(2)) if (lead.lowercase() !in phraseFunctionWords) {
+                    val p = "$lead please"
+                    if (seen.add(p.lowercase())) out.add(p)
+                }
+            }
+        }
+        return out
+    }
+
+    fun guessWords(prefix: String, previousWord: String, atStart: Boolean, have: List<String>, count: Int = 3): List<String> {
+        if (prefix.isEmpty() && !atStart) {
+            contentWordFallback(previousWord)?.let { cf ->
+                val seenC = HashSet<String>()
+                // Words he has typed after this word come before generic guesses ("zorbex" -> "cat").
+                val own = userWordPicks("", previousWord, 3)
+                return (own + cf + have).filter { seenC.add(it.lowercase()) }.take(maxOf(count, have.size))
+            }
+        }
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        fun add(w: String) { val t = w.trim(); if (t.isNotEmpty() && seen.add(t.lowercase())) out.add(t) }
+        val lp = prefix.lowercase()
+        val fix0 = if (prefix.isEmpty()) null else (typoCorrection(prefix) ?: typoCorrection(prefix, isPartial = true))?.lowercase()
+        have.filter { w ->
+            if (prefix.isEmpty()) true else {
+                val lw = w.lowercase()
+                lw == lp || (fix0 != null && lw == fix0) || (lw.startsWith(lp) && isPresentableWord(lw))
+            }
+        }.forEach(::add)
+        if (fix0 != null && fix0 != lp && out.size < count) add(fix0)
+        fun completes() = out.any { it.lowercase().startsWith(lp) && it.length > prefix.length }
+        if (out.size >= count && (prefix.isEmpty() || isKnownWord(prefix) || completes())) return out
+        val prev = previousWord.lowercase().trim { !it.isLetter() && it != '\'' }
+        if (prefix.isEmpty()) {
+            if (atStart || prev.isEmpty()) starterWords.forEach(::add)
+            if (prev.isNotEmpty()) {
+                contextualNextWords(prev).forEach(::add)
+                (commonNextWordBigrams[prev] ?: emptyList()).forEach(::add)
+                prefixMatches("", prev, limit = 6, includeUncensoredFallback = false).forEach(::add)
+            }
+            topWords(10).forEach(::add)
+            fillerWords.forEach(::add)
+        } else {
+            typoCorrector.topCompletions(prefix, 6).forEach(::add)
+            englishCompletions(prefix, 6).forEach(::add)
+            if (out.size < count) fuzzyWordMatches(prefix, limit = 6).filter { it.lowercase().startsWith(lp.take(2)) }.forEach(::add)
+            if (out.size < count) fillerWords.forEach(::add)
+            // Only complete real words (or ones he learned): never the typed fragment or a misspelling.
+            out.removeAll { it.lowercase() == lp && !(isPresentableWord(lp) && shouldEchoTypedWord(lp)) }
+        }
+        return out.take(maxOf(count, have.size))
+    }
+
+    /** True when a pill is made only of complete real words (dictionary or learned): never a typed
+     *  fragment ("qui", "th") or a misspelling ("quicly"). Digits and contractions are fine. */
+    fun isShowablePill(item: String, typedPrefix: String): Boolean {
+        val t = item.trim()
+        if (t.isEmpty()) return false
+        val typed = typedPrefix.lowercase()
+        val tokens = t.split(" ").filter { it.isNotEmpty() }
+        if (tokens.size == 1) {
+            val lw = t.lowercase().trim { !it.isLetterOrDigit() && it != '\'' && it != '\u2019' }
+            if (lw.isEmpty()) return false
+            if (userVocabHas(lw)) return true
+            if (lw.any { it.isDigit() }) return false
+            if (lw.contains('\'') || lw.contains('\u2019')) return true
+            if (typed.isNotEmpty() && lw == typed) return isPresentableWord(lw) && shouldEchoTypedWord(lw)
+            return isPresentableWord(lw)
+        }
+        for (tok in tokens) {
+            val lw = tok.lowercase().trim { !it.isLetterOrDigit() && it != '\'' && it != '\u2019' }
+            if (lw.length == 1 && lw != "a" && lw != "i") return false
+            if (lw.isEmpty() || lw.length == 1 || lw.any { it.isDigit() } || lw.contains('\'') || lw.contains('\u2019') || tok.contains('@')) continue
+            if (userVocabHas(lw)) continue
+            if (!isPresentableWord(lw)) return false
+        }
+        return true
+    }
+
+    /** A word fit to be shown or built on: not a typo the corrector would fix. */
+    fun isPresentableWord(word: String): Boolean {
+        val lw = word.lowercase()
+        if (lw.isEmpty()) return false
+        if (userVocabHas(lw)) return true
+        return typoCorrection(lw) == null && (isKnownWord(lw) || lw.length <= 2)
+    }
+
+    /** One low-confidence phrase so the phrase row is never empty. */
+    fun guessPhrase(
+        candidates: List<String>, sentence: String, hasTrailingSpace: Boolean, prefix: String,
+        previousWord: String, topWords: List<String>, maxWords: Int = 7
+    ): String? {
+        val atStart = sentence.isBlank()
+        val typed = prefix.lowercase()
+        val prev = previousWord.lowercase()
+        for (raw in candidates) {
+            val phrase = raw.trim()
+            val tokens = phrase.split(Regex("\\s+")).map { it.lowercase().trim { c -> !c.isLetterOrDigit() && c != '\'' } }.filter { it.isNotEmpty() }
+            val first = tokens.firstOrNull() ?: continue
+            if (tokens.size > maxWords) continue
+            if (!atStart && tokens.size < 2) continue
+            if (typed.isNotEmpty() && !first.startsWith(typed)) continue
+            if (prev.isNotEmpty() && typed.isEmpty() && prev in tokens) continue
+            val clean = tokens.all { t ->
+                val letters = t.filter { it.isLetter() }
+                letters.isEmpty() || typoCorrection(letters) == null
+            }
+            if (clean) return phrase
+        }
+        if (atStart) return starterPhrases.first()
+        // Never build a phrase on a misspelled partial word ("quicly the").
+        var lead: String? = topWords.firstOrNull { w ->
+            val lw = w.lowercase()
+            isPresentableWord(lw) && (typed.isEmpty() || lw.startsWith(typed))
+        }
+        if (lead == null && typed.isNotEmpty()) {
+            val fix = typoCorrection(typed) ?: typoCorrection(typed, isPartial = true)
+            if (fix != null && fix.lowercase() != typed) lead = fix
+        }
+        if (lead == null && typed.isNotEmpty() && typoCorrection(typed) == null && isKnownWord(typed)) lead = prefix
+        val leadWord = lead?.trim() ?: return null
+        val l = leadWord.lowercase()
+        val next = contextualNextWords(l).firstOrNull() ?: commonNextWordBigrams[l]?.firstOrNull()
+        if (next != null && next.lowercase() != l) return "$leadWord $next"
+        return leadWord + " " + (defaultNextWord[l] ?: "and")
+    }
+
+    private fun isStrongBigram(prev: String, word: String): Boolean {
+        if (prev.isEmpty()) return false
+        if (commonNextWordBigrams[prev]?.any { it.lowercase() == word } == true) return true
+        if (contextualNextWords(prev).any { it.lowercase() == word }) return true
+        return readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE prev_word = ? AND lower(word) = ?;", arrayOf(prev, word)
+        ).use { it.moveToFirst() && it.getInt(0) >= 2 }
+    }
+
+    /**
+     * Phrase gate (round 7b policy): mid-word the first word must complete the typed letters; after a space
+     * the first word must be a top-6 next word or a strong bigram; at the start a conversation or common
+     * words; no off-topic tails ("see the pen"), typos or repeats.
+     */
+    fun relevantPhrases(
+        phrases: List<String>, sentence: String, hasTrailingSpace: Boolean, prefix: String,
+        previousWord: String, topWords: List<String>, hasConversation: Boolean, maxWords: Int = 6, limit: Int = 3,
+        contextText: String = ""
+    ): List<String> {
+        val atStart = sentence.isBlank()
+        val midWord = !atStart && !hasTrailingSpace && prefix.isNotEmpty()
+        val agree = topWords.take(6).map { it.lowercase() }.toSet()
+        val prev = previousWord.lowercase()
+        val typed = prefix.lowercase().trim { !it.isLetterOrDigit() }
+        val ctxTokens = contextText.lowercase().split(Regex("[^\\p{L}']+")).filter { it.isNotEmpty() }.toSet()
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (raw in phrases) {
+            val phrase = raw.trim()
+            val tokens = phrase.split(Regex("\\s+")).map { it.lowercase().trim { c -> !c.isLetterOrDigit() && c != '\'' && c != '’' } }
+                .filter { it.isNotEmpty() }
+            val first = tokens.firstOrNull() ?: continue
+            if (tokens.size > maxWords || !seen.add(phrase.lowercase())) continue
+            if (midWord) {
+                if (tokens.size < 2 || !first.startsWith(typed) || first == typed) continue
+                if (first !in agree && (typoCorrector.rank(first) ?: Int.MAX_VALUE) >= 3000) continue
+            } else if (!atStart) {
+                if (tokens.size < 2) continue
+                if (first !in agree && !isStrongBigram(prev, first)) continue
+                if (prev.isNotEmpty() && prev in tokens) continue
+            }
+            if (!(atStart && hasConversation)) {
+                val checked = if (atStart) tokens else tokens.drop(1)
+                val supported = checked.all { t ->
+                    val letters = t.filter { it.isLetter() || it == '\'' || it == '’' }
+                    when {
+                        letters.isEmpty() || t.any { it.isDigit() } -> true
+                        (typoCorrector.rank(letters) ?: Int.MAX_VALUE) < 1500 -> true
+                        letters in ctxTokens -> true
+                        else -> userWordCount(letters) >= 1 || userVocabHas(letters)
+                    }
+                }
+                if (!supported) continue
+            }
+            val clean = tokens.all { t ->
+                val letters = t.filter { it.isLetter() || it == '\'' || it == '’' }
+                when {
+                    letters.isEmpty() || t.any { it.isDigit() } -> true
+                    letters.contains('\'') || letters.contains('’') -> true
+                    typoCorrection(letters) != null -> false
+                    else -> letters.length == 1 || isValidWord(letters)
+                }
+            }
+            if (!clean) continue
+            out.add(phrase)
+            if (out.size == limit) break
+        }
+        return out
+    }
+
+    private fun phraseChunks(sentence: String): List<String> {
+        val out = ArrayList<String>()
+        for (clause in sentence.split(Regex("[,;:.!?]+")).map { it.trim() }) {
+            val w = clause.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (w.size < 2) continue
+            if (w.size <= 6) { out.add(w.joinToString(" ")); continue }
+            var i = 0
+            while (i < w.size - 1) { out.add(w.subList(i, minOf(i + 6, w.size)).joinToString(" ")); i += 3 }
+        }
+        return out.distinct().take(12)
+    }
+
+    fun shouldEchoTypedWord(word: String): Boolean {
+        val lower = word.trim().lowercase()
+        if (lower.isEmpty() || !isKnownWord(lower)) return false
+        val inCommonSet = commonEnglishWordSet.contains(lower)
+        if (lower.length <= 3 && !inCommonSet && !validTwoLetterWords.contains(lower)) return false
+        val own = typoCorrector.rank(lower) ?: Int.MAX_VALUE
+        if (inCommonSet || (lower.length >= 4 && own < 1500)) return true  // "than" even though "thanks" is common
+        val longer = typoCorrector.bestCompletionRank(lower)
+        if (longer != null && longer < own) return false
+        return true
+    }
+
+    fun isKnownWord(word: String): Boolean {
+        val lower = word.trim().lowercase()
+        if (lower.isNotEmpty() && userVocabHas(lower)) return true
+        if (lower.isEmpty() || commonTypoCorrections.containsKey(lower)) return false
+        if (commonEnglishWordSet.contains(lower)) return true
+        // Real dictionary words ("quite") are known even if never typed; typos the history learned
+        // by mistake ("adn") are not.
+        if (typoCorrector.isCommonWord(lower) || protectedWords.contains(lower)) return true
+        if (typoCorrection(lower) != null) return false
+        return readableDatabase.rawQuery(
+            "SELECT 1 FROM ngrams WHERE lower(word) = ? LIMIT 1;",
+            arrayOf(lower)
+        ).use { c -> c.moveToFirst() }
+    }
+
+
+    fun englishCompletions(prefix: String, limit: Int = 3): List<String> {
+        val lower = prefix.trim().lowercase()
+        if (lower.length < 2) return emptyList()
+        return commonEnglishWords
+            .filter { it.lowercase().startsWith(lower) && it.lowercase() != lower }
+            .take(limit)
+    }
+
+    fun fuzzyWordMatches(input: String, limit: Int = 3): List<String> {
+        val target = input.trim().lowercase()
+        if (target.isEmpty()) return emptyList()
+
+        val userPool = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            """
+            SELECT word FROM ngrams
+            GROUP BY lower(word)
+            ORDER BY SUM(count) DESC, MAX(last_used) DESC
+            LIMIT 250;
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) userPool.add(c.getString(0))
+        }
+
+        val seen = HashSet<String>()
+        val rankedPool = ArrayList<String>(commonEnglishWords.size + userPool.size)
+        for (w in commonEnglishWords + userPool) {
+            if (seen.add(w.lowercase())) rankedPool.add(w)
+        }
+
+        return rankedPool.mapIndexedNotNull { idx, candidate ->
+            val lower = candidate.lowercase()
+            if (lower == target) return@mapIndexedNotNull null
+            val dist = qwertyEditDistance(target, lower)
+            val prefixBonus = when {
+                lower.startsWith(target) -> -0.9
+                lower.firstOrNull() == target.firstOrNull() -> -0.2
+                else -> 0.0
+            }
+            val subseqBonus = if (isSubsequence(target, lower)) -0.25 else 0.0
+            val freqPenalty = idx * 0.0025
+            candidate to (dist + prefixBonus + subseqBonus + freqPenalty)
+        }
+            .sortedBy { it.second }
+            .take(limit)
+            .map { it.first }
+    }
+
+    private fun isSubsequence(sub: String, full: String): Boolean {
+        if (sub.length > full.length) return false
+        var i = 0
+        for (ch in full) {
+            if (i < sub.length && sub[i] == ch) i++
+        }
+        return i == sub.length
+    }
+
+    private fun qwertyEditDistance(a: String, b: String): Double {
+        if (a.isEmpty()) return b.length.toDouble()
+        if (b.isEmpty()) return a.length.toDouble()
+        val dp = Array(a.length + 1) { DoubleArray(b.length + 1) }
+        for (i in 0..a.length) dp[i][0] = i.toDouble()
+        for (j in 0..b.length) dp[0][j] = j.toDouble()
+        for (i in 1..a.length) {
+            for (j in 1..b.length) {
+                if (a[i - 1] == b[j - 1]) {
+                    dp[i][j] = dp[i - 1][j - 1]
+                } else {
+                    val c1 = qwertyCoords[a[i - 1]]
+                    val c2 = qwertyCoords[b[j - 1]]
+                    val subCost = if (c1 != null && c2 != null &&
+                        hypot(c1.first - c2.first, c1.second - c2.second) <= 1.5
+                    ) 0.45 else 1.0
+                    val delCost = if (i >= 2 && a[i - 1] == a[i - 2]) 0.35 else 1.0
+                    val insCost = if (j >= 2 && b[j - 1] == b[j - 2]) 0.35 else 1.0
+                    var best = min(dp[i - 1][j - 1] + subCost, min(dp[i - 1][j] + delCost, dp[i][j - 1] + insCost))
+                    if (i >= 2 && j >= 2 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                        best = min(best, dp[i - 2][j - 2] + 0.55)
+                    }
+                    dp[i][j] = best
+                }
+            }
+        }
+        return dp[a.length][b.length]
+    }
+}

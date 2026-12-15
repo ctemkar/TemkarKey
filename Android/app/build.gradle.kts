@@ -1,0 +1,77 @@
+import com.android.build.api.artifact.SingleArtifact
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.aikeyboard.android"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "com.aikeyboard.android"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = "202612151754"
+        buildConfigField("String", "BUILD_STAMP", "\"202612151754\"")
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+// Android Studio "Run" builds inject android:testOnly="true" (android.injected.testOnly), which makes
+// a plain `adb install` or sideload fail with INSTALL_FAILED_TEST_ONLY. Strip it from the merged manifest
+// so every APK this project produces installs normally.
+abstract class StripTestOnlyTask : DefaultTask() {
+    @get:InputFile
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:OutputFile
+    abstract val updatedManifest: RegularFileProperty
+
+    @TaskAction
+    fun strip() {
+        val text = mergedManifest.get().asFile.readText()
+        updatedManifest.get().asFile.writeText(text.replace(Regex("\\s+android:testOnly=\"true\""), ""))
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val taskName = "stripTestOnly" + variant.name.replaceFirstChar { it.uppercase() }
+        val stripTask = project.tasks.register(taskName, StripTestOnlyTask::class.java)
+        variant.artifacts.use(stripTask)
+            .wiredWithFiles(StripTestOnlyTask::mergedManifest, StripTestOnlyTask::updatedManifest)
+            .toTransform(SingleArtifact.MERGED_MANIFEST)
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
+    testImplementation("junit:junit:4.13.2")
+}

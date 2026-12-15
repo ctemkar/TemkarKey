@@ -1,0 +1,150 @@
+#!/bin/bash
+# Real end-to-end Mac test: drives the INSTALLED TemkarKey IME in TextEdit via System Events.
+# SAFETY: every keystroke/key code goes through send_*, which first verifies that TextEdit is the
+# frontmost app AND its front window is e2e.txt; otherwise the test aborts without typing anything.
+D=$HOME/emu_test/r8mac; OUT=$D/e2e_result.txt; : > $OUT
+FLAG="$HOME/Library/Application Support/AIKeyboard/candidate_dump.on"; DUMP=/tmp/aikeyboard_candidates.json
+ASK() { perl -e 'alarm 30; exec @ARGV' osascript -e "$1" 2>&1; }
+idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'; }
+front() { ASK 'tell application "System Events" to get name of first process whose frontmost is true'; }
+# The test document must be TextEdit's front document (the main window can be a different AX window index when a
+# panel or popover is open, and its title can carry " — Edited"), so check the front document's file name.
+frontwin() { ASK 'tell application "TextEdit" to get name of front document'; }
+# Read the document text through TextEdit's own scripting (no AX window/scroll-area indexes to go stale).
+doc() { local t; t="$(ASK 'tell application "TextEdit" to get text of front document')"; case "$t" in *"execution error"*|"") sleep 1; t="$(ASK 'tell application "TextEdit" to get text of front document')";; esac; printf '%s' "$t"; }
+FAILS=0
+LAST=0
+# safe: TextEdit/e2e.txt is frontmost AND nobody but this script has touched the keyboard/mouse since our last send
+# (HID idle time must be at least as long as the time since our last synthetic event, minus slack).
+safe() {
+  [ "$(front)" = "TextEdit" ] && case "$(frontwin)" in e2e.txt|e2e.txt*) ;; *) return 1;; esac
+  if [ "$LAST" -gt 0 ]; then
+    local el=$(( $(date +%s) - LAST )); local id=$(idle)
+    [ $(( id + 2 )) -ge $el ] || { echo "user-active (idle $id s < $el s since our last key)" >> $OUT; return 1; }
+  fi
+  LAST=$(date +%s); return 0
+}
+abort() { echo "ABORT $1 (front=$(front))" >> $OUT; rm -f "$FLAG"; exit 4; }
+send_text() { safe || abort "focus not TextEdit/e2e.txt"; ASK "tell application \"System Events\" to keystroke \"$1\"" >/dev/null; }
+send_key() { safe || abort "focus not TextEdit/e2e.txt"; ASK "tell application \"System Events\" to key code $1" >/dev/null; }
+send_cmd_a() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell application "System Events" to keystroke "a" using command down' >/dev/null; }
+send_optdown() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell application "System Events" to key code 125 using option down' >/dev/null; sleep 0.3; }
+send_down() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell application "System Events" to key code 125' >/dev/null; sleep 0.4; }
+KLOG=/tmp/aikeyboard_keys.log
+clear_doc() { send_cmd_a; send_key 51; sleep 0.5; }
+pills() { sleep 4; python3 -c "
+import json
+try:
+  d=json.load(open('$DUMP')); print(d.get('build','?')+'|'+'||'.join(d.get('pills',[])))
+except Exception as e: print('NODUMP|')"; }
+[ "$(idle)" -ge 45 ] || { echo "ABORT user active (idle $(idle)s)" >> $OUT; exit 3; }
+: > $D/e2e.txt; open -a TextEdit $D/e2e.txt; sleep 2; ASK 'tell application "TextEdit" to activate' >/dev/null; sleep 1.5
+safe || abort "TextEdit did not come to front"
+touch "$FLAG"; rm -f $DUMP
+echo "installed build: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Library/Input Methods/AIKeyboard.app/Contents/Info.plist")" >> $OUT
+clear_doc; send_text "to do it qui"; P=$(pills); echo "CASE[to do it qui] pills=$P doc=[$(doc)]" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+low=[p.lower() for p in pills]
+bad=[p for p in pills if 'quicly' in p.lower().split() or 'qui' in p.lower().split()]
+print(("PASS" if pills and len(low)==len(set(low)) and not bad else "FAIL")+" pills-complete-no-dupes :: "+str(pills)+" bad="+str(bad))
+print(("PASS" if b.isdigit() and len(b)==12 else "FAIL")+" version-in-ime :: build="+b)
+PY
+rm -f $DUMP; send_key 48; sleep 1.5; T="$(doc)"; echo "TAB-ACCEPT doc=[$T]" >> $OUT
+python3 - "$T" >> $OUT <<'PY'
+import sys
+t=sys.argv[1]; ok=t.lower().startswith("to do it ") and t.endswith(" ") and not t.endswith("  ") and len(t.split())>=4
+print(("PASS" if ok else "FAIL")+" tab-accept-one-trailing-space :: ["+t+"]")
+PY
+clear_doc; send_text "quicly"; send_text " "; sleep 2; T="$(doc)"; echo "AUTOCORRECT doc=[$T]" >> $OUT
+python3 - "$T" >> $OUT <<'PY'
+import sys
+t=sys.argv[1]; print(("PASS" if t.lower()=="quickly " else "FAIL")+" autocorrect-quicly :: ["+t+"]")
+PY
+clear_doc; send_text "my WhatsApp number is +84 900 000 000"; send_key 36; sleep 1.5
+clear_doc; rm -f $DUMP; send_text "my WhatsApp"; P=$(pills); echo "CASE[my WhatsApp] pills=$P" >> $OUT
+rm -f $DUMP; send_key 48; sleep 1.5; T="$(doc)"; echo "RECALL doc=[$T]" >> $OUT
+python3 - "$T" "$P" >> $OUT <<'PY'
+import sys
+t=sys.argv[1]; want="my whatsapp number is +84 900 000 000"
+print(("PASS" if t.strip().lower()==want and not t.endswith("  ") else "FAIL")+" recall-tab :: ["+t+"] pills="+sys.argv[2])
+PY
+# ---- R9: phrases built from the word pills: type, step to the first extension phrase (Option+Down), Tab; check pills + inserted text
+for W in quic tha beca; do
+  clear_doc; rm -f $DUMP; send_text "$W"; P=$(pills)
+  KP=$(python3 - "$P" "$W" <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+words=[p.lower() for p in pills if ' ' not in p]
+low=[p.lower() for p in pills]
+for i,p in enumerate(pills):
+    if ' ' in p and not p.startswith('ⓘ') and p.split(' ')[0].lower() in words:
+        print(str(i)+'|'+p+'|'+('dupes' if len(low)!=len(set(low)) else 'ok')); break
+else: print('-1||none')
+PY
+)
+  K=${KP%%|*}; REST=${KP#*|}; PH=${REST%%|*}; DU=${REST##*|}
+  echo "R9CASE[$W] pills=$P pick=$KP" >> $OUT
+  if [ "$K" = "-1" ]; then echo "FAIL r9-ext-phrase-$W :: no extension phrase in pills=$P" >> $OUT; continue; fi
+  [ "$DU" = "ok" ] && echo "PASS r9-pills-nodupes-$W :: $P" >> $OUT || echo "FAIL r9-pills-nodupes-$W :: $P" >> $OUT
+  rm -f $DUMP /tmp/aikeyboard_pick; : > $KLOG
+  # Synthetic Down/Option+Down never reaches an IMK; write the 0-based index for Tab to accept.
+  echo "$K" > /tmp/aikeyboard_pick
+  send_key 48; sleep 1.5; T="$(doc)"
+  echo "R9KEYS[$W] pick=$K keys=$(tr '\n' ';' < $KLOG | cut -c1-400)" >> $OUT
+  python3 - "$T" "$PH" "$W" >> $OUT <<'PY'
+import sys
+t,ph,w=sys.argv[1:4]
+ok = t.lower()==(ph+' ').lower() and not t.endswith('  ') and (w+w) not in t.lower()
+print(("PASS" if ok else "FAIL")+" r9-insert-"+w+" :: ["+t+"] wanted ["+ph+" ]")
+PY
+done
+# INFO (not counted): Option+Down once, then Tab
+clear_doc; rm -f $DUMP; send_text "quic"; P=$(pills); : > $KLOG; send_optdown; send_key 48; sleep 1.5
+echo "INFO optdown-tab pills=$P doc=[$(doc)] keys=$(tr '\n' ';' < $KLOG | cut -c1-300)" >> $OUT
+# ---- R11: auto-capital at the start of a field / after ". "
+clear_doc; send_text "hello. how are you"; sleep 1.5; T="$(doc)"; echo "R11CAP doc=[$T]" >> $OUT
+[ "$T" = "Hello. How are you" ] && echo "PASS r11-auto-capital :: [$T]" >> $OUT || echo "FAIL r11-auto-capital :: [$T]" >> $OUT
+# ---- R10: the bar shows several pills built from the words already typed (context guesses + phrases) ----
+for S in "I will call you " "Thank you so much for " "Can you send me the "; do
+  clear_doc; rm -f $DUMP; send_text "$S"; P=$(pills)
+  TAG=$(echo "$S" | tr -cd 'a-zA-Z' | cut -c1-12)
+  screencapture -x -R0,0,1600,1000 "$D/r10_bar_$TAG.png" 2>/dev/null
+  AXP=$(ASK 'tell application "System Events" to get value of every static text of every window of (every process whose name contains "AIKeyboard")' | tr '\n' ' ' | cut -c1-300)
+  echo "R10CASE[$S] pills=$P ax=[$AXP] shot=r10_bar_$TAG.png" >> $OUT
+  python3 - "$P" "$S" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]; s=sys.argv[2]
+words=[p for p in pills if ' ' not in p]; phrases=[p for p in pills if ' ' in p and not p.startswith('ⓘ')]
+low=[p.lower() for p in pills]; last=s.split()[-1].lower()
+odd=[p for p in phrases if p.lower() in ('that you','and the','and i','i live in a lot')]
+ok=len(pills)>=5 and len(words)>=3 and len(phrases)>=1 and len(low)==len(set(low)) and last not in [w.lower() for w in words] and not odd
+print(("PASS" if ok else "FAIL")+" r10-context-bar ["+s+"] :: words="+str(words)+" phrases="+str(phrases))
+PY
+done
+# ---- R10: correcting a word unlearns the wrong one ("zorbix cat " -> back up -> "zorbex cat ")
+clear_doc; send_text "zorbix cat "; sleep 1.2
+# Delete one char at a time with a short pause (burst deletes are dropped under IMK).
+for i in $(seq 1 11); do send_key 51; sleep 0.12; done; sleep 0.4
+T0="$(doc)"; echo "R10CLEARED doc=[$T0]" >> $OUT
+[ -z "$(echo "$T0" | tr -d '[:space:]')" ] || { echo "FAIL r10-typed-corrected :: not cleared [$T0]" >> $OUT; }
+send_text "zorbex cat "; sleep 1.5; T="$(doc)"; echo "R10TYPED doc=[$T]" >> $OUT
+[ "$(echo "$T" | tr 'A-Z' 'a-z')" = "zorbex cat " ] && echo "PASS r10-typed-corrected :: [$T]" >> $OUT || echo "FAIL r10-typed-corrected :: [$T]" >> $OUT
+clear_doc; rm -f $DUMP; send_text "zor"; P=$(pills); echo "R10CASE[zor] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+ok=not any('zorbix' in p.lower() for p in pills) and any(p.lower()=='zorbex' for p in pills)
+print(("PASS" if ok else "FAIL")+" r10-unlearned-zorbix :: "+str(pills))
+PY
+clear_doc; rm -f $DUMP; send_text "zorbex "; P=$(pills); echo "R10CASE[zorbex ] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+print(("PASS" if any(p.lower()=='cat' or p.lower().startswith('cat ') for p in pills) else "FAIL")+" r10-relearned-zorbex-cat :: "+str(pills))
+PY
+clear_doc; rm -f "$FLAG"
+FAILS=$(grep -c '^FAIL' $OUT)
+echo "E2E-SUMMARY fails=$FAILS" >> $OUT
+

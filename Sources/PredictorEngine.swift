@@ -1,0 +1,642 @@
+import Foundation
+import NaturalLanguage
+import OSLog
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(AppKit)
+import AppKit
+#endif
+
+#if canImport(llama) && !targetEnvironment(simulator)
+import llama
+#endif
+
+private let engineLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.AIKeyboard",
+    category: "Predictor"
+)
+
+private final class CancellationToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
+final class PredictorEngine: @unchecked Sendable {
+    static let shared = PredictorEngine()
+
+    private let store: PersonalHistoryStore
+    private let inferenceQueue = DispatchQueue(label: "com.aikeyboard.llama", qos: .userInitiated)
+    private var pendingWorkItem: DispatchWorkItem?
+    private var pendingToken: CancellationToken?
+    private let stateLock = NSLock()
+    private var isAppBackgrounded = false
+
+    #if canImport(llama) && !targetEnvironment(simulator)
+    private var model: OpaquePointer?
+    private var ctx: OpaquePointer?
+    private var vocab: OpaquePointer?
+    #endif
+
+    init(store: PersonalHistoryStore = .shared) {
+        self.store = store
+        #if os(iOS)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.setAppBackgrounded(true)
+            self?.cancelPendingPredictions()
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.setAppBackgrounded(false)
+        }
+        #endif
+    }
+
+    private func setAppBackgrounded(_ value: Bool) {
+        stateLock.lock()
+        isAppBackgrounded = value
+        stateLock.unlock()
+    }
+
+    private func appIsBackgrounded() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return isAppBackgrounded
+    }
+
+    func cancelPendingPredictions() {
+        pendingWorkItem?.cancel()
+        pendingToken?.cancel()
+    }
+
+    deinit {
+        #if canImport(llama) && !targetEnvironment(simulator)
+        if let ctx { llama_free(ctx) }
+        if let model { llama_model_free(model) }
+        llama_backend_free()
+        #endif
+    }
+
+    func loadModel(at path: String, completion: (@Sendable (Bool) -> Void)? = nil) {
+        #if canImport(llama) && !targetEnvironment(simulator)
+        inferenceQueue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion?(false) }
+                return
+            }
+            llama_backend_init()
+
+            var mparams = llama_model_default_params()
+            mparams.n_gpu_layers = 99
+
+            guard let loadedModel = llama_model_load_from_file(path, mparams) else {
+                engineLogger.error("Failed to load GGUF model at \(path, privacy: .public)")
+                DispatchQueue.main.async { completion?(false) }
+                return
+            }
+
+            var cparams = llama_context_default_params()
+            cparams.n_ctx = 1024
+            cparams.n_batch = 256
+            cparams.n_threads = Int32(max(2, ProcessInfo.processInfo.activeProcessorCount - 2))
+
+            var activeModel = loadedModel
+            var loadedCtx = llama_init_from_model(activeModel, cparams)
+            if loadedCtx == nil {
+                engineLogger.warning("Metal context init failed; retrying with CPU (n_gpu_layers = 0).")
+                llama_model_free(activeModel)
+                mparams.n_gpu_layers = 0
+                guard let cpuModel = llama_model_load_from_file(path, mparams),
+                      let cpuCtx = llama_init_from_model(cpuModel, cparams) else {
+                    engineLogger.error("Failed to create llama_context on both Metal and CPU.")
+                    DispatchQueue.main.async { completion?(false) }
+                    return
+                }
+                activeModel = cpuModel
+                loadedCtx = cpuCtx
+            }
+
+            self.model = activeModel
+            self.ctx = loadedCtx
+            self.vocab = llama_model_get_vocab(activeModel)
+            engineLogger.info("GGUF model loaded (n_gpu_layers=\(mparams.n_gpu_layers)).")
+            DispatchQueue.main.async { completion?(true) }
+        }
+        #else
+        engineLogger.info("llama module not linked yet; staying in Stage 1 SQLite-only mode.")
+        DispatchQueue.main.async { completion?(false) }
+        #endif
+    }
+
+    func predictSentences(
+        sentence: String,
+        previousContext: String = "",
+        prefix: String,
+        previousWord: String?,
+        completion: @escaping @Sendable ([String]) -> Void
+    ) {
+        pendingWorkItem?.cancel()
+        pendingToken?.cancel()
+
+        let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowEmptyContext = trimmed.isEmpty && !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard allowEmptyContext || (previousWord != nil && sentence.hasSuffix(" ")) || trimmed.count >= 5 || prefix.count >= 2 else {
+            let g = store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: trimmed.isEmpty, have: [], count: 3)
+            DispatchQueue.main.async { completion(g) }
+            return
+        }
+
+        let token = CancellationToken()
+        pendingToken = token
+
+        #if canImport(UIKit)
+        let (checkerCompletions, checkerGuesses): ([String], [String]) = (prefix.count >= 2 && Thread.isMainThread)
+            ? MainActor.assumeIsolated {
+                let checker = UITextChecker()
+                let range = NSRange(location: 0, length: prefix.utf16.count)
+                let completions = checker.completions(forPartialWordRange: range, in: prefix, language: "en_US") ?? []
+                let guesses = checker.guesses(forWordRange: range, in: prefix, language: "en_US") ?? []
+                return (Array(completions.prefix(3)), Array(guesses.prefix(5)))
+            }
+            : ([], [])
+        #elseif canImport(AppKit)
+        let (checkerCompletions, checkerGuesses): ([String], [String]) = (prefix.count >= 2 && Thread.isMainThread)
+            ? MainActor.assumeIsolated {
+                let checker = NSSpellChecker.shared
+                let range = NSRange(location: 0, length: prefix.utf16.count)
+                let completions = checker.completions(forPartialWordRange: range, in: prefix, language: "en_US", inSpellDocumentWithTag: 0) ?? []
+                let guesses = checker.guesses(forWordRange: range, in: prefix, language: "en_US", inSpellDocumentWithTag: 0) ?? []
+                return (Array(completions.prefix(3)), Array(guesses.prefix(5)))
+            }
+            : ([], [])
+        #else
+        let checkerCompletions: [String] = []
+        let checkerGuesses: [String] = []
+        #endif
+
+        // Wait ~220 ms of typing pause so the candidate bar never flickers while typing fast
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, !token.isCancelled else { return }
+
+            let convContext = [previousContext, self.buildEnvironmentContext() ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+            // Use the words the user meant (autocorrected) as context, not the raw typos.
+            let ctxSentence = self.store.correctedContext(sentence)
+            let effectivePrevWord: String? = {
+                guard prefix.isEmpty, let pw = previousWord, !pw.isEmpty else { return previousWord }
+                if let fixed = self.store.typoCorrection(for: pw) { return fixed }
+                if !self.store.isKnownWord(pw), let fuzzy = self.store.fuzzyWordMatches(for: pw, limit: 1).first {
+                    return fuzzy
+                }
+                return pw
+            }()
+            let typoFix = !prefix.isEmpty ? self.store.typoCorrection(for: prefix, isPartial: true) : nil
+            let isKnown = !prefix.isEmpty && typoFix == nil && self.store.isKnownWord(prefix)
+            let typoList = typoFix.map { [$0] } ?? []
+            // Echo the typed letters only when they are a finished real word, not a fragment ("th").
+            let knownExact = (isKnown && !sentence.hasSuffix(" ") && self.store.shouldEchoTypedWord(prefix)) ? [prefix] : []
+            let contextWords = PersonalHistoryStore.contextWordMatches(prefix: prefix, in: convContext, limit: 3)
+            let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxSentence) : []
+            let sqliteWords = self.store.prefixMatches(prefix: prefix, previousWord: effectivePrevWord, limit: 20, includeUncensoredFallback: false, contextBefore: ctxSentence)
+            let nonHyphenCompletions = checkerCompletions.filter { !$0.contains("-") }
+            let filteredCompletions = nonHyphenCompletions.isEmpty ? checkerCompletions : nonHyphenCompletions
+            let nonHyphenGuesses = checkerGuesses.filter { !$0.contains("-") }
+            let filteredGuesses = nonHyphenGuesses.isEmpty ? checkerGuesses : nonHyphenGuesses
+            let fuzzyWords = (!isKnown && !prefix.isEmpty) ? self.store.fuzzyWordMatches(for: prefix, limit: 4) : []
+            var primaryWords: [String]
+            if typoFix != nil {
+                primaryWords = self.deduplicate(typoList + fuzzyWords + filteredGuesses + sqliteWords + filteredCompletions)
+            } else {
+                primaryWords = self.deduplicate(knownExact + multiWordNext + contextWords + sqliteWords + filteredCompletions)
+            }
+            if !isKnown, !prefix.isEmpty {
+                let ultraHighFreq: Set<String> = ["the", "and", "for", "you", "that", "this", "with", "have", "are", "not"]
+                if prefix.count >= 2 && prefix.count <= 3, let topFuzzy = fuzzyWords.first,
+                   !sqliteWords.contains(where: { $0.lowercased().hasPrefix(prefix.lowercased()) && TypoCorrector.shared.rank(of: $0) == nil }),
+                   !primaryWords.contains(where: { $0.caseInsensitiveCompare(topFuzzy) == .orderedSame }) {
+                    let insertIdx = ultraHighFreq.contains(topFuzzy.lowercased()) ? 0 : min(2, primaryWords.count)
+                    primaryWords.insert(topFuzzy, at: insertIdx)
+                }
+                if primaryWords.count < 3 {
+                    primaryWords = self.deduplicate(primaryWords + filteredGuesses + fuzzyWords)
+                }
+            }
+            if !isKnown, primaryWords.count < 3, prefix.count >= 3 {
+                primaryWords = self.deduplicate(primaryWords + PersonalHistoryStore.uncensoredPrefixMatches(prefix: prefix, limit: 3))
+            }
+            var wordMatches = self.rankWordsForSentence(primaryWords, sentence: ctxSentence, prefix: prefix)
+            // Round 10: what he usually writes after these words (his sentences, 3/2/1 words of context) goes first.
+            do {
+                let lp = prefix.lowercased()
+                let ctxWords = self.store.contextNextWordsScored(ctxSentence)
+                    .filter { lp.isEmpty || ($0.word.lowercased().hasPrefix(lp) && $0.word.lowercased() != lp) }
+                    .filter { $0.strong || !lp.isEmpty }
+                    .prefix(lp.isEmpty ? 2 : 2).map { $0.word }
+                if !ctxWords.isEmpty { wordMatches = self.deduplicate(ctxWords + wordMatches) }
+            }
+            // Phrases must fit the sentence: none while a word is half typed (no "The pills still
+            // don't show up..." after "th"), and after a space only short ones led by a top word.
+            let prevTokenForPhrases = ctxSentence.split(separator: " ").last.map(String.init) ?? ""
+            let hasConvSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || convContext.contains("Visible:")
+            let rawHistory = self.store.sentenceMatches(startingWith: ctxSentence, conversationContext: convContext, limit: 8)
+                .map { self.clipLine($0) }.filter { !$0.isEmpty }
+            var rawSentenceMatches = self.store.relevantPhrases(
+                rawHistory,
+                sentence: sentence, hasTrailingSpace: sentence.hasSuffix(" "), prefix: prefix,
+                previousWord: prefix.isEmpty ? prevTokenForPhrases : "", topWords: Array(wordMatches.prefix(6)),
+                hasConversation: hasConvSignal, maxWords: 6, limit: 2, contextText: convContext)
+            // Never empty: something is better than nothing. Guess words and a phrase when the gates drop everything.
+            let atStartNow = trimmed.isEmpty
+            let guessPrev = prefix.isEmpty ? prevTokenForPhrases : (ctxSentence.split(separator: " ").dropLast().last.map(String.init) ?? "")
+            let lpx = prefix.lowercased()
+            // No words shorter than what he already typed that don't continue it ("be" for "beca").
+            let wordPills = self.store.guessWords(prefix: prefix, previousWord: guessPrev, atStart: atStartNow, have: Array(wordMatches.prefix(6)), count: 6)
+                .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count }
+            // Round 9: phrases built from the top word pills (his own sentences stay first).
+            let recalledNow = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
+            rawSentenceMatches = rawSentenceMatches.filter { self.store.phraseIsNatural($0) }
+            let extPhrases = self.store.extendWordsToPhrases(words: Array(wordPills.prefix(3)), prefix: prefix,
+                                                             exclude: rawSentenceMatches + recalledNow, limit: 3, context: ctxSentence)
+            if rawSentenceMatches.isEmpty, extPhrases.isEmpty,
+               let g = self.store.guessPhrase(candidates: rawHistory, sentence: sentence, hasTrailingSpace: sentence.hasSuffix(" "),
+                                              prefix: prefix, previousWord: prefix.isEmpty ? prevTokenForPhrases : "", topWords: wordPills) {
+                rawSentenceMatches = [g]
+            }
+            // Full-sentence recall comes first and is shown verbatim.
+            let recalled = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
+            var wordsFinal = Array(wordPills.prefix(3))
+            // De-duplicate after casing ("quickly" must not appear twice).
+            do { var seenW = Set<String>(); wordsFinal = wordsFinal.filter { seenW.insert($0.lowercased()).inserted } }
+
+            var phraseCands = Array(rawSentenceMatches.prefix(2)) + extPhrases
+            // A phrase that is just the start of another one ("a few" next to "a few minutes") is dropped.
+            func normP(_ x: String) -> String { x.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
+            do { var seenN = Set<String>(); phraseCands = phraseCands.filter { seenN.insert(normP($0)).inserted } }
+            phraseCands = phraseCands.filter { p in !phraseCands.contains { q in normP(q).count > normP(p).count && normP(q).hasPrefix(normP(p) + " ") } }
+            let phraseList: [String] = Array(phraseCands.prefix(3))
+            // Keep the bar full: a 4th word when there are fewer than 2 phrases.
+            if phraseList.count < 3, wordPills.count > wordsFinal.count {
+                var seenW = Set<String>(); wordsFinal = Array(wordPills.prefix(max(3, 6 - phraseList.count))).enumerated().filter { $0.offset < 3 || lpx.isEmpty || $0.element.lowercased().hasPrefix(lpx) }.map { $0.element }.filter { seenW.insert($0.lowercased()).inserted }
+            }
+            let immediateList = recalled + (prefix.isEmpty
+                ? (phraseList + wordsFinal)
+                : (wordsFinal + phraseList))
+            let immediate = self.showable(immediateList, recalled: recalled, prefix: prefix)
+            if !immediate.isEmpty {
+                DispatchQueue.main.async {
+                    guard !token.isCancelled else { return }
+                    completion(immediate)
+                }
+            }
+
+            #if canImport(llama) && !targetEnvironment(simulator)
+            let hasConversationSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || convContext.contains("Visible:")
+            guard trimmed.count >= 4 || (trimmed.isEmpty && hasConversationSignal) else { return }
+            let continuations = self.generateContinuations(
+                for: ctxSentence,
+                previousContext: previousContext,
+                count: 2,
+                isCancelled: { token.isCancelled }
+            )
+            if !continuations.isEmpty, !token.isCancelled {
+                // Relevance gate: keep an LLM continuation only when it agrees with the word model
+                // (its first word is one of the top next-word candidates, or it completes the word
+                // being typed). Generic filler like "writing notes" after "I love" is dropped.
+                let agreeWords = Set(wordMatches.prefix(6).map { $0.lowercased() })
+                let typedTarget = (typoFix ?? prefix).lowercased()
+                let gatedContinuations = continuations.filter { cont in
+                    let firstWord = cont.trimmingCharacters(in: .whitespaces)
+                        .split(separator: " ").first.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+                    guard !firstWord.isEmpty else { return false }
+                    if prefix.isEmpty { return agreeWords.contains(firstWord) }
+                    if cont.hasPrefix(" ") { return self.store.isValidWord(prefix) }
+                    let merged = (prefix + firstWord).lowercased()
+                    return merged.hasPrefix(typedTarget) || firstWord.hasPrefix(typedTarget)
+                }
+                let llmCompletions: [String] = gatedContinuations.compactMap { cont in
+                    let contTrimmed = cont.trimmingCharacters(in: .whitespaces)
+                    var text = (!prefix.isEmpty && !cont.hasPrefix(" "))
+                        ? self.clipLine(prefix + contTrimmed)
+                        : self.clipLine(contTrimmed)
+                    if !prefix.isEmpty && !text.contains(" ") && text.count <= prefix.count + 2 {
+                        text = ""
+                    }
+                    return text.isEmpty ? nil : text
+                }
+                // Word slots come from the word model only; an empty slot is better than a model guess.
+                let wordSuggestions = wordsFinal
+                // Model output gets the same relevance rules: mid-word only single-word completions,
+                // after a space only short phrases led by a top word.
+                let gatedLLM: [String] = self.store.relevantPhrases(
+                    llmCompletions, sentence: sentence, hasTrailingSpace: sentence.hasSuffix(" "),
+                    prefix: prefix, previousWord: prevTokenForPhrases, topWords: Array(wordMatches.prefix(6)),
+                    hasConversation: hasConvSignal, maxWords: 5, limit: 2, contextText: convContext)
+                let combined: [String]
+                if gatedLLM.isEmpty {
+                    combined = wordSuggestions + phraseList
+                } else {
+                    combined = wordSuggestions + phraseList + gatedLLM
+                }
+                let final = self.showable(recalled + combined, recalled: recalled, prefix: prefix)
+                DispatchQueue.main.async {
+                    guard !token.isCancelled else { return }
+                    completion(final)
+                }
+            }
+            #endif
+        }
+        pendingWorkItem = workItem
+        let debounceMs = Double(ProcessInfo.processInfo.environment["AIKEYBOARD_DEBOUNCE_MS"] ?? "") ?? 220
+        inferenceQueue.asyncAfter(deadline: .now() + debounceMs / 1000, execute: workItem)
+    }
+
+    private func clipLine(_ line: String) -> String {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 64 else { return trimmed }
+        let clipped = String(trimmed.prefix(64))
+        if let lastSpace = clipped.lastIndex(of: " "), lastSpace > clipped.startIndex {
+            return String(clipped[..<lastSpace])
+        }
+        return clipped
+    }
+
+
+    private func rankWordsForSentence(_ candidates: [String], sentence: String, prefix: String) -> [String] {
+        guard candidates.count > 1 else { return candidates }
+        let lowerPrefix = prefix.lowercased()
+        let beforePrefix: String = {
+            let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !lowerPrefix.isEmpty, trimmed.lowercased().hasSuffix(lowerPrefix) {
+                return String(trimmed.dropLast(lowerPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return trimmed
+        }()
+        let prevTokens = beforePrefix.lowercased()
+            .split { $0.isWhitespace }
+            .map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))) }
+            .filter { !$0.isEmpty }
+        let prev1 = prevTokens.last ?? ""
+        let prev2 = prevTokens.count >= 2 ? prevTokens[prevTokens.count - 2] : ""
+        let whSet: Set<String> = ["how", "where", "what", "who", "why", "when"]
+
+        let haveSet: Set<String> = ["have", "has", "had", "haven't", "hasn't", "hadn't", "i've", "you've", "we've", "they've"]
+        let beSet: Set<String> = ["am", "is", "are", "was", "were", "be", "been", "being", "i'm", "you're", "we're", "they're", "he's", "she's", "it's"]
+        let modalBaseSet: Set<String> = ["to", "will", "would", "can", "could", "shall", "should", "may", "might", "must", "don't", "doesn't", "didn't", "won't", "can't", "couldn't", "wouldn't", "shouldn't"]
+        let detSet: Set<String> = ["the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our", "their", "some", "any", "no", "every"]
+        let irregularParticiples: Set<String> = ["been", "done", "gone", "seen", "taken", "given", "made", "known", "written", "spoken", "broken", "chosen", "forgotten", "gotten", "bought", "brought", "caught", "taught", "thought", "found", "heard", "kept", "left", "lost", "met", "paid", "put", "read", "run", "said", "sent", "set", "shown", "shut", "slept", "sold", "spent", "stood", "told", "understood", "won", "worn"]
+
+        let tagger = NLTagger(tagSchemes: [.lexicalClass])
+        let scored = candidates.enumerated().map { (idx, word) -> (String, Int, Int) in
+            let w = word.lowercased()
+            var score = max(0, 30 - idx * 3)
+
+            if !lowerPrefix.isEmpty && w == lowerPrefix {
+                score += 24
+            }
+
+            let probe = beforePrefix.isEmpty ? word : "\(beforePrefix) \(word)"
+            tagger.string = probe
+            let lastRange = probe.range(of: word, options: .backwards)
+            let tag = lastRange.flatMap { tagger.tag(at: $0.lowerBound, unit: .word, scheme: .lexicalClass).0 }
+
+            if haveSet.contains(prev1) {
+                if w.hasSuffix("ed") || irregularParticiples.contains(w) || w == "been" {
+                    score += 35
+                } else if tag == .verb && !w.hasSuffix("ing") {
+                    score -= 18
+                }
+            } else if beSet.contains(prev1) && !whSet.contains(prev2) {
+                if w.hasSuffix("ing") || w.hasSuffix("ed") || irregularParticiples.contains(w) || tag == .adjective {
+                    score += 22
+                }
+            } else if modalBaseSet.contains(prev1) {
+                if tag == .verb && !w.hasSuffix("ed") && !w.hasSuffix("ing") && !w.hasSuffix("s") {
+                    score += 25
+                } else if w.hasSuffix("ed") || w.hasSuffix("ing") {
+                    score -= 18
+                }
+            } else if detSet.contains(prev1) {
+                if tag == .noun || tag == .adjective {
+                    score += 20
+                } else if tag == .verb {
+                    score -= 15
+                }
+            }
+            return (word, score, idx)
+        }
+
+        return scored.sorted { a, b in
+            if a.1 != b.1 { return a.1 > b.1 }
+            return a.2 < b.2
+        }.map { $0.0 }
+    }
+
+    private func deduplicate(_ items: [String]) -> [String] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    #if canImport(llama) && !targetEnvironment(simulator)
+    private func generateContinuations(
+        for sentence: String,
+        previousContext: String,
+        count: Int = 3,
+        isCancelled: () -> Bool
+    ) -> [String] {
+        guard !appIsBackgrounded(), !isCancelled(), let ctx, let vocab else { return [] }
+
+        let envLine = buildEnvironmentContext() ?? ""
+        let cleanPrev = previousContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullContext = [cleanPrev, envLine].filter { !$0.isEmpty }.joined(separator: "\n")
+
+        let topicMatches = store.sentenceMatches(startingWith: "", conversationContext: fullContext, limit: 4)
+        let recentSnippets = store.recentStyleSnippets(limit: 2)
+        let styleExamples = deduplicate(topicMatches + recentSnippets)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .prefix(5)
+
+        let personaDesc: String
+        switch PersonalHistoryStore.effectivePersona(for: fullContext) {
+        case .tech:
+            personaDesc = "technical software engineering"
+        case .business:
+            personaDesc = "concise professional business"
+        case .casual:
+            personaDesc = "warm casual friendly chat"
+        case .auto:
+            personaDesc = "natural personal everyday messaging"
+        }
+
+        let cleanSentence = sentence.trimmingCharacters(in: .whitespaces)
+        let examplesBlock = styleExamples.isEmpty ? "" : "\nUser's past phrasing examples:\n" + styleExamples.map { "- \($0)" }.joined(separator: "\n")
+
+        let prompt: String
+        if cleanSentence.isEmpty {
+            let systemMsg = "You are the user's personal keyboard autocomplete (\(personaDesc)). Suggest ONE short, natural next reply (1 sentence, max 18 words) that matches the user's style and directly answers the latest message in Context. Output ONLY the reply text, no quotes or explanations.\(examplesBlock)"
+            let userMsg = "Context:\n\(fullContext)\n\nWrite the user's next reply:"
+            prompt = "<|im_start|>system\n\(systemMsg)<|im_end|>\n<|im_start|>user\n\(userMsg)<|im_end|>\n<|im_start|>assistant\n"
+        } else {
+            let trailingSpace = sentence.hasSuffix(" ") ? " " : ""
+            let systemMsg = "You are a text autocomplete engine writing as the user (\(personaDesc)). Continue the user's unfinished message naturally in first person. Never reply as an AI assistant, never answer the message, and never offer help.\(examplesBlock)"
+            let userMsg = fullContext.isEmpty
+                ? "Continue the user's text seamlessly:"
+                : "Context:\n\(fullContext)\n\nContinue the user's text seamlessly:"
+            prompt = "<|im_start|>system\n\(systemMsg)<|im_end|>\n<|im_start|>user\n\(userMsg)<|im_end|>\n<|im_start|>assistant\n\(cleanSentence)\(trailingSpace)"
+        }
+        let tokens = tokenize(text: prompt, vocab: vocab)
+        guard !tokens.isEmpty, tokens.count < 960 else { return [] }
+
+        let configs: [(temp: Float, seed: UInt32)] = [(0.15, 42), (0.50, 137), (0.80, 256)]
+        var results: [String] = []
+        var seen = Set<String>()
+
+        for (passIdx, cfg) in configs.prefix(count).enumerated() {
+            if appIsBackgrounded() || isCancelled() { break }
+            llama_memory_clear(llama_get_memory(ctx), true)
+
+            guard let batch = llama_batch_ext_init(ctx) else { break }
+            defer { llama_batch_ext_free(batch) }
+
+            var promptOk = true
+            for (i, tok) in tokens.enumerated() {
+                let idx = llama_batch_ext_add_token(batch, 0, tok)
+                guard idx >= 0 else { promptOk = false; break }
+                var pos: llama_pos = Int32(i)
+                llama_batch_ext_set_pos(batch, idx, &pos)
+                llama_batch_ext_set_output_logits(batch, idx, i == tokens.count - 1)
+            }
+            if !promptOk || appIsBackgrounded() || isCancelled() { break }
+            if llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0 { break }
+
+            let sparams = llama_sampler_chain_default_params()
+            guard let sampler = llama_sampler_chain_init(sparams) else { break }
+            defer { llama_sampler_free(sampler) }
+
+            llama_sampler_chain_add(sampler, llama_sampler_init_top_k(16))
+            llama_sampler_chain_add(sampler, llama_sampler_init_temp(cfg.temp))
+            llama_sampler_chain_add(sampler, llama_sampler_init_dist(cfg.seed + UInt32(passIdx)))
+
+            var output = ""
+            let maxTokens = 14
+
+            for step in 0..<maxTokens {
+                if appIsBackgrounded() || isCancelled() { break }
+
+                let nextToken = llama_sampler_sample(sampler, ctx, -1)
+                if llama_vocab_is_eog(vocab, nextToken) { break }
+
+                let piece = tokenToString(token: nextToken, vocab: vocab)
+                if piece.contains("<|") || piece.contains("|>") { break }
+                if piece.contains("\n") {
+                    if output.isEmpty { continue }
+                    break
+                }
+                output += piece
+
+                if piece.contains(".") || piece.contains("!") || piece.contains("?") {
+                    break
+                }
+
+                llama_batch_ext_clear(batch)
+                let stepIdx = llama_batch_ext_add_token(batch, 0, nextToken)
+                guard stepIdx >= 0 else { break }
+                var pos: llama_pos = Int32(tokens.count + step)
+                llama_batch_ext_set_pos(batch, stepIdx, &pos)
+                llama_batch_ext_set_output_logits(batch, stepIdx, true)
+                if appIsBackgrounded() || isCancelled() { break }
+                if llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0 { break }
+            }
+
+            var cleaned = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.hasPrefix("\"") && cleaned.hasSuffix("\"") && cleaned.count >= 2 {
+                cleaned = String(cleaned.dropFirst().dropLast())
+            }
+            if !cleanSentence.isEmpty && cleaned.lowercased().hasPrefix(cleanSentence.lowercased()) {
+                cleaned = String(cleaned.dropFirst(cleanSentence.count)).trimmingCharacters(in: .whitespaces)
+            }
+            if cleaned.isEmpty || cleaned.contains("<|") || cleaned.contains("```") { continue }
+            if cleanSentence.allSatisfy(\.isASCII) && !cleaned.allSatisfy(\.isASCII) { continue }
+            if seen.insert(cleaned.lowercased()).inserted {
+                results.append(cleaned)
+            }
+        }
+        return results
+    }
+
+    private func tokenize(text: String, vocab: OpaquePointer) -> [llama_token] {
+        let utf8Count = text.utf8.count
+        let maxTokens = utf8Count + 8
+        var tokens = [llama_token](repeating: 0, count: maxTokens)
+        let count = llama_tokenize(vocab, text, Int32(utf8Count), &tokens, Int32(maxTokens), true, false)
+        guard count > 0 else { return [] }
+        return Array(tokens.prefix(Int(count)))
+    }
+
+    private func tokenToString(token: llama_token, vocab: OpaquePointer) -> String {
+        var buffer = [CChar](repeating: 0, count: 64)
+        let len = llama_token_to_piece(vocab, token, &buffer, Int32(buffer.count), 0, false)
+        guard len > 0 else { return "" }
+        return String(decoding: buffer.prefix(Int(len)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+    #endif
+
+    private func buildEnvironmentContext() -> String? {
+        var parts: [String] = []
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let ctxURL = appSupport.appendingPathComponent("AIKeyboard/context.txt")
+            if let custom = try? String(contentsOf: ctxURL, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !custom.isEmpty {
+                parts.append(String(custom.prefix(320)))
+            }
+        }
+        if parts.isEmpty {
+            let tz = TimeZone.current.identifier.replacingOccurrences(of: "_", with: " ")
+            parts.append("Timezone: \(tz)")
+        }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "EEEE, h:mm a"
+        parts.append("Time: \(fmt.string(from: Date()))")
+        #if os(macOS)
+        let winCtx = WindowContextReader.shared.currentWindowContext()
+        if !winCtx.isEmpty {
+            parts.append(winCtx)
+        }
+        #endif
+        return "[\(parts.joined(separator: " | "))]"
+    }
+
+    /// Final pass: complete words only (no fragments or misspellings), one pill per word, his exact
+    /// casing, recalled sentences untouched. Never empty.
+    private func showable(_ items: [String], recalled: [String], prefix: String) -> [String] {
+        let kept = items.filter { recalled.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix) }
+        var out = Array(self.deduplicate(kept.map { recalled.contains($0) ? $0 : self.ownCase($0) }).prefix(6))
+        if out.isEmpty { out = self.store.guessWords(prefix: prefix, previousWord: "", atStart: prefix.isEmpty, have: [], count: 3).filter { self.store.isShowablePill($0, typedPrefix: prefix) } }
+        if out.isEmpty { out = ["the", "a", "to"] }
+        return out
+    }
+
+    /// A single word he has typed before keeps his exact casing (WhatsApp, Nirun, emails).
+    private func ownCase(_ item: String) -> String {
+        guard !item.contains(" "), let d = store.userDisplay(item) else { return item }
+        return d
+    }
+}

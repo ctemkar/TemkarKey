@@ -1,0 +1,612 @@
+import Cocoa
+import InputMethodKit
+import Carbon
+import OSLog
+
+private let imkLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.AIKeyboard",
+    category: "Controller"
+)
+
+@objc(AIKeyboardController)
+@MainActor
+final class AIKeyboardController: IMKInputController {
+    private var currentCandidates: [String] = []
+    private var lastSentenceContext: String = ""
+    private var lastWordPrefix: String = ""
+    private var rollingBuffer: String = ""
+    private var rollingPreviousSentences: String = ""
+    private var selectedIndex: Int = 0
+    private var hasNavigatedCandidates: Bool = false
+    private var predictionGeneration: UInt64 = 0
+    private var isServerActive: Bool = false
+    /// The last autocorrect, so an immediate Backspace can undo it.
+    private var lastAutocorrection: (original: String, corrected: String, separator: String)?
+
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        isServerActive = true
+        CandidatePanel.shared.hidePanel()
+        rollingBuffer = ""
+        rollingPreviousSentences = ""
+        selectedIndex = 0
+        hasNavigatedCandidates = false
+        predictionGeneration &+= 1
+        imkLogger.info("AIKeyboardController activated.")
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        isServerActive = false
+        PredictorEngine.shared.cancelPendingPredictions()
+        CandidatePanel.shared.hidePanel()
+        rollingBuffer = ""
+        rollingPreviousSentences = ""
+        selectedIndex = 0
+        hasNavigatedCandidates = false
+        predictionGeneration &+= 1
+        super.deactivateServer(sender)
+    }
+
+    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else {
+            return false
+        }
+
+        let keyCode = event.keyCode
+        var chars = event.characters ?? ""
+        let isBarVisible = CandidatePanel.shared.isVisiblePanel
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        Self.testKeyLog("key kc=\(keyCode) mods=\(mods.rawValue) vis=\(isBarVisible) n=\(currentCandidates.count) sel=\(selectedIndex)")
+        let pendingUndo = lastAutocorrection
+        lastAutocorrection = nil
+
+        // Backspace right after an autocorrect restores what the user typed and stops correcting it.
+        if keyCode == 51, mods.isEmpty, let undo = pendingUndo, undoAutocorrect(undo, client: client) {
+            CandidatePanel.shared.hidePanel()
+            currentCandidates = []
+            predictionGeneration &+= 1
+            return true
+        }
+
+        // Control+1..9 accepts that candidate (arrows often never reach an IMK from synthetic keystrokes).
+        if mods == [.control], isBarVisible, !currentCandidates.isEmpty {
+            let digitCodes: [UInt16: Int] = [18:1, 19:2, 20:3, 21:4, 23:5, 22:6, 26:7, 28:8, 25:9]
+            if let n = digitCodes[keyCode], n <= currentCandidates.count {
+                candidateSelected(NSAttributedString(string: currentCandidates[n - 1]))
+                return true
+            }
+        }
+        // Test hook: while the e2e dump flag is on, /tmp/aikeyboard_pick holds a 0-based index to accept on Tab.
+        if keyCode == 48, isBarVisible, !currentCandidates.isEmpty,
+           FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"),
+           let raw = try? String(contentsOfFile: "/tmp/aikeyboard_pick", encoding: .utf8),
+           let pick = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+           pick >= 0, pick < currentCandidates.count {
+            try? FileManager.default.removeItem(atPath: "/tmp/aikeyboard_pick")
+            candidateSelected(NSAttributedString(string: currentCandidates[pick]))
+            return true
+        }
+        // Option + Arrow keys step through candidates without affecting normal Arrow keys
+        if mods == [.option], isBarVisible, !currentCandidates.isEmpty {
+            if keyCode == 123 || keyCode == 126 { // Option + Left / Up
+                selectedIndex = (selectedIndex - 1 + currentCandidates.count) % currentCandidates.count
+                CandidatePanel.shared.updateSelection(selectedIndex)
+                hasNavigatedCandidates = true
+                return true
+            }
+            if keyCode == 124 || keyCode == 125 { // Option + Right / Down
+                selectedIndex = (selectedIndex + 1) % currentCandidates.count
+                CandidatePanel.shared.updateSelection(selectedIndex)
+                hasNavigatedCandidates = true
+                return true
+            }
+            if let num = Int(chars), (1...9).contains(num) {
+                let idx = num - 1
+                if idx < currentCandidates.count {
+                    candidateSelected(NSAttributedString(string: currentCandidates[idx]))
+                    return true
+                }
+            }
+        }
+
+        // Ignore other modifier shortcuts (Cmd/Ctrl/Option)
+        if !mods.isEmpty {
+            CandidatePanel.shared.hidePanel()
+            hasNavigatedCandidates = false
+            predictionGeneration &+= 1
+            return false
+        }
+
+        // Up / Down Arrow keys navigate the suggestion list when visible
+        if isBarVisible, !currentCandidates.isEmpty {
+            if keyCode == 126 { // Up Arrow
+                selectedIndex = (selectedIndex - 1 + currentCandidates.count) % currentCandidates.count
+                CandidatePanel.shared.updateSelection(selectedIndex)
+                hasNavigatedCandidates = true
+                return true
+            }
+            if keyCode == 125 { // Down Arrow
+                selectedIndex = (selectedIndex + 1) % currentCandidates.count
+                CandidatePanel.shared.updateSelection(selectedIndex)
+                hasNavigatedCandidates = true
+                return true
+            }
+        }
+
+        // Left / Right (or Up/Down when bar is hidden) move the text cursor normally
+        if keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126 {
+            if isBarVisible {
+                CandidatePanel.shared.hidePanel()
+                currentCandidates = []
+                hasNavigatedCandidates = false
+            }
+            rollingBuffer = ""
+            predictionGeneration &+= 1
+            return false
+        }
+
+        // Escape dismisses the candidate bar
+        if keyCode == 53, isBarVisible {
+            CandidatePanel.shared.hidePanel()
+            hasNavigatedCandidates = false
+            predictionGeneration &+= 1
+            return true
+        }
+
+        // Tab always accepts the highlighted candidate; Return accepts if navigated with Option+Arrow
+        if isBarVisible, !currentCandidates.isEmpty,
+           (keyCode == 48 || (keyCode == 36 && hasNavigatedCandidates)) {
+            let idx = min(max(selectedIndex, 0), currentCandidates.count - 1)
+            candidateSelected(NSAttributedString(string: currentCandidates[idx]))
+            return true
+        }
+
+        // Tab when bar is hidden: summon context-aware reply / completion suggestions
+        if keyCode == 48, !isBarVisible {
+            let (prevSentences, currentSentence) = resolveParagraphContext(from: client)
+            let (prevWord, currentPrefix) = extractWordContext(from: currentSentence)
+            lastSentenceContext = currentSentence
+            lastWordPrefix = currentPrefix
+            predictionGeneration &+= 1
+            let expectedGen = predictionGeneration
+            let effectiveContext = prevSentences.isEmpty ? "chat message reply" : prevSentences
+            PredictorEngine.shared.predictSentences(
+                sentence: currentSentence,
+                previousContext: effectiveContext,
+                prefix: currentPrefix,
+                previousWord: prevWord
+            ) { [weak self] suggestions in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
+                    self.currentCandidates = suggestions
+                    Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                    self.selectedIndex = 0
+                    self.hasNavigatedCandidates = false
+                    if suggestions.isEmpty {
+                        CandidatePanel.shared.hidePanel()
+                    } else {
+                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: 0, client: self.client()) { [weak self] idx in
+                            guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
+                            self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
+                        }
+                    }
+                }
+            }
+            return true
+        }
+
+        // Space (49) or Return (36): commit word/sentence to SQLite
+        if keyCode == 49 || keyCode == 36 {
+            // Autocorrect the finished word. On space we insert the space ourselves (so the event
+            // is consumed); on return the app still inserts the newline.
+            let autocorrected = applyAutocorrect(client: client, separator: keyCode == 49 ? " " : "")
+            if keyCode == 36 { lastAutocorrection = nil }
+            predictionGeneration &+= 1
+            let expectedGen = predictionGeneration
+            let (prevSentences, currentSentence) = resolveParagraphContext(from: client)
+            if learningAllowed(), let para = Self.paragraphAroundCaret(client) {
+                // Round 10: a word he went back and corrected is unlearned (and the fix learned on commit).
+                PersonalHistoryStore.shared.observeFieldText(para)
+            }
+            recordCommittedText(from: currentSentence, isReturn: keyCode == 36)
+            CandidatePanel.shared.hidePanel()
+            currentCandidates = []
+            selectedIndex = 0
+            hasNavigatedCandidates = false
+
+            if keyCode == 36 {
+                appendPreviousSentence(currentSentence, fallbackExisting: prevSentences)
+                rollingBuffer = ""
+            } else {
+                let withSpace = (autocorrected && currentSentence.hasSuffix(" ")) ? currentSentence : currentSentence + " "
+                rollingBuffer = withSpace
+                let (prevWord, _) = extractWordContext(from: withSpace)
+                lastSentenceContext = withSpace
+                lastWordPrefix = ""
+                if withSpace.count >= 2 {
+                    PredictorEngine.shared.predictSentences(
+                        sentence: withSpace,
+                        previousContext: prevSentences,
+                        prefix: "",
+                        previousWord: prevWord
+                    ) { [weak self] suggestions in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.isServerActive, self.predictionGeneration == expectedGen, !suggestions.isEmpty else { return }
+                            self.currentCandidates = suggestions
+                            Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                            self.selectedIndex = 0
+                            self.hasNavigatedCandidates = false
+                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: 0, client: self.client()) { [weak self] idx in
+                                guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
+                                self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
+                            }
+                        }
+                    }
+                }
+            }
+            return autocorrected && keyCode == 49
+        }
+
+        // Round 11: auto-capital at the start of a field, after ". " "! " "? " and after a newline (the stock-keyboard way).
+        var insertedCapital = false
+        if mods.isEmpty, keyCode != 51, chars.count == 1, let f = chars.first, f.isLetter, f.isLowercase,
+           UserDefaults.standard.object(forKey: "AIKeyboardAutoCapitalize") as? Bool ?? true,
+           !IsSecureEventInputEnabled(), Self.atSentenceStart(client) {
+            let up = chars.uppercased()
+            client.insertText(up, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+            chars = up
+            insertedCapital = true
+        }
+
+        // Punctuation after a word: autocorrect the word, then insert the mark ourselves.
+        var punctuationCorrected = false
+        if keyCode != 51, chars.count == 1, ".,!?;:".contains(chars) {
+            punctuationCorrected = applyAutocorrect(client: client, separator: chars)
+        }
+
+        // Backspace (51) or printable character: update predictions
+        let (prevSentences, rawExistingSentence) = resolveParagraphContext(from: client)
+        let existingSentence = ((punctuationCorrected || insertedCapital) && rawExistingSentence.hasSuffix(chars))
+            ? String(rawExistingSentence.dropLast(chars.count)) : rawExistingSentence
+        let updatedSentence: String
+        if keyCode == 51 {
+            updatedSentence = String(existingSentence.dropLast())
+            rollingBuffer = updatedSentence
+        } else if chars.count == 1,
+                  let scalar = chars.unicodeScalars.first,
+                  !CharacterSet.controlCharacters.contains(scalar) {
+            updatedSentence = existingSentence + chars
+            if ".!?".contains(chars) {
+                if learningAllowed() { PersonalHistoryStore.shared.recordSentence(updatedSentence) }
+                appendPreviousSentence(updatedSentence, fallbackExisting: prevSentences)
+                rollingBuffer = ""
+            } else {
+                rollingBuffer = updatedSentence
+            }
+        } else {
+            CandidatePanel.shared.hidePanel()
+            hasNavigatedCandidates = false
+            predictionGeneration &+= 1
+            return false
+        }
+
+        let (prevWord, currentPrefix) = extractWordContext(from: updatedSentence)
+        lastSentenceContext = updatedSentence
+        lastWordPrefix = currentPrefix
+
+        predictionGeneration &+= 1
+        let expectedGen = predictionGeneration
+        if isBarVisible {
+            CandidatePanel.shared.hidePanel()
+            hasNavigatedCandidates = false
+        }
+
+        guard currentPrefix.count >= 2 || updatedSentence.count >= 5 else {
+            return insertedCapital
+        }
+
+        PredictorEngine.shared.predictSentences(
+            sentence: updatedSentence,
+            previousContext: prevSentences,
+            prefix: currentPrefix,
+            previousWord: prevWord
+        ) { [weak self] suggestions in
+            Task { @MainActor [weak self] in
+                guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
+                self.currentCandidates = suggestions
+                Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                self.selectedIndex = 0
+                self.hasNavigatedCandidates = false
+                if suggestions.isEmpty {
+                    CandidatePanel.shared.hidePanel()
+                } else {
+                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: 0, client: self.client()) { [weak self] idx in
+                        guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
+                        self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
+                    }
+                }
+            }
+        }
+
+        // Let macOS insert the actual keystroke normally (unless autocorrect or the auto-capital already inserted it)
+        return punctuationCorrected || insertedCapital
+    }
+
+    /// Autocorrect on commit, like the phone keyboards: replace the word just typed with a
+    /// high-confidence fix plus the separator. Returns true when it replaced the text.
+    /// Apps whose text views honour IMK replacement ranges exactly (native Cocoa text system).
+    /// Electron/Chromium editors (Cursor, VS Code, Slack...) keep a hidden mirror textarea, and a
+    /// replacement there made them select and delete the whole text, so they never get autocorrect.
+    static let autocorrectApps: Set<String> = [
+        "com.apple.TextEdit", "com.apple.Notes", "com.apple.mail", "com.apple.MobileSMS",
+        "com.apple.iWork.Pages", "com.apple.Stickies"
+    ]
+
+    /// The paragraph containing the caret (text before and after it, up to 600 characters each way).
+    /// True at the start of a field, after a newline, or after ". " "! " "? " (no selection).
+    static func atSentenceStart(_ client: IMKTextInput) -> Bool {
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound, sel.location < 10_000_000, sel.length == 0 else { return false }
+        if sel.location == 0 { return true }
+        let n = min(sel.location, 6)
+        guard let s = client.attributedSubstring(from: NSRange(location: sel.location - n, length: n))?.string, !s.isEmpty else { return false }
+        if s.last == "\n" { return true }
+        let trimmed = s.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        guard trimmed.count < s.count, let last = trimmed.last else { return false }   // needs a space after the mark
+        return ".!?".contains(last)
+    }
+
+    static func paragraphAroundCaret(_ client: IMKTextInput) -> String? {
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound, sel.location < 10_000_000 else { return nil }
+        let len = client.length()
+        guard len >= sel.location else { return nil }
+        let start = max(0, sel.location - 600)
+        let end = min(len, sel.location + sel.length + 600)
+        guard end > start, let s = client.attributedSubstring(from: NSRange(location: start, length: end - start))?.string else { return nil }
+        let caret = s.index(s.startIndex, offsetBy: min(s.count, sel.location - start), limitedBy: s.endIndex) ?? s.endIndex
+        let before = s[..<caret], after = s[caret...]
+        let pStart = before.lastIndex(where: { $0 == "\n" }).map { s.index(after: $0) } ?? s.startIndex
+        let pEnd = after.firstIndex(where: { $0 == "\n" }) ?? s.endIndex
+        return String(s[pStart..<pEnd])
+    }
+
+    private func applyAutocorrect(client: IMKTextInput, separator: String) -> Bool {
+        guard let r = Self.performAutocorrect(client: client, separator: separator) else { return false }
+        lastAutocorrection = (original: r.original, corrected: r.corrected, separator: separator)
+        rollingBuffer = String(r.before.dropLast(r.original.count)) + r.corrected + separator
+        return true
+    }
+
+    /// Replaces the word just typed with a confident fix plus separator. Returns nil (and writes
+    /// nothing) unless the app is allow-listed and the exact word range is verified.
+    static func performAutocorrect(client: IMKTextInput, separator: String) -> (original: String, corrected: String, before: String)? {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "AIKeyboardMacAutocorrect") != nil && !defaults.bool(forKey: "AIKeyboardMacAutocorrect") { return nil }
+        guard let bundleID = client.bundleIdentifier(), Self.autocorrectApps.contains(bundleID) else { return nil }
+        let marked = client.markedRange()
+        if marked.location != NSNotFound && marked.length > 0 { return nil }
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound, sel.length == 0, sel.location > 0, sel.location < 10_000_000 else { return nil }
+        let docLength = client.length()
+        guard docLength >= sel.location else { return nil }
+        let look = min(sel.location, 64)
+        guard let attr = client.attributedSubstring(from: NSRange(location: sel.location - look, length: look)) else { return nil }
+        let before = attr.string
+        guard before.utf16.count == look else { return nil }
+        var word = ""
+        for ch in before.reversed() {
+            if ch.isLetter || ch == "'" || ch == "’" { word.insert(ch, at: word.startIndex) } else { break }
+        }
+        guard word.count >= 2, !word.contains("'"), !word.contains("’"), word.allSatisfy({ $0.isASCII }) else { return nil }
+        let head = before.dropLast(word.count)
+        if let prev = head.last, !(prev.isWhitespace || "\"(“".contains(prev)) { return nil }
+        if word == word.uppercased() { return nil }
+        if word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        let trimmedHead = head.trimmingCharacters(in: .whitespaces)
+        let atSentenceStart = trimmedHead.isEmpty || ".!?\n".contains(trimmedHead.last!)
+        if word.first?.isUppercase == true && !atSentenceStart { return nil }
+        let store = PersonalHistoryStore.shared
+        guard let fix = store.autocorrection(for: word), fix.lowercased() != word.lowercased() else { return nil }
+        if !store.isOverrideCorrection(word) {
+            // System dictionary veto: never "fix" a word macOS considers correctly spelled.
+            let r = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+            if r.location == NSNotFound { return nil }
+        }
+        var replacement = fix
+        if word.first?.isUppercase == true, let first = replacement.first {
+            replacement = first.uppercased() + replacement.dropFirst()
+        }
+        let wordLen = word.utf16.count
+        guard wordLen <= 40, sel.location >= wordLen else { return nil }
+        let range = NSRange(location: sel.location - wordLen, length: wordLen)
+        // Only replace the exact last word, verified against the app's own text right before the
+        // caret; if anything does not line up, do nothing.
+        guard client.attributedSubstring(from: range)?.string == word else { return nil }
+        if range.location > 0 {
+            guard let prevChar = client.attributedSubstring(from: NSRange(location: range.location - 1, length: 1))?.string,
+                  prevChar.count == 1, prevChar.first.map({ $0.isWhitespace || "\"(“".contains($0) }) == true else { return nil }
+        }
+        guard client.selectedRange().location == sel.location else { return nil }
+        client.insertText(replacement + separator, replacementRange: range)
+        return (original: word, corrected: replacement, before: before)
+    }
+
+    private func undoAutocorrect(_ undo: (original: String, corrected: String, separator: String), client: IMKTextInput) -> Bool {
+        let tail = undo.corrected + undo.separator
+        let len = tail.utf16.count
+        let sel = client.selectedRange()
+        guard let bundleID = client.bundleIdentifier(), Self.autocorrectApps.contains(bundleID),
+              sel.location != NSNotFound, sel.length == 0, sel.location >= len, len <= 48,
+              client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string == tail else { return false }
+        client.insertText(undo.original, replacementRange: NSRange(location: sel.location - len, length: len))
+        PersonalHistoryStore.shared.rejectAutocorrection(original: undo.original)
+        return true
+    }
+
+    override func candidates(_ sender: Any!) -> [Any]! {
+        return currentCandidates
+    }
+
+    override func candidateSelected(_ candidateString: NSAttributedString!) {
+        guard let selected = candidateString?.string,
+              let client = self.client() else { return }
+
+        predictionGeneration &+= 1
+
+        // One space after an accepted word, never two. Decide it BEFORE inserting (the text field's
+        // selection can lag behind the insert) and insert word + space as one string.
+        let preSel = client.selectedRange()
+        var nextIsSpaceBefore = false
+        if preSel.location != NSNotFound,
+           let nextAttr = client.attributedSubstring(from: NSRange(location: preSel.location, length: 1)),
+           let nextChar = nextAttr.string.first, nextChar.isWhitespace || nextChar.isNewline {
+            nextIsSpaceBefore = true
+        }
+        let anywhere = NSRange(location: NSNotFound, length: NSNotFound)
+
+        let plan = CandidateAcceptance.plan(selected: selected, sentence: lastSentenceContext, wordPrefix: lastWordPrefix, nextIsSpace: nextIsSpaceBefore)
+        if plan.replaceUTF16 > 0, preSel.location != NSNotFound, preSel.location >= plan.replaceUTF16 {
+            let replaceRange = NSRange(location: preSel.location - plan.replaceUTF16, length: plan.replaceUTF16)
+            client.insertText(plan.insert, replacementRange: replaceRange)
+            if rollingBuffer.hasSuffix(lastWordPrefix) {
+                rollingBuffer = String(rollingBuffer.dropLast(lastWordPrefix.count)) + plan.insert
+            } else {
+                rollingBuffer += plan.insert
+            }
+        } else if !plan.insert.isEmpty {
+            client.insertText(plan.insert, replacementRange: anywhere)
+            rollingBuffer += plan.insert
+        }
+
+        if !learningAllowed() {
+            // Nothing learned in coding/AI apps.
+        } else if selected.contains(" ") {
+            PersonalHistoryStore.shared.markGenerated(selected)  // not his typed words: never learned as his sentence
+        } else {
+            let (prevWord, _) = extractWordContext(from: lastSentenceContext)
+            PersonalHistoryStore.shared.recordWord(selected, previousWord: prevWord ?? "")
+        }
+
+        lastWordPrefix = ""
+        currentCandidates = []
+        selectedIndex = 0
+        hasNavigatedCandidates = false
+        CandidatePanel.shared.hidePanel()
+    }
+
+    private func highlightSelectedCandidate(in candidatesWindow: IMKCandidates?) {
+        guard let candidatesWindow, !currentCandidates.isEmpty else { return }
+        let idx = min(max(selectedIndex, 0), currentCandidates.count - 1)
+        let candidateID = candidatesWindow.candidateIdentifier(atLineNumber: idx)
+        if candidateID != NSNotFound {
+            candidatesWindow.selectCandidate(withIdentifier: candidateID)
+        }
+    }
+
+    private func appendPreviousSentence(_ sentence: String, fallbackExisting: String) {
+        let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let combined = fallbackExisting.isEmpty ? trimmed : fallbackExisting + " " + trimmed
+        rollingPreviousSentences = String(combined.suffix(320))
+    }
+
+    private func resolveParagraphContext(from client: IMKTextInput) -> (previousSentences: String, currentSentence: String) {
+        let sel = client.selectedRange()
+        if sel.location != NSNotFound, sel.location > 0 {
+            let lookback = min(sel.location, 400)
+            let range = NSRange(location: sel.location - lookback, length: lookback)
+            if let attr = client.attributedSubstring(from: range) {
+                let raw = attr.string
+                let boundaries = CharacterSet(charactersIn: ".!?\n")
+                if let lastBreak = raw.rangeOfCharacter(from: boundaries, options: .backwards) {
+                    let prev = String(raw[..<lastBreak.upperBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let curr = String(raw[lastBreak.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    rollingPreviousSentences = String(prev.suffix(320))
+                    rollingBuffer = curr
+                    return (rollingPreviousSentences, curr)
+                }
+                let curr = raw.trimmingCharacters(in: .whitespaces)
+                rollingBuffer = curr
+                return (rollingPreviousSentences, curr)
+            }
+        }
+        return (rollingPreviousSentences, rollingBuffer)
+    }
+
+    private func extractWordContext(from sentence: String) -> (previousWord: String?, prefix: String) {
+        if sentence.hasSuffix(" ") {
+            let words = sentence.split(separator: " ").map(String.init)
+            return (words.last, "")
+        }
+        let words = sentence.split(separator: " ").map(String.init)
+        let prefix = words.last ?? ""
+        let prev = words.count >= 2 ? words[words.count - 2] : nil
+        return (prev, prefix)
+    }
+
+    /// Apps where Chetan talks to coding/AI assistants or runs commands. Text typed there (prompts,
+    /// code, commands) is not his messaging style, and editors such as Cursor report half-typed words,
+    /// so nothing is learned from them.
+    static let noLearningApps: Set<String> = [
+        "com.anysphere.sand", "com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
+        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.openai.chat",
+        "com.anthropic.claudefordesktop", "com.google.antigravity", "com.exafunction.windsurf", "com.apple.dt.Xcode"
+    ]
+
+    private func learningAllowed() -> Bool {
+        // Never learn from password / secure fields: secure event input is on while one has focus.
+        if IsSecureEventInputEnabled() { return false }
+        guard let bundle = client()?.bundleIdentifier() else { return true }
+        return !Self.noLearningApps.contains(bundle)
+    }
+
+    /// End-to-end test hook: only while the tester flag file exists, log key handling (key codes, never characters).
+    static func testKeyLog(_ line: String) {
+        let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"
+        guard FileManager.default.fileExists(atPath: flag) else { return }
+        let url = URL(fileURLWithPath: "/tmp/aikeyboard_keys.log")
+        let data = (line + "\n").data(using: .utf8)!
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() } else { try? data.write(to: url) }
+    }
+
+    private func recordCommittedText(from sentence: String, isReturn: Bool) {
+        guard learningAllowed() else { return }
+        let words = sentence.split(separator: " ").map(String.init)
+        if let lastWord = words.last, PersonalHistoryStore.shared.typoCorrection(for: lastWord) == nil {
+            let prevWord = words.count >= 2 ? words[words.count - 2] : ""
+            PersonalHistoryStore.shared.recordWord(lastWord, previousWord: prevWord)
+        }
+        if isReturn {
+            PersonalHistoryStore.shared.recordSentence(sentence)
+        }
+    }
+
+    override func menu() -> NSMenu! {
+        let menu = NSMenu(title: "AIKeyboard")
+        let personaRoot = NSMenuItem(title: "Persona: \(PersonalHistoryStore.activePersona.label)", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "Persona")
+        for p in PersonalHistoryStore.UserPersona.allCases {
+            let item = NSMenuItem(title: p.label, action: #selector(selectPersona(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = p.rawValue
+            item.state = (PersonalHistoryStore.activePersona == p) ? .on : .off
+            sub.addItem(item)
+        }
+        personaRoot.submenu = sub
+        menu.addItem(personaRoot)
+        menu.addItem(NSMenuItem.separator())
+        let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
+        let versionItem = NSMenuItem(title: "TemkarKey build \(stamp)", action: nil, keyEquivalent: "")
+        versionItem.isEnabled = false
+        menu.addItem(versionItem)
+        return menu
+    }
+
+    @objc private func selectPersona(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String,
+           let p = PersonalHistoryStore.UserPersona(rawValue: raw) {
+            PersonalHistoryStore.activePersona = p
+        }
+    }
+}

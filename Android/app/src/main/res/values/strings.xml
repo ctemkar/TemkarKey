@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TemkarKey</string>
+    <string name="ime_name">TemkarKey</string>
+    <string name="context_service_label">TemkarKey conversation context</string>
+    <string name="context_service_description">Optional. Lets TemkarKey read the messages on screen while you type, so its reply suggestions fit the conversation. The text stays on this phone, in memory only, for two minutes. Password fields are never read.</string>
+    <string name="notification_service_label">TemkarKey message context</string>
+</resources>

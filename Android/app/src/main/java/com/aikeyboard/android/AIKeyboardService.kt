@@ -1,0 +1,1105 @@
+package com.aikeyboard.android
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.io.File
+
+class AIKeyboardService : InputMethodService() {
+
+    private enum class KeyboardSize(
+        val prefValue: String,
+        val label: String,
+        val keyRowHeightDp: Int,
+        val candidateHeightDp: Int,
+        val letterSp: Float,
+        val specialSp: Float
+    ) {
+        STANDARD("standard", "S", 42, 34, 18f, 13f),
+        LARGE("large", "L", 54, 40, 22f, 15f),
+        EXTRA_LARGE("extraLarge", "XL", 66, 46, 26f, 17f);
+
+        companion object {
+            fun fromPref(value: String?): KeyboardSize =
+                entries.firstOrNull { it.prefValue == value } ?: STANDARD
+        }
+    }
+
+    private lateinit var store: PersonalHistoryStore
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var debounceRunnable: Runnable? = null
+    private var backspaceRepeatRunnable: Runnable? = null
+    private var isBackspaceHeld = false
+
+    private var rootLayout: LinearLayout? = null
+    private var candidateScrollView: HorizontalScrollView? = null
+    private var candidateRow: LinearLayout? = null
+    private var phraseScrollView: HorizontalScrollView? = null
+    private var phraseRow: LinearLayout? = null
+    private var keyboardRowsContainer: LinearLayout? = null
+    private var sizeButton: TextView? = null
+    private var pasteButton: TextView? = null
+
+    private var currentCandidates: List<String> = emptyList()
+    private var currentPhrases: List<String> = emptyList()
+    private var lastSentenceContext: String = ""
+    private var lastWordPrefix: String = ""
+    private var lastCommittedWord: String? = null
+    private var isShifted = false
+    private var isNumbersMode = false
+    private var keyboardSize = KeyboardSize.STANDARD
+    private var consumedTabDown = false
+
+    override fun onCreate() {
+        super.onCreate()
+        store = PersonalHistoryStore.getInstance(this)
+        keyboardSize = loadKeyboardSize()
+        Thread { runCatching { store.warmUp() } }.start()
+    }
+
+    override fun onCreateInputView(): View {
+        keyboardSize = loadKeyboardSize()
+        val isDark = isDarkMode()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(if (isDark) Color.parseColor("#242426") else Color.parseColor("#D1D5DC"))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnApplyWindowInsetsListener { v, insets ->
+                val bottomInset = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
+                } else {
+                    @Suppress("DEPRECATION")
+                    insets.systemWindowInsetBottom
+                }
+                v.setPadding(dp(4), dp(6), dp(4), dp(6) + bottomInset)
+                insets
+            }
+        }
+        rootLayout = root
+
+        // Top bar: 3 equal word slots + Paste Context + Size toggle
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(keyboardSize.candidateHeightDp)
+            ).apply {
+                bottomMargin = dp(4)
+            }
+        }
+
+        val cScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        }
+        val cRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        cScroll.addView(cRow)
+        candidateScrollView = cScroll
+        candidateRow = cRow
+
+        val pBtn = makeUtilityButton("📋", isDark).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                marginEnd = dp(4)
+            }
+            setOnClickListener { pasteContextFromClipboard() }
+        }
+        pasteButton = pBtn
+
+        val sBtn = makeUtilityButton(keyboardSize.label, isDark).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), LinearLayout.LayoutParams.MATCH_PARENT)
+            setOnClickListener { cycleKeyboardSize() }
+        }
+        sizeButton = sBtn
+
+        topBar.addView(cScroll)
+        topBar.addView(pBtn)
+        topBar.addView(sBtn)
+        root.addView(topBar)
+
+        // Separate horizontally scrollable sentence/phrase pill strip
+        val pScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(34)
+            ).apply {
+                bottomMargin = dp(4)
+            }
+        }
+        val pRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        pScroll.addView(pRow)
+        phraseScrollView = pScroll
+        phraseRow = pRow
+        root.addView(pScroll)
+
+        // Keyboard key rows
+        val keysContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        keyboardRowsContainer = keysContainer
+        root.addView(keysContainer)
+
+        isShifted = shouldAutoCapitalize()
+        rebuildKeyRows()
+        schedulePredictions()
+        return root
+    }
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return true
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        val latest = loadKeyboardSize()
+        if (latest != keyboardSize) {
+            applyKeyboardSize(latest)
+        }
+        updateAutoShift()
+        schedulePredictions()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int,
+        newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        updateAutoShift()
+        schedulePredictions()
+    }
+
+    private var consumedHwKey: Int? = null
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // Hardware / injected key events (physical keyboard, adb input): autocorrect on space and
+        // punctuation and undo with backspace, the same as the on-screen keys.
+        val plain = !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+        if (plain && currentInputConnection != null) {
+            if (keyCode == KeyEvent.KEYCODE_SPACE) {
+                handleKeyTap("space")
+                consumedHwKey = keyCode
+                return true
+            }
+            if (keyCode == KeyEvent.KEYCODE_DEL && lastAutocorrection != null) {
+                performBackspace()
+                consumedHwKey = keyCode
+                return true
+            }
+            val ch = event.unicodeChar.toChar()
+            if (event.unicodeChar != 0 && ch in ",.!?;:") {
+                handleKeyTap(ch.toString())
+                consumedHwKey = keyCode
+                return true
+            }
+            if (event.isPrintingKey) lastAutocorrection = null
+        }
+        if (keyCode == KeyEvent.KEYCODE_TAB && event.repeatCount == 0) {
+            // Tab takes the top word pill; a phrase only when it is his own recalled sentence or the only pill.
+            val firstPhrase = currentPhrases.firstOrNull { !it.startsWith("ⓘ") }
+            val top = if (firstPhrase != null && firstPhrase == currentRecalled) firstPhrase
+                else currentCandidates.firstOrNull() ?: firstPhrase
+            if (top != null) {
+                consumedTabDown = true
+                insertCandidate(top)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (consumedHwKey == keyCode) {
+            consumedHwKey = null
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_TAB && consumedTabDown) {
+            consumedTabDown = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onDestroy() {
+        stopBackspaceRepeat()
+        debounceRunnable?.let { mainHandler.removeCallbacks(it) }
+        super.onDestroy()
+    }
+
+    private fun loadKeyboardSize(): KeyboardSize {
+        val prefs = getSharedPreferences("aikeyboard_prefs", Context.MODE_PRIVATE)
+        return KeyboardSize.fromPref(prefs.getString("keyboardSize", "standard"))
+    }
+
+    private fun cycleKeyboardSize() {
+        val next = when (keyboardSize) {
+            KeyboardSize.STANDARD -> KeyboardSize.LARGE
+            KeyboardSize.LARGE -> KeyboardSize.EXTRA_LARGE
+            KeyboardSize.EXTRA_LARGE -> KeyboardSize.STANDARD
+        }
+        getSharedPreferences("aikeyboard_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("keyboardSize", next.prefValue)
+            .apply()
+        applyKeyboardSize(next)
+    }
+
+    private fun applyKeyboardSize(newSize: KeyboardSize) {
+        keyboardSize = newSize
+        sizeButton?.text = newSize.label
+        (candidateScrollView?.parent as? View)?.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(newSize.candidateHeightDp)
+        ).apply { bottomMargin = dp(4) }
+        rebuildKeyRows()
+        rootLayout?.requestLayout()
+    }
+
+    private fun pasteContextFromClipboard() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (clip.isEmpty()) return
+        File(filesDir, "context.txt").writeText(clip)
+        pasteButton?.alpha = 0.4f
+        pasteButton?.animate()?.alpha(1f)?.setDuration(250)?.start()
+        schedulePredictions()
+    }
+
+    private fun contextWords(prefix: String): List<String> {
+        val file = File(filesDir, "context.txt")
+        if (!file.exists()) return emptyList()
+        val raw = runCatching { file.readText() }.getOrNull().orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val unique = raw.split(Regex("[^A-Za-z0-9]+"))
+            .filter { it.length >= 3 && seen.add(it.lowercase()) }
+        val lower = prefix.lowercase()
+        if (lower.isEmpty()) return unique.take(2)
+        return unique.filter { it.lowercase().startsWith(lower) && it.lowercase() != lower }.take(2)
+    }
+
+    private fun rebuildKeyRows() {
+        stopBackspaceRepeat()
+        val container = keyboardRowsContainer ?: return
+        container.removeAllViews()
+        val isDark = isDarkMode()
+
+        val row0Keys = if (isNumbersMode) {
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        } else {
+            listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+        }
+        val row1Keys = if (isNumbersMode) {
+            listOf("-", "/", ":", ";", "(", ")", "$", "&", "@", "\"")
+        } else {
+            listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
+        }
+        val row2MidKeys = if (isNumbersMode) {
+            listOf(".", ",", "?", "!", "'")
+        } else {
+            listOf("z", "x", "c", "v", "b", "n", "m")
+        }
+        val row2Left = if (isNumbersMode) "ABC" else "⇧"
+        val row3Left = if (isNumbersMode) "ABC" else "123"
+
+        // Row 0
+        container.addView(makeKeyRow(row0Keys, isDark, sidePaddingDp = 0, bottomMarginDp = 6))
+
+        // Row 1
+        container.addView(
+            makeKeyRow(
+                row1Keys,
+                isDark,
+                sidePaddingDp = if (isNumbersMode) 0 else 16,
+                bottomMarginDp = 6
+            )
+        )
+
+        // Row 2: Shift/ABC + middle keys + Backspace
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(keyboardSize.keyRowHeightDp)
+            ).apply { bottomMargin = dp(6) }
+        }
+        val leftBtn = makeKeyButton(keyTitle(row2Left), row2Left, isDark, weight = 1.35f)
+        row2.addView(leftBtn)
+        for (k in row2MidKeys) {
+            row2.addView(makeKeyButton(keyTitle(k), k, isDark, weight = 1f))
+        }
+        val delBtn = makeKeyButton("⌫", "⌫", isDark, weight = 1.35f)
+        row2.addView(delBtn)
+        container.addView(row2)
+
+        // Row 3: 123/ABC, Globe, Space, Return
+        val row3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(keyboardSize.keyRowHeightDp)
+            )
+        }
+        row3.addView(makeKeyButton(row3Left, row3Left, isDark, weight = 1.3f))
+        row3.addView(makeKeyButton("🌐", "🌐", isDark, weight = 1.1f))
+        row3.addView(makeKeyButton("space", "space", isDark, weight = 4.6f))
+        row3.addView(makeKeyButton("return", "return", isDark, weight = 2.0f))
+        container.addView(row3)
+    }
+
+    private fun makeKeyRow(
+        keys: List<String>,
+        isDark: Boolean,
+        sidePaddingDp: Int,
+        bottomMarginDp: Int
+    ): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(sidePaddingDp), 0, dp(sidePaddingDp), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(keyboardSize.keyRowHeightDp)
+            ).apply { bottomMargin = dp(bottomMarginDp) }
+            for (k in keys) {
+                addView(makeKeyButton(keyTitle(k), k, isDark, weight = 1f))
+            }
+        }
+    }
+
+    private fun keyTitle(rawKey: String): String =
+        if (!isNumbersMode && isShifted && rawKey.length == 1) rawKey.uppercase() else rawKey
+
+    private fun makeKeyButton(
+        displayTitle: String,
+        rawKey: String,
+        isDark: Boolean,
+        weight: Float
+    ): TextView {
+        val isPrimary = rawKey.length == 1 || rawKey == "space"
+        val isShiftActive = rawKey == "⇧" && isShifted
+        val bgColor = when {
+            isShiftActive -> Color.WHITE
+            isPrimary -> if (isDark) Color.parseColor("#5C5C5E") else Color.WHITE
+            else -> if (isDark) Color.parseColor("#3A3A3C") else Color.parseColor("#AEB3BC")
+        }
+        val textColor = when {
+            isShiftActive -> Color.BLACK
+            isDark -> Color.WHITE
+            else -> Color.parseColor("#111111")
+        }
+        val fontSizeSp = if (rawKey in setOf("space", "return", "123", "ABC", "⇧", "⌫", "🌐")) {
+            keyboardSize.specialSp
+        } else {
+            keyboardSize.letterSp
+        }
+
+        return TextView(this).apply {
+            text = displayTitle
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply {
+                setColor(bgColor)
+                cornerRadius = dp(6).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, weight).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+            }
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.alpha = 0.65f
+                        if (rawKey == "⌫") {
+                            startBackspaceRepeat()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.alpha = 1f
+                        if (rawKey == "⌫") {
+                            stopBackspaceRepeat()
+                            updateAutoShift()
+                        } else {
+                            handleKeyTap(rawKey)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        v.alpha = 1f
+                        if (rawKey == "⌫") {
+                            stopBackspaceRepeat()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun startBackspaceRepeat() {
+        isBackspaceHeld = true
+        performBackspace()
+        stopBackspaceRepeatOnlyRunnable()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!isBackspaceHeld) return
+                performBackspace()
+                mainHandler.postDelayed(this, 75L)
+            }
+        }
+        backspaceRepeatRunnable = runnable
+        mainHandler.postDelayed(runnable, 380L)
+    }
+
+    private fun stopBackspaceRepeat() {
+        isBackspaceHeld = false
+        stopBackspaceRepeatOnlyRunnable()
+    }
+
+    private fun stopBackspaceRepeatOnlyRunnable() {
+        backspaceRepeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        backspaceRepeatRunnable = null
+    }
+
+    private data class Autocorrection(val original: String, val corrected: String, val separator: String)
+
+    /** Last autocorrect applied on space/punctuation, so an immediate backspace can undo it. */
+    private var lastAutocorrection: Autocorrection? = null
+
+    /**
+     * Autocorrect on commit: if the word just typed is a misspelling with a high-confidence fix,
+     * replace it in the text field. Returns (original, replacement) so backspace can undo it.
+     */
+    private fun applyAutocorrectIfNeeded(ic: InputConnection): Pair<String, String>? {
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        if (before.isEmpty() || !before.last().isLetter()) return null
+        var start = before.length
+        while (start > 0 && (before[start - 1].isLetter() || before[start - 1] == '\'' || before[start - 1] == '’')) start--
+        val word = before.substring(start)
+        if (word.length < 2 || word.contains('\'') || word.contains('’') || !word.all { it.code < 128 }) return null
+        if (start > 0) {
+            val pc = before[start - 1]
+            if (!(pc.isWhitespace() || pc == '"' || pc == '(' || pc == '“')) return null
+        }
+        if (word.length > 1 && word == word.uppercase()) return null
+        if (word.drop(1).any { it.isUpperCase() }) return null
+        val head = before.substring(0, start).trimEnd()
+        val atSentenceStart = head.isEmpty() || head.last() in ".!?\n"
+        if (word.first().isUpperCase() && !atSentenceStart) return null
+        val fix = store.autocorrection(word) ?: return null
+        if (fix.equals(word, ignoreCase = true)) return null
+        val replacement = if (word.first().isUpperCase()) fix.replaceFirstChar { it.uppercaseChar() } else fix
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(word.length, 0)
+        ic.commitText(replacement, 1)
+        ic.endBatchEdit()
+        return word to replacement
+    }
+
+    private fun performBackspace() {
+        val ic = currentInputConnection ?: return
+        lastAutocorrection?.let { ac ->
+            lastAutocorrection = null
+            val tail = ac.corrected + ac.separator
+            val before = ic.getTextBeforeCursor(tail.length + 2, 0)?.toString().orEmpty()
+            if (before.endsWith(tail)) {
+                // Undo the autocorrect: restore exactly what the user typed and stop correcting it.
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(tail.length, 0)
+                ic.commitText(ac.original, 1)
+                ic.endBatchEdit()
+                store.rejectAutocorrection(ac.original)
+                lastCommittedWord = null
+                schedulePredictions()
+                return
+            }
+        }
+        lastCommittedWord?.let { committed ->
+            val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+            if (before.endsWith(committed) || before.endsWith("$committed ")) {
+                store.removeWord(committed)
+                lastCommittedWord = null
+            }
+        }
+        ic.deleteSurroundingText(1, 0)
+        schedulePredictions()
+    }
+
+    private fun handleKeyTap(rawKey: String) {
+        val ic = currentInputConnection ?: return
+        when (rawKey) {
+            "🌐" -> {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showInputMethodPicker()
+            }
+            "⇧" -> {
+                val now = System.currentTimeMillis()
+                if (capsLock) { capsLock = false; isShifted = false }
+                else if (now - lastShiftTap < 400) { capsLock = true; isShifted = true }
+                else isShifted = !isShifted
+                lastShiftTap = now
+                rebuildKeyRows()
+            }
+            "123", "ABC" -> {
+                isNumbersMode = !isNumbersMode
+                rebuildKeyRows()
+            }
+            "space" -> {
+                val corrected = applyAutocorrectIfNeeded(ic)
+                commitCurrentWord(isReturn = false)
+                ic.commitText(" ", 1)
+                lastAutocorrection = corrected?.let { Autocorrection(it.first, it.second, " ") }
+                updateAutoShift()
+                schedulePredictions()
+            }
+            "return" -> {
+                applyAutocorrectIfNeeded(ic)
+                lastAutocorrection = null
+                commitCurrentWord(isReturn = true)
+                // Remember what was sent in this conversation (per app, memory only).
+                val sentText = (ic.getTextBeforeCursor(1000, 0)?.toString().orEmpty() + ic.getTextAfterCursor(1000, 0)?.toString().orEmpty())
+                if (!isSecureField()) ConversationMemory.recordSent(currentInputEditorInfo?.packageName, sentText)
+                val info = currentInputEditorInfo
+                val imeAction = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+                if (imeAction != EditorInfo.IME_ACTION_NONE &&
+                    imeAction != EditorInfo.IME_ACTION_UNSPECIFIED &&
+                    (info?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE == 0
+                ) {
+                    ic.performEditorAction(imeAction)
+                } else {
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                }
+                updateAutoShift()
+                clearCandidates()
+            }
+            else -> {
+                lastCommittedWord = null
+                lastAutocorrection = null
+                val out = if (!isNumbersMode && isShifted && rawKey.length == 1) rawKey.uppercase() else rawKey
+                val punctuationFix = if (out.length == 1 && out[0] in ",.!?;:") applyAutocorrectIfNeeded(ic) else null
+                ic.commitText(out, 1)
+                lastAutocorrection = punctuationFix?.let { Autocorrection(it.first, it.second, out) }
+                if (isShifted && !capsLock) {
+                    isShifted = false
+                    rebuildKeyRows()
+                }
+                if (out in setOf(".", "!", "?")) {
+                    val raw = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                    val withoutLast = if (raw.endsWith(out)) raw.dropLast(out.length) else raw
+                    val prevBreak = withoutLast.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
+                    val completed = (if (prevBreak >= 0) withoutLast.substring(prevBreak + 1) else withoutLast).trim() + out
+                    if (!isSecureField() && isCleanSentence(completed)) {
+                        store.recordSentence(completed)
+                    }
+                }
+                schedulePredictions()
+            }
+        }
+    }
+
+    /** Password / secure fields: nothing typed there is learned, remembered or suggested from. */
+    private fun isSecureField(): Boolean {
+        val t = currentInputEditorInfo?.inputType ?: return false
+        val cls = t and InputType.TYPE_MASK_CLASS
+        val v = t and InputType.TYPE_MASK_VARIATION
+        return (cls == InputType.TYPE_CLASS_TEXT && (v == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || v == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+            (cls == InputType.TYPE_CLASS_NUMBER && v == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
+    private fun schedulePredictions() {
+        debounceRunnable?.let { mainHandler.removeCallbacks(it) }
+        val sentence = readCurrentSentence()
+        val words = sentence.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val hasTrailingSpace = sentence.endsWith(" ")
+        val prefix = if (hasTrailingSpace) "" else (words.lastOrNull() ?: "")
+        val prevWord = if (hasTrailingSpace) words.lastOrNull() else words.getOrNull(words.size - 2)
+
+        lastSentenceContext = sentence
+        lastWordPrefix = prefix
+
+        val runnable = Runnable {
+            // Context with finished typos fixed, so the autocorrected word drives next-word picks.
+            val ctxSentence = store.correctedContext(sentence)
+            val effectivePrevWord = if (prefix.isEmpty() && prevWord != null) {
+                store.typoCorrection(prevWord) ?: if (!store.isKnownWord(prevWord)) {
+                    store.fuzzyWordMatches(prevWord, limit = 1).firstOrNull() ?: prevWord
+                } else {
+                    prevWord
+                }
+            } else {
+                prevWord
+            }
+            val ctxWords = contextWords(prefix)
+            val multiWordNext = if (prefix.isEmpty()) PersonalHistoryStore.contextualNextWords(ctxSentence) else emptyList()
+            val typoFix = if (prefix.isNotEmpty()) store.typoCorrection(prefix, isPartial = true) else null
+            val isKnown = prefix.isNotEmpty() && typoFix == null && store.isKnownWord(prefix)
+            val cleanPrefix = store.prefixMatches(prefix, effectivePrevWord, limit = 6, includeUncensoredFallback = false, contextBefore = ctxSentence)
+            val englishMatches = store.englishCompletions(prefix, limit = 6)
+            val primaryPool = mutableListOf<String>()
+            if (typoFix != null) primaryPool.add(typoFix)
+            // Echo the typed letters only when they are a finished real word, not a fragment ("th").
+            if (isKnown && !hasTrailingSpace && store.shouldEchoTypedWord(prefix)) primaryPool.add(prefix)
+            primaryPool.addAll(multiWordNext)
+            primaryPool.addAll(ctxWords)
+            primaryPool.addAll(cleanPrefix)
+            primaryPool.addAll(englishMatches)
+            val fuzzyMatches = if (!isKnown && prefix.length >= 2) {
+                store.fuzzyWordMatches(prefix, limit = 4)
+            } else emptyList()
+            if (!isKnown && prefix.length in 2..3 && fuzzyMatches.isNotEmpty()) {
+                val topFuzzy = fuzzyMatches.first()
+                if (primaryPool.none { it.equals(topFuzzy, ignoreCase = true) }) {
+                    val ultraHighFreq = setOf("the", "and", "for", "you", "that", "this", "with", "have", "are", "not")
+                    val insertIdx = if (ultraHighFreq.contains(topFuzzy.lowercase())) 0 else minOf(2, primaryPool.size)
+                    primaryPool.add(insertIdx, topFuzzy)
+                }
+            }
+            primaryPool.addAll(fuzzyMatches)
+            val uncensoredExtra = if (!isKnown && primaryPool.distinctBy { it.lowercase() }.size < 3 && prefix.length >= 3) {
+                store.uncensoredPrefixMatches(prefix.lowercase(), 3)
+            } else emptyList()
+            val wordMatches = rankWordsForSentence(
+                (primaryPool + uncensoredExtra).distinctBy { it.lowercase() },
+                ctxSentence,
+                prefix
+            )
+            // Generic fillers ("you", "quite") only at the start of a sentence; after a word, only
+            // words that fit it. Fewer suggestions beat junk.
+            val atSentenceStart = ctxSentence.isBlank() || ctxSentence.trimEnd().lastOrNull()?.let { it in ".!?" } == true
+            val topWords = if (prefix.isEmpty() && atSentenceStart) store.topWords(limit = 10) else emptyList()
+            val pastedFile = File(filesDir, "context.txt")
+            val pastedContext = if (pastedFile.exists() && (System.currentTimeMillis() - pastedFile.lastModified() < 600_000L)) {
+                runCatching { pastedFile.readText() }.getOrNull().orEmpty()
+            } else {
+                ""
+            }
+            val info = currentInputEditorInfo
+            val variation = (info?.inputType ?: 0) and InputType.TYPE_MASK_VARIATION
+            val imeAction = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+            val fieldHint = when {
+                imeAction == EditorInfo.IME_ACTION_SEARCH -> "search lookup query"
+                variation == InputType.TYPE_TEXT_VARIATION_URI -> "website link url"
+                variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                    variation == InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT -> "email follow up details"
+                imeAction == EditorInfo.IME_ACTION_SEND -> "chat message reply"
+                else -> "notes writing body"
+            }
+            val afterCursor = currentInputConnection?.getTextAfterCursor(240, 0)?.toString()?.trim().orEmpty()
+            // Other person's messages on screen (optional Accessibility service, in memory only).
+            val screenContext = ScreenContext.forApp(info?.packageName)
+            if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && screenContext.isNotEmpty()) {
+                android.util.Log.d("TemkarKey", "CONTEXT chars=" + screenContext.length)
+            }
+            // Incoming messages from notifications for this app (optional, in memory only) and what
+            // Chetan already sent in this conversation ("Me:" lines, so replies build on it).
+            val isDebugBuild = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            val notifContext = if (NotificationContext.enabled(this)) NotificationContext.forApp(info?.packageName, includeShellTestPosts = isDebugBuild) else ""
+            val ownRecent = ConversationMemory.recent(info?.packageName)
+            if (isDebugBuild && (notifContext.isNotEmpty() || ownRecent.isNotEmpty())) {
+                android.util.Log.d("TemkarKey", "CONVO notifChars=" + notifContext.length + " meCount=" + ownRecent.size)
+            }
+            val fullContext = listOf(ownRecent.joinToString("\n") { "Me: " + it }, notifContext, screenContext, afterCursor, pastedContext, fieldHint)
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            val phrases = store.sentenceMatches(ctxSentence, conversationContext = fullContext, limit = 6)
+
+            val keepCap = prefix.firstOrNull()?.isUpperCase() == true || (prefix.isEmpty() && isShifted)
+            fun matchCase(w: String): String {
+                val lower = w.lowercase()
+                store.userDisplay(lower)?.let { own ->
+                    return if (own == own.lowercase() && keepCap) own.replaceFirstChar { it.uppercaseChar() } else own
+                }
+                if (lower == "i" || lower.startsWith("i'")) return "I" + lower.drop(1)
+                if (keepCap && lower.isNotEmpty()) return lower.replaceFirstChar { it.uppercaseChar() }
+                return lower
+            }
+
+            val seen = HashSet<String>()
+            // After a space, never offer the word just typed again, or a look-alike of it
+            // ("quiet " -> "quiet"/"quite").
+            val prevTok = if (prefix.isEmpty()) ctxSentence.trim().split(Regex("\\s+")).lastOrNull().orEmpty()
+                .lowercase().trim { !it.isLetter() && it != '\'' } else ""
+            fun echoesPrev(w: String): Boolean {
+                if (prevTok.isEmpty()) return false
+                val lw = w.lowercase()
+                return lw == prevTok || (lw.length == prevTok.length && lw.toCharArray().sorted() == prevTok.toCharArray().sorted())
+            }
+            val ownPicks = store.userWordPicks(prefix, prevWord, 3)
+            // Round 10: what he usually writes after these words (his sentences, 3/2/1 words of context) goes first.
+            val ctxPicks = store.contextNextWordsScored(ctxSentence)
+                .filter { if (prefix.isEmpty()) it.strong else (it.word.lowercase().startsWith(prefix.lowercase()) && !it.word.equals(prefix, true)) }
+                .take(2).map { it.word }
+            val pooled = (ctxPicks + ownPicks + ctxWords + wordMatches + englishMatches + (if (prefix.isNotEmpty()) store.dictionaryCompletions(prefix, 6) else emptyList()) + fuzzyMatches + topWords)
+                .map(::matchCase)
+                .filter { !echoesPrev(it) }
+            // Never empty: pad to 3+ words with a guess (starters, completions, closest matches).
+            val guessed = store.guessWords(prefix, prevWord.orEmpty(), atSentenceStart, pooled.distinctBy { it.lowercase() }.take(3), 3).map(::matchCase)
+            val fitWords = if (prefix.isEmpty()) pooled else pooled.filter { w ->
+                val lw = w.lowercase(); val lp = prefix.lowercase()
+                val fix = (store.typoCorrection(lp) ?: store.typoCorrection(lp, isPartial = true))?.lowercase()
+                when {
+                    fix != null && lw == fix -> true
+                    lw == lp -> fix == null || fix == lp
+                    else -> lw.startsWith(lp) && store.isPresentableWord(lw)
+                }
+            }
+            val uniqueWords = (ctxPicks.map(::matchCase) + ownPicks.map(::matchCase) + guessed + fitWords)
+                .filter { store.isShowablePill(it, prefix) }
+                .filter { seen.add(it.lowercase()) }
+                .take(12)
+                .ifEmpty { listOf("the", "a", "to") }
+            val recalled = if (isSecureField()) null else store.recalledSentence(sentence)
+            currentRecalled = recalled
+
+            val hasConversation = screenContext.isNotBlank() || pastedContext.isNotBlank() || afterCursor.isNotBlank() ||
+                notifContext.isNotBlank() || ownRecent.isNotEmpty()
+            // Never suggest something already sent in this conversation.
+            val alreadySent = ownRecent.map { it.lowercase().trim() }.toSet()
+            val rawPhrases = phrases.filter { seen.add(it.lowercase()) && (ctxSentence + it).lowercase().trim() !in alreadySent && it.lowercase().trim() !in alreadySent }
+            var uniquePhrases = store.relevantPhrases(
+                rawPhrases,
+                sentence = ctxSentence, hasTrailingSpace = hasTrailingSpace, prefix = prefix,
+                previousWord = if (prefix.isEmpty()) prevTok else "", topWords = uniqueWords.take(6),
+                hasConversation = hasConversation, contextText = fullContext
+            )
+            // Round 9: phrases built from the top word pills; his own sentences stay first.
+            val extPhrases = store.extendWordsToPhrases(uniqueWords.take(3), prefix, uniquePhrases + listOfNotNull(recalled), 3, context = ctxSentence)
+            if (uniquePhrases.isEmpty() && extPhrases.isEmpty()) {
+                store.guessPhrase(rawPhrases, ctxSentence, hasTrailingSpace, prefix, if (prefix.isEmpty()) prevTok else "", uniqueWords.take(6))
+                    ?.let { uniquePhrases = listOf(it) }
+            }
+            // Full-sentence recall comes first, verbatim.
+            uniquePhrases = uniquePhrases.filter { store.isShowablePill(it, prefix) }
+            run {
+                val historyOwn = uniquePhrases.filter { store.ownSentenceExists(it) }
+                // Round 10: no odd chains ("I live in a lot", "that you") among the non-own phrases.
+                val rest = uniquePhrases.filter { p -> historyOwn.none { it.equals(p, true) } && !p.equals(recalled, true) }.mapNotNull { store.naturalPrefix(it) }
+                val seenP = HashSet<String>()
+                val merged = (listOfNotNull(recalled) + historyOwn + extPhrases + rest).filter { seenP.add(it.lowercase()) }
+                uniquePhrases = merged.filter { p -> merged.none { q -> q.length > p.length && q.lowercase().startsWith(p.lowercase() + " ") } }
+            }
+            // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
+            if (ctxSentence.isBlank()) uniquePhrases = uniquePhrases.take(2) + ("ⓘ TemkarKey build " + BuildConfig.BUILD_STAMP)
+
+            updateCandidateBar(uniqueWords, uniquePhrases)
+        }
+        debounceRunnable = runnable
+        mainHandler.postDelayed(runnable, 90L)
+    }
+
+    private fun updateCandidateBar(words: List<String>, phrases: List<String>) {
+        currentCandidates = words
+        currentPhrases = phrases
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            // Debug builds only: lets tests read the suggestion bar from logcat.
+            // Contents are never logged, except while a tester has created the dummy-data flag file
+            // files/test_suggest_log (adb run-as ... touch files/test_suggest_log); delete it to stop.
+            if (File(filesDir, "test_suggest_log").exists()) {
+                android.util.Log.d("TemkarKey", "SUGGEST words=" + words.take(6) + " phrases=" + phrases.take(4))
+            } else {
+                android.util.Log.d("TemkarKey", "SUGGEST words=" + words.size + " phrases=" + phrases.size)
+            }
+        }
+        val isDark = isDarkMode()
+
+        val cScroll = candidateScrollView
+        val cRow = candidateRow ?: return
+        cRow.removeAllViews()
+        cScroll?.scrollTo(0, 0)
+        for ((idx, word) in words.withIndex()) {
+            val btn = TextView(this).apply {
+                text = word
+                setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                minWidth = dp(64)
+                setPadding(dp(14), 0, dp(14), 0)
+                background = GradientDrawable().apply {
+                    setColor(if (isDark) Color.parseColor("#3A3A3C") else Color.WHITE)
+                    cornerRadius = dp(6).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    if (idx < words.lastIndex) marginEnd = dp(6)
+                }
+                setOnClickListener { insertCandidate(word) }
+            }
+            cRow.addView(btn)
+        }
+
+        val pScroll = phraseScrollView ?: return
+        val pRow = phraseRow ?: return
+        pRow.removeAllViews()
+        pScroll.scrollTo(0, 0)
+
+        if (phrases.isEmpty()) {
+            pScroll.visibility = View.GONE
+        } else {
+            pScroll.visibility = View.VISIBLE
+            for (phrase in phrases) {
+                val pill = TextView(this).apply {
+                    text = phrase
+                    setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setPadding(dp(12), dp(4), dp(12), dp(4))
+                    background = GradientDrawable().apply {
+                        setColor(if (isDark) Color.parseColor("#2A4B7C") else Color.parseColor("#DCEBFF"))
+                        cornerRadius = dp(8).toFloat()
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.MATCH_PARENT
+                    ).apply {
+                        marginEnd = dp(6)
+                    }
+                    setOnClickListener { insertCandidate(phrase) }
+                }
+                pRow.addView(pill)
+            }
+        }
+        rootLayout?.requestLayout()
+    }
+
+    private fun clearCandidates() {
+        currentCandidates = emptyList()
+        currentPhrases = emptyList()
+        candidateRow?.removeAllViews()
+        phraseRow?.removeAllViews()
+        phraseScrollView?.visibility = View.GONE
+    }
+
+    /** His own remembered sentence currently shown first (Tab may take it); null otherwise. */
+    private var currentRecalled: String? = null
+
+    private fun insertCandidate(selected: String) {
+        if (selected.startsWith("ⓘ")) return  // info pill (build stamp): inserts nothing
+        lastAutocorrection = null
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+        if (selected.contains(" ") && (before.endsWith(selected) || before.endsWith("$selected "))) {
+            return
+        }
+
+        val typedSentence = lastSentenceContext.trim()
+        if (selected.contains(" ") && typedSentence.split(Regex("\\s+")).size >= 2 &&
+            selected.length > typedSentence.length && selected.lowercase().startsWith(typedSentence.lowercase())) {
+            // Full-sentence recall: replace everything typed so far with the remembered sentence.
+            val trailing = lastSentenceContext.length - lastSentenceContext.trimEnd().length
+            ic.deleteSurroundingText(typedSentence.length + trailing, 0)
+        } else if (lastWordPrefix.isNotEmpty()) {
+            ic.deleteSurroundingText(lastWordPrefix.length, 0)
+        }
+        ic.commitText(sentenceCased(selected), 1)
+
+        lastWordPrefix = ""
+
+        val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+        val nextIsWhitespace = after.firstOrNull()?.isWhitespace() == true
+        if (!selected.endsWith(" ") && !nextIsWhitespace) {
+            ic.commitText(" ", 1)
+        }
+
+        if (isSecureField()) {
+            // secure field: learn nothing
+        } else if (selected.contains(" ")) {
+            store.markGenerated(selected)  // not his typed words: never learned as his sentence
+        } else {
+            val words = lastSentenceContext.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val prev = words.getOrNull(words.size - 2).orEmpty()
+            store.recordWord(selected, prev)
+        }
+        updateAutoShift()
+        schedulePredictions()
+    }
+
+    private fun readCurrentSentence(): String {
+        val ic = currentInputConnection ?: return ""
+        val raw = ic.getTextBeforeCursor(400, 0)?.toString()
+            ?: ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString()
+            ?: ""
+        val lastBreak = raw.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
+        val curr = if (lastBreak >= 0) raw.substring(lastBreak + 1) else raw
+        return curr.trimStart()
+    }
+
+    private var capsLock = false
+    private var lastShiftTap = 0L
+
+    /** Same rules as the stock keyboard: the field's own cap flags (sentences / words / characters) decide. */
+    private fun shouldAutoCapitalize(): Boolean {
+        if (capsLock) return true
+        val ic = currentInputConnection ?: return false
+        val info = currentInputEditorInfo ?: return false
+        if (info.inputType and InputType.TYPE_MASK_FLAGS == 0) return false
+        return ic.getCursorCapsMode(info.inputType) != 0
+    }
+
+    private fun updateAutoShift() {
+        if (capsLock) { if (!isShifted) { isShifted = true; rebuildKeyRows() }; return }
+        val next = shouldAutoCapitalize()
+        if (next != isShifted) {
+            isShifted = next
+            rebuildKeyRows()
+        }
+    }
+
+    /** A word or phrase inserted at a sentence start gets a capital, unless it keeps a learned casing ("iPhone", "eBay"). */
+    private fun sentenceCased(text: String): String {
+        if (!shouldAutoCapitalize() || text.isEmpty() || !text[0].isLowerCase()) return text
+        val bare = text.substringBefore(' ').trim { !it.isLetterOrDigit() && it != '\'' }
+        val own = store.userDisplay(bare.lowercase())
+        if (own != null && own.drop(1).any { it.isUpperCase() } && own[0].isLowerCase()) return text
+        if (bare.drop(1).any { it.isUpperCase() }) return text
+        return text[0].uppercase() + text.drop(1)
+    }
+
+    private fun commitCurrentWord(isReturn: Boolean) {
+        if (isSecureField()) { lastCommittedWord = null; return }
+        run {
+            // Round 10: a word he went back and corrected (same paragraph) is unlearned.
+            val ic = currentInputConnection
+            val before = ic?.getTextBeforeCursor(600, 0)?.toString().orEmpty()
+            val after = ic?.getTextAfterCursor(600, 0)?.toString().orEmpty()
+            store.observeFieldText(before.substringAfterLast('\n') + after.substringBefore('\n'))
+        }
+        val sentence = readCurrentSentence()
+        val words = sentence.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val lastWord = words.lastOrNull()
+        if (lastWord != null) {
+            val clean = lastWord.trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }
+            if (clean.length >= 2 && store.typoCorrection(clean) == null) {
+                val prev = words.getOrNull(words.size - 2).orEmpty()
+                store.recordWord(clean, prev)
+                lastCommittedWord = clean
+            } else {
+                lastCommittedWord = null
+            }
+        }
+        if (isReturn && isCleanSentence(sentence)) {
+            store.recordSentence(sentence)
+        }
+    }
+
+    private fun isValidWord(rawWord: String): Boolean {
+        val clean = rawWord.trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }
+        return clean.length >= 2 && clean.all { it.isLetter() || it == '\'' || it == '-' }
+    }
+
+    private fun isCleanSentence(sentence: String): Boolean {
+        val words = sentence.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        // Learn once: whole sentences are kept verbatim (digits, +, emails, addresses included).
+        return words.size in 2..60 && sentence.trim().length <= 500
+    }
+
+    private fun makeUtilityButton(label: String, isDark: Boolean): TextView =
+        TextView(this).apply {
+            text = label
+            setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(if (isDark) Color.parseColor("#3A3A3C") else Color.parseColor("#F5F5F5"))
+                cornerRadius = dp(6).toFloat()
+            }
+        }
+
+    private fun isDarkMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    private fun rankWordsForSentence(candidates: List<String>, sentence: String, prefix: String): List<String> {
+        if (candidates.size <= 1) return candidates
+        val lowerPrefix = prefix.lowercase()
+        val trimmed = sentence.trim()
+        val beforePrefix = if (lowerPrefix.isNotEmpty() && trimmed.lowercase().endsWith(lowerPrefix)) {
+            trimmed.dropLast(lowerPrefix.length).trim()
+        } else trimmed
+        val prevTokens = beforePrefix.split(Regex("\\s+"))
+            .map { it.trim('.', ',', '!', '?', ':', ';', '"').lowercase() }
+            .filter { it.isNotEmpty() }
+        val prev1 = prevTokens.lastOrNull().orEmpty()
+        val prev2 = if (prevTokens.size >= 2) prevTokens[prevTokens.size - 2] else ""
+        val whSet = setOf("how", "where", "what", "who", "why", "when")
+
+        val haveSet = setOf("have", "has", "had", "haven't", "hasn't", "hadn't", "i've", "you've", "we've", "they've")
+        val beSet = setOf("am", "is", "are", "was", "were", "be", "been", "being", "i'm", "you're", "we're", "they're", "he's", "she's", "it's")
+        val modalSet = setOf("to", "will", "would", "can", "could", "shall", "should", "may", "might", "must", "don't", "doesn't", "didn't", "won't", "can't")
+        val irregular = setOf("been", "done", "gone", "seen", "taken", "given", "made", "known", "written", "spoken", "forgotten", "gotten", "bought", "brought", "caught", "taught", "thought", "found", "heard", "kept", "left", "lost", "met", "paid", "put", "read", "run", "said", "sent", "set", "shown")
+
+        return candidates.mapIndexed { idx, word ->
+            val w = word.lowercase()
+            var score = maxOf(0, 30 - idx * 3)
+            if (lowerPrefix.isNotEmpty() && w == lowerPrefix) score += 24
+            if (haveSet.contains(prev1) && (w.endsWith("ed") || irregular.contains(w))) score += 35
+            else if (beSet.contains(prev1) && !whSet.contains(prev2) && (w.endsWith("ing") || w.endsWith("ed") || irregular.contains(w))) score += 22
+            else if (modalSet.contains(prev1) && (w.endsWith("ed") || w.endsWith("ing"))) score -= 18
+            Triple(word, score, idx)
+        }.sortedWith(compareByDescending<Triple<String, Int, Int>> { it.second }.thenBy { it.third })
+            .map { it.first }
+    }
+
+}

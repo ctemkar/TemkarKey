@@ -1,0 +1,3071 @@
+import Foundation
+import SQLite3
+import OSLog
+
+private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+private let storeLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.AIKeyboard",
+    category: "SQLite"
+)
+
+final class PersonalHistoryStore: @unchecked Sendable {
+    static let shared = PersonalHistoryStore()
+
+    private var db: OpaquePointer?
+    private let queue = DispatchQueue(label: "com.aikeyboard.sqlite", qos: .userInitiated)
+    let databaseURL: URL
+
+    init(databaseURL: URL? = nil) {
+        if let customURL = databaseURL {
+            self.databaseURL = customURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            let dir = appSupport.appendingPathComponent("AIKeyboard", isDirectory: true)
+            // While the Mac end-to-end test runs (flag file present), use a throwaway DB so test text is never
+            // learned into his real history.
+            let sandbox = FileManager.default.fileExists(atPath: dir.appendingPathComponent("e2e_sandbox.on").path)
+            self.databaseURL = dir.appendingPathComponent(sandbox ? "history_e2e.sqlite" : "history.sqlite")
+        }
+        queue.sync { openDatabase() }
+    }
+
+    deinit {
+        if let db { sqlite3_close(db) }
+    }
+
+    private func openDatabase() {
+        let dir = databaseURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        if sqlite3_open(databaseURL.path, &db) != SQLITE_OK {
+            storeLogger.error("Failed to open SQLite DB at \(self.databaseURL.path, privacy: .public)")
+            return
+        }
+
+        let setupSQL = """
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        CREATE TABLE IF NOT EXISTS ngrams (
+            prev_word TEXT NOT NULL,
+            word TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 1,
+            last_used REAL NOT NULL,
+            PRIMARY KEY (prev_word, word)
+        );
+        CREATE INDEX IF NOT EXISTS idx_ngrams_word ON ngrams(word);
+        CREATE TABLE IF NOT EXISTS style_sentences (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sentence TEXT NOT NULL UNIQUE,
+            count INTEGER NOT NULL DEFAULT 1,
+            last_used REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sentences_last_used ON style_sentences(last_used DESC);
+        CREATE TABLE IF NOT EXISTS user_vocab (lower TEXT PRIMARY KEY, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS user_pairs (prev TEXT NOT NULL, lower TEXT NOT NULL, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL, PRIMARY KEY (prev, lower));
+        """
+        sqlite3_exec(db, setupSQL, nil, nil, nil)
+        let normalizeSQL = """
+        UPDATE OR IGNORE ngrams SET word = lower(word) WHERE word != lower(word) AND word != 'I' AND lower(word) NOT LIKE 'i''%';
+        DELETE FROM ngrams WHERE word != lower(word) AND word != 'I' AND lower(word) NOT LIKE 'i''%' AND EXISTS (SELECT 1 FROM ngrams n2 WHERE n2.prev_word = ngrams.prev_word AND lower(n2.word) = lower(ngrams.word) AND n2.word = lower(n2.word));
+        """
+        sqlite3_exec(db, normalizeSQL, nil, nil, nil)
+        seedDefaultsIfEmpty()
+    }
+
+    private func seedDefaultsIfEmpty() {
+        guard let db else { return }
+        var countStmt: OpaquePointer?
+        var rowCount: Int32 = 0
+        if sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM ngrams;", -1, &countStmt, nil) == SQLITE_OK {
+            if sqlite3_step(countStmt) == SQLITE_ROW {
+                rowCount = sqlite3_column_int(countStmt, 0)
+            }
+            sqlite3_finalize(countStmt)
+        }
+
+        let now = Date().timeIntervalSince1970 - 86400 // rank below user's own typed words
+        if rowCount == 0 {
+            let starterWords: [(String, String)] = [
+                ("", "the"), ("", "that"), ("", "this"), ("", "there"), ("", "they"), ("", "their"),
+                ("", "what"), ("", "when"), ("", "where"), ("", "which"), ("", "with"), ("", "would"),
+                ("", "about"), ("", "after"), ("", "again"), ("", "already"), ("", "also"), ("", "always"),
+                ("", "around"), ("", "because"), ("", "before"), ("", "being"), ("", "between"), ("", "building"),
+                ("", "could"), ("", "doing"), ("", "going"), ("", "good"), ("", "great"), ("", "have"),
+                ("", "having"), ("", "heading"), ("", "hello"), ("", "here"), ("", "home"), ("", "just"),
+                ("", "know"), ("", "later"), ("", "like"), ("", "looking"), ("", "make"), ("", "maybe"),
+                ("", "meeting"), ("", "morning"), ("", "much"), ("", "need"), ("", "never"), ("", "next"),
+                ("", "night"), ("", "okay"), ("", "other"), ("", "people"), ("", "please"), ("", "probably"),
+                ("", "really"), ("", "right"), ("", "should"), ("", "since"), ("", "some"), ("", "something"),
+                ("", "soon"), ("", "still"), ("", "sure"), ("", "thanks"), ("", "thank"), ("", "think"),
+                ("", "today"), ("", "tomorrow"), ("", "tonight"), ("", "want"), ("", "well"), ("", "will"),
+                ("", "work"), ("", "working"), ("", "yeah"), ("", "yesterday"),
+                ("i", "am"), ("am", "heading"), ("heading", "to"), ("going", "to"), ("want", "to"),
+                ("need", "to"), ("have", "to"), ("thank", "you"), ("see", "you"), ("let", "me")
+            ]
+
+            let wordSQL = "INSERT OR IGNORE INTO ngrams (prev_word, word, count, last_used) VALUES (?, ?, 1, ?);"
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, wordSQL, -1, &stmt, nil) == SQLITE_OK {
+                for (prev, word) in starterWords {
+                    sqlite3_reset(stmt)
+                    sqlite3_bind_text(stmt, 1, prev, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(stmt, 2, word, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_double(stmt, 3, now)
+                    sqlite3_step(stmt)
+                }
+                sqlite3_finalize(stmt)
+            }
+        }
+
+        // Always ensure conversational bigrams and starter sentences are available via INSERT OR IGNORE
+        let starterBigrams: [(String, String)] = [
+            ("i", "am"), ("i", "will"), ("i", "think"), ("i", "need"),
+            ("am", "going"), ("am", "on"), ("am", "heading"),
+            ("going", "to"), ("heading", "to"), ("want", "to"), ("need", "to"), ("have", "to"),
+            ("to", "the"), ("to", "be"), ("to", "see"), ("to", "get"),
+            ("the", "office"), ("the", "meeting"), ("the", "details"),
+            ("on", "my"), ("my", "way"), ("way", "there"), ("there", "soon"),
+            ("let", "me"), ("me", "know"), ("know", "when"), ("when", "you"),
+            ("you", "are"), ("are", "free"), ("are", "you"), ("how", "are"),
+            ("see", "you"), ("you", "soon"), ("you", "later"),
+            ("thank", "you"), ("thanks", "for"), ("for", "the"),
+            ("sounds", "good"), ("good", "morning"), ("to", "me"),
+            ("i'll", "be"), ("be", "there"), ("can", "you"), ("could", "you"),
+            ("at", "the"), ("in", "the"), ("with", "you"), ("right", "now")
+        ]
+        let bigramSQL = "INSERT OR IGNORE INTO ngrams (prev_word, word, count, last_used) VALUES (?, ?, 1, ?);"
+        var bStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, bigramSQL, -1, &bStmt, nil) == SQLITE_OK {
+            for (prev, word) in starterBigrams {
+                sqlite3_reset(bStmt)
+                sqlite3_bind_text(bStmt, 1, prev, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(bStmt, 2, word, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_double(bStmt, 3, now)
+                sqlite3_step(bStmt)
+            }
+            sqlite3_finalize(bStmt)
+        }
+
+        let starterSentences = [
+            "I am heading to the office now.",
+            "On my way there soon.",
+            "Let me know when you are free.",
+            "Let me know if you need anything else.",
+            "Thanks, sounds good to me!",
+            "I'll check and get back to you.",
+            "I'm on it, give me a few minutes.",
+            "Can you share the latest status?",
+            "What is the current status?",
+            "Everything looks good on my end.",
+            "I'll take a look right now.",
+            "Sounds like a good plan.",
+            "Sorry for the delay, checking now.",
+            "Could you send me the details?",
+            "Thank you for the update!"
+        ]
+        let sentSQL = "INSERT OR IGNORE INTO style_sentences (sentence, count, last_used) VALUES (?, 1, ?);"
+        var sStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, sentSQL, -1, &sStmt, nil) == SQLITE_OK {
+            for s in starterSentences {
+                sqlite3_reset(sStmt)
+                sqlite3_bind_text(sStmt, 1, s, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_double(sStmt, 2, now)
+                sqlite3_step(sStmt)
+            }
+            sqlite3_finalize(sStmt)
+        }
+    }
+
+    func recordWord(_ word: String, previousWord: String = "", force: Bool = false) {
+        recordToken(word, previous: previousWord)
+        let trimmedWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedWord.count >= 2 else { return }
+        let lower = trimmedWord.lowercased()
+        guard Self.commonTypoCorrections[lower] == nil else { return }
+        // Never learn multi-word strings or fragments, and don't learn typos the corrector can fix.
+        guard !lower.contains(where: { $0.isWhitespace }) else { return }
+        if !force {
+            if lower.count == 2 && !Self.validTwoLetterWords.contains(lower) && !Self.protectedWords.contains(lower) { return }
+            // Round 7c: learn after a single use. Only obvious slips of very common words ("teh", "adn")
+            // are skipped; a name, slang or a typo that stayed in the text is his word.
+            if typoCorrection(for: lower) != nil { return }
+            // Half-typed words read from editors ("th", "tha", "becau") are not words: a word that
+            // isn't in the dictionary but starts a common one is a fragment, so don't learn it.
+            if !Self.commonEnglishWordSet.contains(lower) && !Self.protectedWords.contains(lower) {
+                let rank = TypoCorrector.shared.rank(of: lower)
+                if lower.count == 3 && (rank ?? Int.max) >= 6000 { return }
+                if rank == nil, let longer = TypoCorrector.shared.bestCompletionRank(lower), longer < 5000 { return }
+            }
+        }
+        let cleanWord = (lower == "i" || lower.hasPrefix("i'")) ? ("I" + lower.dropFirst()) : lower
+        let rawPrev = previousWord.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanPrev = Self.commonTypoCorrections[rawPrev] ?? rawPrev
+        let now = Date().timeIntervalSince1970
+
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let sql = """
+            INSERT INTO ngrams (prev_word, word, count, last_used)
+            VALUES (?, ?, 1, ?)
+            ON CONFLICT(prev_word, word) DO UPDATE SET
+                count = count + 1,
+                last_used = excluded.last_used;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, cleanPrev, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, cleanWord, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(stmt, 3, now)
+            sqlite3_step(stmt)
+        }
+    }
+
+    // MARK: - Learn only what he typed (round 8): accepted suggested phrases are not his words.
+
+    private let generatedLock = NSLock()
+    private var generatedPhrases: [(text: String, at: TimeInterval)] = []
+
+    /// Call when he accepts a multi-word suggestion. Unless it is one of his own remembered sentences
+    /// (recall), its words were generated, so they are kept out of what is learned.
+    func markGenerated(_ phrase: String) {
+        let t = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.contains(" "), !ownSentenceExists(t) else { return }
+        generatedLock.lock()
+        generatedPhrases.append((t, Date().timeIntervalSince1970))
+        if generatedPhrases.count > 30 { generatedPhrases.removeFirst(generatedPhrases.count - 30) }
+        generatedLock.unlock()
+    }
+
+    private func generatedSpan(in sentence: String) -> Range<String.Index>? {
+        generatedLock.lock(); defer { generatedLock.unlock() }
+        let now = Date().timeIntervalSince1970
+        for g in generatedPhrases.reversed() where now - g.at < 3600 {
+            if let r = sentence.range(of: g.text, options: .caseInsensitive) { return r }
+        }
+        return nil
+    }
+
+    func ownSentenceExists(_ s: String) -> Bool {
+        queue.sync {
+            guard let db else { return false }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT 1 FROM style_sentences WHERE lower(sentence) = lower(?) LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, s, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW
+        }
+    }
+
+    func recordSentence(_ sentence: String, learnTokens: Bool = true) {
+        invalidateOwnSentenceCache()
+        let clean = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = generatedSpan(in: clean) {
+            // Part of this sentence came from an accepted suggestion: learn only the words he typed
+            // before it, and never store the sentence (so "quiet the" can't come back as his phrase).
+            if learnTokens {
+                var p = ""
+                for t in clean[..<r.lowerBound].split(separator: " ") { recordToken(String(t), previous: p); p = String(t) }
+            }
+            return
+        }
+        if learnTokens {
+            // Learn once: every word and word pair in what was typed, exact casing.
+            var p = ""
+            for t in clean.split(separator: " ") { recordToken(String(t), previous: p); p = String(t) }
+        }
+        let wordCount = clean.split(separator: " ").count
+        guard wordCount >= 2 else { return }
+        // Round 7c: remember everything, but a long sentence is stored as short phrases (clauses and
+        // 6-word windows), so n-grams and phrases from inside it are learned without keeping the whole thing.
+        if wordCount > 12 {
+            for chunk in Self.phraseChunks(clean) { recordSentence(chunk, learnTokens: false) }
+            if wordCount > 40 || clean.count > 400 { return }
+        }
+        let now = Date().timeIntervalSince1970
+
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let sql = """
+            INSERT INTO style_sentences (sentence, count, last_used)
+            VALUES (?, 1, ?)
+            ON CONFLICT(sentence) DO UPDATE SET
+                count = count + 1,
+                last_used = excluded.last_used;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, clean, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(stmt, 2, now)
+            sqlite3_step(stmt)
+        }
+    }
+
+    static func phraseChunks(_ sentence: String) -> [String] {
+        var out: [String] = []
+        let clauses = sentence.split(whereSeparator: { ",;:.!?—–".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }
+        for clause in clauses {
+            let words = clause.split(separator: " ").map(String.init)
+            if words.count < 2 { continue }
+            if words.count <= 8 { out.append(words.joined(separator: " ")); continue }
+            var i = 0
+            while i < words.count - 1 && out.count < 12 {
+                let w = Array(words[i..<min(words.count, i + 6)])
+                if w.count >= 3 { out.append(w.joined(separator: " ")) }
+                i += 3
+            }
+        }
+        return Array(out.prefix(12))
+    }
+
+    func removeWord(_ word: String) {
+        let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let sql = "DELETE FROM ngrams WHERE lower(word) = lower(?);"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, clean, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+        }
+    }
+
+    func removeSentence(_ sentence: String) {
+        let clean = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let sql = "DELETE FROM style_sentences WHERE lower(sentence) = lower(?);"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, clean, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+        }
+    }
+
+    func flush() {
+        queue.sync {}
+    }
+
+    /// contextBefore: the sentence typed so far. Rare/personal learned words are only offered as the
+    /// next word when the user has actually written them after the same two preceding words.
+    func prefixMatches(prefix: String, previousWord: String?, limit: Int = 4, includeUncensoredFallback: Bool = true, contextBefore: String? = nil) -> [String] {
+        let own = userWordPicks(prefix: prefix, previousWord: previousWord, limit: limit)
+        let base = prefixMatchesBase(prefix: prefix, previousWord: previousWord, limit: limit, includeUncensoredFallback: includeUncensoredFallback, contextBefore: contextBefore)
+        guard !own.isEmpty else { return base }
+        var seen = Set<String>()
+        return Array((own + base).filter { seen.insert($0.lowercased()).inserted }.prefix(limit))
+    }
+
+    private func prefixMatchesBase(prefix: String, previousWord: String?, limit: Int, includeUncensoredFallback: Bool, contextBefore: String?) -> [String] {
+        let rawPrev = (previousWord ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let prev = Self.commonTypoCorrections[rawPrev] ?? rawPrev
+        if prefix.isEmpty {
+            guard !prev.isEmpty else { return [] }
+            let rawRows: [(String, Int32)] = queue.sync {
+                guard let db else { return [] }
+                let sql = """
+                SELECT word, count
+                FROM ngrams
+                WHERE prev_word = ?
+                ORDER BY count DESC, last_used DESC
+                LIMIT ?;
+                """
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_text(stmt, 1, prev, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int(stmt, 2, Int32(limit * 4))
+
+                var rows: [(String, Int32)] = []
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let cStr = sqlite3_column_text(stmt, 0) {
+                        rows.append((String(cString: cStr), sqlite3_column_int(stmt, 1)))
+                    }
+                }
+                return rows
+            }
+            var contextTokens = Self.contextTokens(contextBefore ?? "")
+            if contextTokens.isEmpty { contextTokens = [prev] } else { contextTokens[contextTokens.count - 1] = prev }
+            var evidence: [[String]]? = nil
+            var results: [String] = []
+            for (w, cnt) in rawRows {
+                let lw = w.lowercased()
+                if Self.commonTypoCorrections[lw] != nil { continue }
+                // One-off pairs are noise ("then quite"); a next word needs repeated evidence unless
+                // it is a known English collocation for this word.
+                let curated = Self.commonNextWordBigrams[prev]?.contains(where: { $0.lowercased() == lw }) ?? false
+                let ownVocab = !(Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500)
+                if cnt <= 1 && !curated && !ownVocab { continue }
+                if !personalNextWordAllowed(lw, count: Int(cnt), contextTokens: contextTokens, evidence: &evidence) { continue }
+                results.append(w)
+                if results.count >= limit { break }
+            }
+            if let nextFallback = Self.commonNextWordBigrams[prev] {
+                var seen = Set(results.map { $0.lowercased() })
+                if let top = nextFallback.first {
+                    results.removeAll { $0.caseInsensitiveCompare(top) == .orderedSame }
+                    let strongCollocations: Set<String> = ["good", "love", "thank", "thanks", "sounds", "see", "in", "at", "on", "of", "by", "right", "no"]
+                    let insertIdx = strongCollocations.contains(prev) ? 0 : min(1, results.count)
+                    results.insert(top, at: insertIdx)
+                    seen.insert(top.lowercased())
+                }
+                for w in nextFallback where seen.insert(w.lowercased()).inserted {
+                    results.append(w)
+                    if results.count >= limit { break }
+                }
+            }
+            return Array(results.prefix(limit))
+        }
+        let pattern = prefix + "%"
+
+        var results: [String] = queue.sync {
+            guard let db else { return [] }
+            let sql = """
+            SELECT word
+            FROM ngrams
+            WHERE word LIKE ? COLLATE NOCASE
+              AND lower(word) != lower(?)
+            GROUP BY lower(word)
+            ORDER BY
+                MAX(CASE WHEN prev_word = ? THEN 1 ELSE 0 END) DESC,
+                SUM(count) DESC,
+                MAX(last_used) DESC
+            LIMIT ?;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+
+            sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, prefix, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 3, prev, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(stmt, 4, Int32(limit))
+
+            var rows: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    rows.append(String(cString: cStr))
+                }
+            }
+            return rows
+        }
+
+        // Drop learned fragments ("th at", "thes") and one-off typos from prefix completions.
+        results = results.filter { w in
+            let lw = w.lowercased()
+            guard lw.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return false }
+            if lw.count <= 2 { return Self.validTwoLetterWords.contains(lw) }
+            // Three-letter entries in the big list are often fragments ("tha", "hel"): only common ones.
+            if lw.count == 3 && !Self.commonEnglishWordSet.contains(lw) && !Self.protectedWords.contains(lw) {
+                return (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 6000
+            }
+            if Self.commonEnglishWordSet.contains(lw) || TypoCorrector.shared.contains(lw) || Self.protectedWords.contains(lw) { return true }
+            return userWordCount(lw) >= 1 && typoCorrection(for: lw) == nil
+        }
+        let lowerPrefix = prefix.lowercased()
+        var seen = Set(results.map { $0.lowercased() })
+
+        if results.count < limit && !lowerPrefix.isEmpty {
+            for w in Self.commonEnglishWords {
+                let lw = w.lowercased()
+                if lw.hasPrefix(lowerPrefix), lw != lowerPrefix, seen.insert(lw).inserted {
+                    results.append(w)
+                    if results.count >= limit * 2 { break }
+                }
+            }
+        }
+
+        if includeUncensoredFallback && results.count < limit && lowerPrefix.count >= 3 {
+            for w in Self.uncensoredPrefixMatches(prefix: lowerPrefix, limit: limit * 2) {
+                let lw = w.lowercased()
+                if lw != lowerPrefix, seen.insert(lw).inserted {
+                    results.append(w)
+                    if results.count >= limit * 2 { break }
+                }
+            }
+        }
+
+        if Self.pastParticipleAuxiliaries.contains(prev) || prev.hasSuffix("'ve") || prev.hasSuffix("'d") {
+            let ordered = results.enumerated().sorted { a, b in
+                let aPart = Self.looksLikePastParticiple(a.element)
+                let bPart = Self.looksLikePastParticiple(b.element)
+                if aPart != bPart { return aPart }
+                return a.offset < b.offset
+            }.map(\.element)
+            return Array(ordered.prefix(limit))
+        }
+
+        return Array(results.prefix(limit))
+    }
+
+    private func personalNextWordAllowed(_ lw: String, count: Int, contextTokens: [String], evidence: inout [[String]]?) -> Bool {
+        guard lw.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return false }
+        if lw.count <= 2 && !Self.validTwoLetterWords.contains(lw) { return false }
+        let rank = TypoCorrector.shared.rank(of: lw) ?? Int.max
+        if Self.commonEnglishWordSet.contains(lw) || rank < 1500 || lw.contains("'") || lw.contains("’") { return true }
+        let inDictionary = rank != Int.max || Self.protectedWords.contains(lw)
+        if !inDictionary && count < 1 { return false }
+        guard contextTokens.count >= 2 else { return true }
+        let p2 = contextTokens[contextTokens.count - 2]
+        let p1 = contextTokens[contextTokens.count - 1]
+        if evidence == nil { evidence = savedSentenceTokens() }
+        for toks in evidence ?? [] where toks.count >= 3 {
+            for i in 0..<(toks.count - 2) where toks[i] == p2 && toks[i + 1] == p1 && toks[i + 2] == lw {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func savedSentenceTokens(limit: Int = 400) -> [[String]] {
+        let sentences: [String] = queue.sync {
+            guard let db else { return [] }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT sentence FROM style_sentences ORDER BY last_used DESC LIMIT ?;", -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int(stmt, 1, Int32(limit))
+            var rows: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) { rows.append(String(cString: cStr)) }
+            }
+            return rows
+        }
+        return sentences.map { Self.contextTokens($0) }
+    }
+
+    static func contextTokens(_ text: String) -> [String] {
+        text.lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+            .split { !($0.isLetter || $0.isNumber || $0 == "'") }
+            .map(String.init)
+    }
+
+    private static let pastParticipleAuxiliaries: Set<String> = [
+        "have", "has", "had", "haven't", "hasn't", "hadn't",
+        "been", "was", "were", "being", "get", "got"
+    ]
+
+    private static let irregularParticiples: Set<String> = [
+        "been", "done", "gone", "seen", "sent", "taken", "given", "written",
+        "spoken", "broken", "chosen", "known", "shown", "told", "said", "made",
+        "found", "heard", "left", "kept", "felt", "paid", "met", "built",
+        "bought", "brought", "thought", "caught", "taught", "read", "run"
+    ]
+
+    private static func looksLikePastParticiple(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        return lower.hasSuffix("ed") || lower.hasSuffix("en") || irregularParticiples.contains(lower)
+    }
+
+    func sentenceMatches(startingWith text: String, conversationContext: String = "", limit: Int = 6) -> [String] {
+        let hasTrailingSpace = text.last?.isWhitespace == true
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasTrailingSpace, !trimmed.isEmpty {
+            var parts = trimmed.split(separator: " ").map(String.init)
+            if let last = parts.last, let fix = typoCorrection(for: last) {
+                parts[parts.count - 1] = fix
+                trimmed = parts.joined(separator: " ")
+            }
+        }
+        let contextKeywords = Self.extractKeywords(from: conversationContext)
+
+        let allSaved: [String] = queue.sync {
+            guard let db else { return [] }
+            let sql = "SELECT sentence FROM style_sentences ORDER BY last_used DESC, count DESC LIMIT 80;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            var rows: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    let s = String(cString: cStr)
+                    let tokens = s.lowercased().split { !$0.isLetter }.map(String.init)
+                    if tokens.contains(where: { Self.commonTypoCorrections[$0] != nil }) { continue }
+                    rows.append(s)
+                }
+            }
+            return rows
+        }
+
+        if trimmed.isEmpty {
+            if conversationContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return Array(allSaved.prefix(limit))
+            }
+            let lowerCtx = conversationContext.lowercased()
+            // Reply triggers come from the other person's text, never from Chetan's own "Me:" lines.
+            let othersCtx = lowerCtx.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("me:") }.joined(separator: "\n")
+            let recentCtx = String(othersCtx.suffix(240))
+            let isQuestion = conversationContext.contains("?")
+            var reciprocalReplies: [String] = []
+            var synthesized: [String] = []
+
+            let reciprocalPairs: [(String, [String])] = [
+                ("good morning", ["Good morning!", "Good morning! How are you?"]),
+                ("good afternoon", ["Good afternoon!"]),
+                ("good evening", ["Good evening!"]),
+                ("good night", ["Good night!", "Sleep well!"]),
+                ("goodnight", ["Good night!", "Sleep well!"]),
+                ("happy birthday", ["Happy birthday!", "Thank you!"]),
+                ("how are you", ["I'm doing well, thanks! How about you?", "Good, thanks! You?"]),
+                ("how's it going", ["Going well, thanks! How about you?"]),
+                ("thank you", ["You're welcome!", "No problem!"]),
+                ("thanks", ["You're welcome!", "No problem!"]),
+                // Replies to the other person's message (screen/clipboard context).
+                ("are you free", ["Yes, I'm free!", "Sorry, I'm busy then.", "What time?"]),
+                ("want to", ["Sounds good!", "Sure, what time?", "I'd love to!"]),
+                ("where are you", ["On my way!", "Almost there!", "Just leaving now."]),
+                ("what time", ["Around 7?", "Whenever works for you."]),
+                ("are you coming", ["Yes, on my way!", "Running a bit late."]),
+                ("can you", ["Sure, no problem!", "Sorry, I can't right now."]),
+                ("did you", ["Yes, I did!", "Not yet."]),
+                ("call me", ["Calling you now.", "Will call you in a bit."]),
+                ("congrat", ["Thank you so much!"]),
+                ("sorry", ["No worries!", "It's totally fine"])
+            ]
+            for (trigger, replies) in reciprocalPairs where recentCtx.contains(trigger) {
+                reciprocalReplies.append(contentsOf: replies)
+            }
+
+            let isSearchApp = lowerCtx.contains("search lookup query")
+            let isURLField = lowerCtx.contains("website link url")
+            let isEmailApp = lowerCtx.contains("email follow up details")
+                || lowerCtx.contains("app: mail") || lowerCtx.contains("app: outlook") || lowerCtx.contains("app: spark")
+            let isChatApp = lowerCtx.contains("chat message reply")
+                || lowerCtx.contains("app: messages") || lowerCtx.contains("app: whatsapp")
+                || lowerCtx.contains("app: slack") || lowerCtx.contains("app: discord") || lowerCtx.contains("app: telegram")
+            let isNotesApp = lowerCtx.contains("notes writing body")
+                || lowerCtx.contains("app: notes") || lowerCtx.contains("app: textedit")
+                || lowerCtx.contains("app: obsidian") || lowerCtx.contains("app: notion")
+            let isCodeApp = lowerCtx.contains("app: terminal") || lowerCtx.contains("app: iterm")
+                || lowerCtx.contains("app: xcode") || lowerCtx.contains("app: code") || lowerCtx.contains("app: cursor")
+
+            if isSearchApp && contextKeywords.isEmpty {
+                synthesized = [
+                    "How to ",
+                    "What is ",
+                    "Best way to ",
+                    "Latest update on "
+                ]
+            } else if isURLField {
+                synthesized = [
+                    "https://",
+                    "Check out this link:",
+                    "Here is the link:"
+                ]
+            } else if let kw1 = contextKeywords.first {
+                let kw2 = contextKeywords.dropFirst().first
+                if isSearchApp {
+                    synthesized.append("How to \(kw1)")
+                    synthesized.append("What is \(kw1)")
+                    synthesized.append("\(kw1) documentation")
+                    if let kw2 { synthesized.append("\(kw1) \(kw2)") }
+                } else if isQuestion {
+                    synthesized.append("Yes, \(kw1) looks good.")
+                    synthesized.append("Let me check on \(kw1) and get back to you.")
+                    synthesized.append("I'll handle \(kw1) shortly.")
+                    synthesized.append("Can you share more about \(kw1)?")
+                } else if isEmailApp {
+                    synthesized.append("Hi, following up on \(kw1).")
+                    synthesized.append("Please find the \(kw1) details below.")
+                    synthesized.append("Let me know if you have questions on \(kw1).")
+                } else if isNotesApp {
+                    synthesized.append("Notes on \(kw1):")
+                    synthesized.append("Key points for \(kw1):")
+                    synthesized.append("Action items for \(kw1):")
+                } else if isCodeApp {
+                    synthesized.append("Fix \(kw1)")
+                    synthesized.append("Update \(kw1)")
+                    if let kw2 { synthesized.append("Check \(kw1) \(kw2)") }
+                } else {
+                    synthesized.append("Let me check on \(kw1) now.")
+                    synthesized.append("Sounds good on \(kw1)!")
+                    synthesized.append("I'll follow up on \(kw1) shortly.")
+                    if let kw2 {
+                        synthesized.append("Checking \(kw1) and \(kw2) right now.")
+                    }
+                }
+            } else if isEmailApp {
+                synthesized = [
+                    "Hi, following up on this.",
+                    "Thanks for reaching out!",
+                    "Please find the details below.",
+                    "Let me know if you have any questions."
+                ]
+            } else if isChatApp {
+                synthesized = [
+                    "On my way there soon.",
+                    "Sounds good to me!",
+                    "I'll check and get back to you.",
+                    "Let me know when you are free."
+                ]
+            } else if isCodeApp {
+                synthesized = [
+                    "git status",
+                    "TODO: ",
+                    "Fix ",
+                    "Update "
+                ]
+            } else if isNotesApp {
+                synthesized = [
+                    "Here are the key points:",
+                    "Following up on our discussion,",
+                    "Action items for today:",
+                    "Let me know your thoughts."
+                ]
+            }
+
+            let scoredEmpty = allSaved.map { sentence -> (sentence: String, score: Int) in
+                let tokens = Set(Self.extractKeywords(from: sentence).map { $0.lowercased() })
+                let overlap = contextKeywords.filter { tokens.contains($0.lowercased()) }.count
+                var score = overlap * 30
+                let lower = sentence.lowercased()
+                if isQuestion && (lower.hasPrefix("yes") || lower.hasPrefix("i") || lower.hasPrefix("sure") || lower.hasPrefix("on my") || lower.hasPrefix("let me")) {
+                    score += 10
+                }
+                return (sentence, score)
+            }
+            let sortedScored = scoredEmpty.sorted { $0.score > $1.score }
+            let matchingSaved = sortedScored.filter { $0.score >= 30 }.map(\.sentence)
+            let otherSaved = sortedScored.filter { $0.score < 30 }.map(\.sentence)
+            switch Self.effectivePersona(for: lowerCtx) {
+            case .tech where !isCodeApp:
+                synthesized.append(contentsOf: [
+                    "Let me check the logs and get back to you.",
+                    "Pushing a fix to staging now.",
+                    "LGTM, ready to merge.",
+                    "Can you share the stack trace or endpoint?"
+                ])
+            case .business:
+                synthesized.append(contentsOf: [
+                    "I'll send over the updated timeline shortly.",
+                    "Let's align on next steps and priorities.",
+                    "Thanks for the update—looping back soon."
+                ])
+            case .casual:
+                synthesized.append(contentsOf: [
+                    "Sounds good, see you soon!",
+                    "No worries at all!",
+                    "Haha yeah totally!"
+                ])
+            default:
+                break
+            }
+            let orderedCandidates: [String] = contextKeywords.isEmpty
+                ? (reciprocalReplies + sortedScored.map(\.sentence) + synthesized)
+                : (reciprocalReplies + matchingSaved + synthesized + otherSaved)
+
+            var result: [String] = []
+            var seen = Set<String>()
+            for item in orderedCandidates {
+                if seen.insert(item.lowercased()).inserted {
+                    result.append(item)
+                    if result.count >= limit { break }
+                }
+            }
+            return result
+        }
+
+        let typedWords = trimmed.split(separator: " ").map(String.init)
+        let trimmedLower = trimmed.lowercased()
+        let sentenceHead = hasTrailingSpace
+            ? typedWords.joined(separator: " ")
+            : typedWords.dropLast().joined(separator: " ")
+        let lastTypedLower = typedWords.last?.lowercased().trimmingCharacters(in: .punctuationCharacters) ?? ""
+
+        // 1. Live n-gram chains ("see you" -> "are free") walk single-word bigrams and drift off
+        //    topic, so they are no longer offered as phrases (relevance gate).
+
+        // 2. Context-aware completion from visible conversation text
+        var contextCompletions: [String] = []
+        let isUserQuestion = ["what", "where", "when", "who", "why", "how", "is", "are", "do", "did", "can", "could", "would"].contains { trimmedLower.hasPrefix($0 + " ") }
+        if !hasTrailingSpace && lastTypedLower.count >= 2 {
+            for phrase in Self.contextPhraseMatches(prefix: lastTypedLower, in: conversationContext, limit: 3) {
+                contextCompletions.append(isUserQuestion ? "\(phrase)?" : phrase)
+            }
+        } else if hasTrailingSpace, let kw1 = contextKeywords.first,
+                  ["on", "about", "for", "with", "the", "a", "an", "this", "that", "my", "your", "checking", "regarding"].contains(lastTypedLower) {
+            let kw2 = contextKeywords.dropFirst().first
+            if let kw2 {
+                contextCompletions.append(isUserQuestion ? "\(kw1) \(kw2)?" : "\(kw1) \(kw2)")
+            }
+            contextCompletions.append("\(kw1) right now.")
+            contextCompletions.append("\(kw1) and update you.")
+        }
+
+        // 3. Saved sentences that continue from what the user typed, boosted by conversation keywords
+        var scoredCompletions: [(completion: String, score: Int)] = []
+        for sentence in allSaved {
+            let sLower = sentence.lowercased()
+            if sLower == trimmedLower { continue }
+
+            let sTokens = Set(Self.extractKeywords(from: sentence).map { $0.lowercased() })
+            let ctxBoost = contextKeywords.filter { sTokens.contains($0.lowercased()) }.count * 15
+
+            if sLower.hasPrefix(trimmedLower), sentence.count > trimmed.count {
+                let nextIdx = sLower.index(sLower.startIndex, offsetBy: trimmedLower.count)
+                let boundaryOk = !hasTrailingSpace || sLower[nextIdx].isWhitespace
+                if boundaryOk, let comp = completionSuffix(of: sentence, head: sentenceHead) {
+                    scoredCompletions.append((comp, 120 + ctxBoost))
+                    continue
+                }
+            }
+
+            // Reuse the rest of a saved sentence mid-sentence only when the last 2-3 typed words
+            // match it and include a content word; one shared word leaked unrelated personal text.
+            if hasTrailingSpace, typedWords.count >= 2 {
+                let anchorWords = typedWords.suffix(min(3, typedWords.count)).map {
+                    $0.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                }
+                let hasContentWord = anchorWords.contains { $0.count >= 3 && !Self.genericAnchorStopwords.contains($0) }
+                if hasContentWord {
+                    let anchor = anchorWords.joined(separator: " ") + " "
+                    let range = sLower.hasPrefix(anchor) ? sLower.range(of: anchor) : sLower.range(of: " " + anchor)
+                    if let range {
+                        let offset = sLower.distance(from: sLower.startIndex, to: range.upperBound)
+                        let tail = String(sentence.dropFirst(offset)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if tail.split(separator: " ").count >= 2 {
+                            scoredCompletions.append((tail, 60 + ctxBoost))
+                        }
+                    }
+                }
+            }
+        }
+        let rankedSaved = scoredCompletions.sorted { $0.score > $1.score }.map(\.completion)
+        var commonContinuations: [String] = []
+        if hasTrailingSpace {
+            if typedWords.count >= 3 {
+                let threeWordKey = "\(typedWords[typedWords.count - 3].lowercased()) \(typedWords[typedWords.count - 2].lowercased()) \(lastTypedLower)"
+                commonContinuations.append(contentsOf: Self.commonThreeWordContinuations[threeWordKey] ?? [])
+            }
+            if typedWords.count >= 2 {
+                let twoWordKey = "\(typedWords[typedWords.count - 2].lowercased()) \(lastTypedLower)"
+                commonContinuations.append(contentsOf: Self.commonTwoWordContinuations[twoWordKey] ?? [])
+            }
+            commonContinuations.append(contentsOf: Self.commonContinuationPhrases[lastTypedLower] ?? [])
+        } else if !lastTypedLower.isEmpty {
+            if typedWords.count == 1, let singleStarter = Self.commonContinuationPhrases[lastTypedLower] {
+                commonContinuations.append(contentsOf: singleStarter.map { "\(typedWords[0]) \($0)" })
+            }
+            var pool: [String] = []
+            if typedWords.count >= 4 {
+                let prevThree = "\(typedWords[typedWords.count - 4].lowercased()) \(typedWords[typedWords.count - 3].lowercased()) \(typedWords[typedWords.count - 2].lowercased())"
+                pool.append(contentsOf: Self.commonThreeWordContinuations[prevThree] ?? [])
+            }
+            if typedWords.count >= 3 {
+                let prevTwo = "\(typedWords[typedWords.count - 3].lowercased()) \(typedWords[typedWords.count - 2].lowercased())"
+                pool.append(contentsOf: Self.commonTwoWordContinuations[prevTwo] ?? [])
+            }
+            if typedWords.count >= 2 {
+                let prevOne = typedWords[typedWords.count - 2].lowercased()
+                pool.append(contentsOf: Self.commonContinuationPhrases[prevOne] ?? [])
+            }
+            commonContinuations.append(contentsOf: pool.filter { $0.lowercased().hasPrefix(lastTypedLower) })
+        }
+
+        var combined: [String] = []
+        var seen = Set<String>()
+        for candidate in contextCompletions + commonContinuations + rankedSaved {
+            let clean = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Skip phrases carrying learned fragments such as "th at".
+            let hasJunkToken = clean.split(separator: " ").contains { token in
+                let t = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                return !t.isEmpty && t.count <= 2 && t.allSatisfy(\.isLetter) && !Self.validTwoLetterWords.contains(t)
+            }
+            if hasJunkToken { continue }
+            let wordCount = clean.split(separator: " ").count
+            let isTerminalSingleWord = hasTrailingSpace && typedWords.count >= 2
+                && (clean.hasSuffix("?") || clean.hasSuffix("!") || clean.hasSuffix("."))
+            guard wordCount >= 2 || isTerminalSingleWord else { continue }
+            let key = clean.lowercased()
+            if seen.insert(key).inserted {
+                combined.append(clean)
+                if combined.count >= limit { break }
+            }
+        }
+        return combined
+    }
+
+    private static let commonNextWordBigrams: [String: [String]] = [
+        "quickly": ["as", "and", "enough", "to"],
+        "as": ["possible", "soon", "well", "much", "long"],
+        "possible": ["to", "for", "and", "after"],
+        "soon": ["as", "after", "enough", "then"],
+        "quite": ["a", "well", "good", "sure"],
+        "quick": ["question", "call", "reply", "look"],
+        "than": ["i", "the", "ever", "you"],
+        "whatever": ["you", "happens", "is"],
+        "sounds": ["good", "great", "like"],
+        "looking": ["forward", "for", "at"],
+        "of": ["course", "the", "all", "my", "this"],
+        "no": ["problem", "worries", "way", "thanks"],
+        "right": ["now", "away", "here"],
+        "by": ["the", "way"],
+        "forgot": ["to", "where", "what", "about", "that", "my"],
+        "forget": ["to", "about", "what", "where", "that", "it"],
+        "remember": ["where", "what", "when", "that", "how", "if"],
+        "where": ["you", "we", "they", "it", "is", "are"],
+        "what": ["is", "are", "you", "happened", "time", "do"],
+        "when": ["you", "we", "it", "is", "are", "did"],
+        "how": ["you", "are", "much", "long", "many", "about"],
+        "why": ["you", "are", "did", "not", "is", "do"],
+        "you": ["were", "are", "want", "need", "have", "can"],
+        "were": ["you", "there", "going", "at", "in", "on"],
+        "are": ["you", "we", "they", "still", "free", "going"],
+        "to": ["tell", "go", "be", "see", "get", "check"],
+        "about": ["it", "that", "the", "you", "this", "what"],
+        "just": ["forgot", "got", "wanted", "checked", "saw", "woke"],
+        "want": ["to", "you", "it", "some", "more", "this"],
+        "need": ["to", "you", "it", "some", "more", "help"],
+        "going": ["to", "home", "out", "now", "back", "there"],
+        "have": ["to", "you", "a", "some", "time", "it"],
+        "did": ["you", "not", "it", "we", "they", "that"],
+        "do": ["you", "not", "it", "we", "they", "that"],
+        "think": ["about", "so", "it", "we", "you", "that"],
+        "know": ["where", "what", "when", "if", "how", "that"],
+        "tell": ["you", "me", "him", "her", "them", "us"],
+        "see": ["you", "what", "if", "it", "that", "him"],
+        "check": ["it", "with", "on", "the", "if", "that"],
+        "that": ["you", "we", "is", "was", "it", "sounds"],
+        "if": ["you", "we", "it", "there", "they", "anything"],
+        "my": ["phone", "place", "way", "car", "friend", "room"],
+        "i": ["am", "was", "will", "just", "think", "forgot"],
+        "i'm": ["in", "on", "at", "going", "not", "sorry"],
+        "it": ["was", "is", "will", "looks", "sounds", "takes"],
+        "this": ["is", "was", "weekend", "morning", "evening", "week"],
+        "really": ["good", "nice", "sorry", "appreciate", "want", "need"],
+        "always": ["here", "good", "welcome", "ready", "happy", "busy"],
+        "never": ["mind", "been", "saw", "knew", "had", "thought"],
+        "still": ["here", "at", "in", "waiting", "working", "available"],
+        "already": ["done", "here", "left", "sent", "booked", "checked"],
+        "not": ["sure", "yet", "really", "here", "going", "available"],
+        "very": ["good", "nice", "much", "busy", "sorry", "helpful"],
+        "so": ["much", "good", "sorry", "happy", "tired", "busy"],
+        "can": ["you", "we", "I", "be", "do", "help"],
+        "will": ["be", "do", "send", "check", "let", "call"],
+        "would": ["be", "you", "like", "love", "prefer", "work"],
+        "could": ["you", "be", "we", "do", "send", "check"],
+        "should": ["be", "we", "I", "have", "go", "check"],
+        "was": ["just", "going", "there", "good", "not", "at"],
+        "is": ["it", "that", "there", "not", "good", "available"],
+        "am": ["on", "in", "at", "going", "heading", "sorry", "here"],
+        "be": ["there", "back", "right", "ready", "able", "fine"],
+        "get": ["back", "it", "there", "home", "the", "some"],
+        "got": ["it", "back", "home", "here", "the", "to"],
+        "make": ["it", "sure", "sense", "a", "the", "this"],
+        "take": ["care", "a", "it", "the", "some", "time"],
+        "come": ["over", "back", "here", "to", "with", "by"],
+        "go": ["to", "back", "home", "out", "there", "ahead"],
+        "feel": ["like", "good", "better", "sorry", "free", "fine"],
+        "look": ["at", "like", "for", "good", "forward", "into"],
+        "call": ["you", "me", "him", "her", "later", "back"],
+        "like": ["to", "it", "that", "this", "a", "the"],
+        "love": ["you", "it", "to", "that", "this", "the"],
+        "because": ["of", "I", "it", "the", "you", "we"],
+        "hope": ["you", "it", "to", "everything", "that", "so"],
+        "sorry": ["for", "about", "I", "to", "that", "we"],
+        "thanks": ["for", "so", "a", "again", "everyone", "bro"],
+        "thank": ["you", "so", "god", "everyone"],
+        "good": ["morning", "afternoon", "evening", "night", "idea", "plan", "luck"],
+        "great": ["idea", "news", "time", "work", "job", "plan"],
+        "heading": ["to", "home", "out", "back", "there"],
+        "probably": ["be", "not", "just", "going", "around", "tomorrow"],
+        "definitely": ["be", "will", "not", "going", "worth", "the"],
+        "actually": ["I", "it", "not", "just", "pretty", "really"],
+        "at": ["the", "home", "work", "all", "least", "first"],
+        "in": ["the", "a", "this", "that", "my", "person"],
+        "on": ["my", "the", "this", "time", "it", "your"],
+        "for": ["the", "a", "you", "me", "this", "that"],
+        "with": ["you", "me", "the", "this", "that", "us"],
+        "from": ["the", "here", "home", "work", "you", "my"],
+        "time": ["is", "to", "for", "you", "do", "will"],
+        "please": ["let", "send", "call", "tell", "check", "do"],
+        "its": ["a", "not", "the", "going", "been", "just"],
+        "it's": ["a", "not", "the", "going", "been", "just"],
+        "gonna": ["be", "have", "go", "get", "need", "do"],
+        "wanna": ["go", "be", "see", "get", "know", "do"],
+        "ready": ["to", "for", "when", "now", "soon"],
+        "able": ["to"],
+        "talk": ["to", "about", "soon", "later", "with"],
+        "send": ["me", "it", "the", "you", "them", "a"],
+        "let": ["me", "us", "you", "him", "it", "her"],
+        "nice": ["to", "one", "work", "day", "meeting", "idea"],
+        "hello": ["there", "everyone", "sir", "again", "how"],
+        "hey": ["there", "how", "man", "are", "what", "can"],
+        "okay": ["let", "I", "so", "thanks", "sure", "great"],
+        "ok": ["let", "I", "so", "thanks", "sure", "great"],
+        "yes": ["I", "please", "we", "that", "of", "sure"],
+        "yeah": ["I", "that", "sure", "it", "we", "me"],
+        "sure": ["thing", "I", "let", "will", "no", "that"],
+        "maybe": ["we", "I", "later", "tomorrow", "you", "not"],
+        "tomorrow": ["morning", "at", "I", "is", "we", "afternoon"],
+        "today": ["I", "is", "we", "at", "was", "it"],
+        "tonight": ["I", "at", "we", "is", "after", "maybe"],
+        "they": ["are", "were", "have", "will", "said", "can"],
+        "we": ["are", "can", "will", "have", "should", "need"],
+        "he": ["is", "was", "has", "said", "will", "would"],
+        "she": ["is", "was", "has", "said", "will", "would"],
+        "there": ["is", "are", "was", "will", "you", "were"],
+        "here": ["is", "you", "we", "are", "it", "to"],
+        "but": ["I", "it", "we", "you", "if", "then"],
+        "then": ["we", "I", "you", "it", "what", "the"],
+        "also": ["I", "we", "you", "the", "a", "can"],
+        "im": ["not", "going", "sorry", "so", "at", "a"],
+        "i'll": ["be", "let", "do", "send", "call", "check"],
+        "i've": ["been", "got", "a", "just", "never", "had"],
+        "don't": ["know", "worry", "forget", "have", "think", "want"],
+        "can't": ["wait", "believe", "find", "make", "do", "see"],
+        "live": ["in", "with", "on", "at", "near", "there"],
+        "the": ["same", "best", "other", "first", "next", "one"],
+        "a": ["lot", "few", "little", "bit", "good", "great"],
+        "and": ["then", "I", "the", "a", "we", "you"],
+        "your": ["name", "email", "phone", "number", "message", "help"],
+        "me": ["know", "a", "the", "to", "your", "about"],
+        "us": ["know", "to", "a", "the", "some", "your"],
+        "been": ["a", "there", "to", "thinking", "working", "busy"],
+        "who": ["is", "are", "was", "will", "can", "do"],
+        "which": ["one", "is", "are", "of", "was", "means"],
+        "give": ["me", "it", "you", "a", "the", "them"],
+        "ask": ["him", "her", "them", "me", "if", "for"],
+        "use": ["the", "a", "this", "your", "it", "my"],
+        "work": ["on", "with", "at", "for", "out", "from"],
+        "meet": ["you", "me", "at", "up", "him", "her"],
+        "buy": ["a", "it", "the", "some", "me", "this"],
+        "wait": ["for", "a", "until", "I", "let", "here"],
+        "help": ["me", "you", "with", "us", "out", "them"],
+        "free": ["to", "for", "tonight", "tomorrow", "now", "today"],
+        "home": ["now", "soon", "later", "by", "at", "tomorrow"]
+    ]
+
+    static func contextualNextWords(for sentence: String) -> [String] {
+        let words = sentence
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(separator: " ")
+            .map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))) }
+            .filter { !$0.isEmpty }
+        if words.count >= 3 {
+            let threeKey = "\(words[words.count - 3]) \(words[words.count - 2]) \(words[words.count - 1])"
+            if let hit = commonThreeWordNextWords[threeKey] { return hit }
+        }
+        if words.count >= 2 {
+            let twoKey = "\(words[words.count - 2]) \(words[words.count - 1])"
+            if let hit = commonTwoWordNextWords[twoKey] { return hit }
+        }
+        if let last = words.last, let hit = commonOneWordNextWords[last] { return hit }
+        return []
+    }
+
+    /// Next words after a single common word, used when no longer phrase matches.
+    private static let commonOneWordNextWords: [String: [String]] = [
+        "because": ["I", "of", "it", "you", "the", "we"],
+        "their": ["own", "new", "house", "way", "work", "family"],
+        "quite": ["a", "good", "well", "sure", "nice", "busy"],
+        "thanks": ["for", "so", "a", "again"],
+        "thank": ["you", "god", "goodness"],
+        "really": ["good", "nice", "want", "need", "like", "appreciate"],
+        "probably": ["not", "be", "the", "going"],
+        "definitely": ["not", "will", "a", "the"],
+        "tomorrow": ["morning", "at", "is", "night"],
+        "until": ["the", "then", "tomorrow", "next"],
+        "believe": ["me", "it", "that", "you"],
+        "receive": ["the", "a", "it", "your"],
+        "friend": ["of", "and", "is", "who"],
+        "separate": ["from", "the", "rooms", "ways"],
+        "weird": ["and", "but", "that", "thing"],
+        "just": ["a", "wanted", "got", "the"],
+        "know": ["what", "if", "how", "that"],
+        "what": ["is", "are", "do", "about"],
+        "and": ["I", "the", "then", "we"],
+        "with": ["the", "you", "me", "a"]
+    ]
+
+    /// The sentence with already-finished typos fixed ("becasue " -> "because "), so next-word
+    /// prediction uses the word the user meant. The word still being typed is left as is.
+    func correctedContext(_ sentence: String) -> String {
+        guard sentence.contains(" ") else { return sentence }
+        var parts = sentence.components(separatedBy: " ")
+        let start = max(0, parts.count - 4)
+        for i in start..<(parts.count - 1) {
+            let raw = parts[i]
+            let core = raw.trimmingCharacters(in: .punctuationCharacters)
+            guard core.count >= 2, core.allSatisfy({ $0.isASCII && $0.isLetter }),
+                  let fix = typoCorrection(for: core), fix.lowercased() != core.lowercased() else { continue }
+            let cased = core.first?.isUppercase == true ? fix.prefix(1).uppercased() + fix.dropFirst() : fix
+            parts[i] = raw.replacingOccurrences(of: core, with: cased)
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private static let commonThreeWordNextWords: [String: [String]] = [
+        "where did you": ["go", "disappear", "put", "find", "get", "stay"],
+        "what did you": ["say", "do", "get", "mean", "think", "buy"],
+        "when did you": ["get", "leave", "arrive", "send", "come"],
+        "how did you": ["do", "get", "find", "know"],
+        "why did you": ["do", "say", "leave", "ask"],
+        "where are you": ["going", "at", "staying", "now"],
+        "what are you": ["doing", "thinking", "eating", "saying"],
+        "am heading to": ["the", "work", "home", "bed", "town", "sleep"],
+        "i hope you": ["are", "have", "get", "feel", "enjoy", "can"],
+        "let me know": ["when", "if", "what", "how", "asap"],
+        "be there in": ["five", "a", "10", "an", "the"],
+        "be back in": ["five", "a", "10", "an", "the"],
+        "be home in": ["five", "a", "10", "an", "the"],
+        "be ready in": ["five", "a", "10", "an", "the"],
+        "be done in": ["five", "a", "10", "an", "the"],
+        "see you in": ["a", "the", "five", "an"]
+    ]
+
+    private static let commonTwoWordNextWords: [String: [String]] = [
+        "did you": ["go", "disappear", "get", "see", "find", "put"],
+        "do you": ["want", "know", "have", "need", "think"],
+        "are you": ["going", "free", "here", "ready", "coming"],
+        "have you": ["been", "seen", "heard", "eaten", "tried"],
+        "can you": ["send", "check", "help", "tell", "let"],
+        "could you": ["send", "check", "help", "tell", "let"],
+        "would you": ["like", "mind", "be", "want"],
+        "will you": ["be", "go", "come", "let"],
+        "what is": ["the", "your", "this", "that", "it", "going"],
+        "i love": ["you", "it", "that", "this", "to", "the"],
+        "heading to": ["the", "work", "home", "bed", "town", "sleep"],
+        "hope you": ["are", "have", "get", "feel", "enjoy", "can"],
+        "how are": ["you", "things", "your", "we", "they"],
+        "see you": ["soon", "later", "there", "tomorrow", "then"],
+        "sounds good": ["to", "for", "with"],
+        "call you": ["back", "later", "tomorrow", "when", "soon"],
+        "to you": ["later", "soon", "tomorrow"],
+        "send me": ["the", "a", "your", "an"],
+        "me the": ["details", "link", "file", "address", "report"],
+        "so much": ["for"],
+        "much for": ["your", "the", "everything"],
+        "for your": ["help", "time", "reply", "patience"],
+        "me know": ["if", "when", "what"],
+        "know if": ["you"],
+        "if you": ["need", "have", "can", "want", "are"],
+        "you have": ["any", "a", "time"],
+        "have any": ["questions", "updates"],
+        "a little": ["bit", "late", "more"],
+        "running a": ["little", "bit"],
+        "i will": ["be", "call", "send", "check", "let"],
+        "will call": ["you"],
+    ]
+
+    private static let commonThreeWordContinuations: [String: [String]] = [
+        "where did you": ["go?", "disappear?", "put it?", "find it?", "get it?", "stay?"],
+        "what did you": ["say?", "do?", "get?", "mean?", "think?", "buy?"],
+        "when did you": ["get back?", "get here?", "leave?", "arrive?", "send it?"],
+        "how did you": ["do that?", "get there?", "find it?", "know?"],
+        "why did you": ["do that?", "say that?", "leave?", "ask?"],
+        "where are you": ["going?", "right now?", "at?", "staying?"],
+        "what are you": ["doing?", "up to?", "thinking?", "eating?"],
+        "am heading to": ["the office now.", "work now.", "bed soon.", "meet you."],
+        "i hope you": ["are doing well!", "have a great day!", "feel better soon!"],
+        "when are you": ["coming back?", "free?", "leaving?", "getting here?"],
+        "how are you": ["doing?", "feeling?", "today?"],
+        "why are you": ["asking?", "laughing?", "up so late?"],
+        "what do you": ["think?", "want to do?", "mean?", "need?"],
+        "where do you": ["want to go?", "live?", "work?"],
+        "when do you": ["want to meet?", "get off?", "leave?"],
+        "how do you": ["know?", "do it?", "feel about it?"],
+        "what have you": ["been up to?", "done?", "found?"],
+        "where have you": ["been?", "gone?"],
+        "i don't know": ["what to do", "where it is", "if I can", "yet"],
+        "do you want": ["to go?", "to eat?", "some?", "me to check?"],
+        "do you know": ["where it is?", "what happened?", "when it starts?"],
+        "can you please": ["send me that?", "check on that?", "let me know?"],
+        "let me know": ["when you're free", "what you think", "if you need anything"],
+        "i'm going to": ["bed now", "get some food", "check on that", "head out soon"],
+        "i need to": ["get some sleep", "go now", "check on that", "buy some"],
+        "i want to": ["go home", "see you", "get something to eat"]
+    ]
+
+    private static let commonTwoWordContinuations: [String: [String]] = [
+        "i am": ["on my way", "not sure yet", "going to check", "sorry for the delay"],
+        "i'm not": ["sure yet", "available right now", "going to make it"],
+        "i'm in": ["the car", "a meeting", "bed now", "town today"],
+        "i'm on": ["my way", "the phone", "it right now"],
+        "i'm at": ["home right now", "work right now", "the store"],
+        "i'll be": ["there soon", "right back", "home soon", "in touch"],
+        "i just": ["got home", "woke up", "forgot about that", "wanted to check"],
+        "i think": ["so too", "we should go", "that works", "it looks good"],
+        "i thought": ["you were there", "we could go", "about that"],
+        "i hope": ["you are doing well", "everything is good", "to see you soon"],
+        "i want": ["to go out", "to see you", "to check on that"],
+        "i need": ["to check that", "to go now", "some help with"],
+        "i have": ["to go now", "a question about", "been busy today"],
+        "i don't": ["know yet", "think so", "have it right now"],
+        "i didn't": ["see that", "know about that", "get a chance"],
+        "i can't": ["make it today", "find it right now", "wait to see you"],
+        "are you": ["free today?", "free later?", "on your way?", "available right now?"],
+        "are we": ["still on?", "meeting today?", "going out?"],
+        "do you": ["want to go?", "have time today?", "know where it is?"],
+        "do we": ["need anything?", "have time?", "want to go?"],
+        "did you": ["go?", "disappear?", "get it?", "see that?", "find it?", "make it home?"],
+        "have you": ["been there?", "seen it?", "eaten yet?", "heard back?"],
+        "can you": ["send me that?", "let me know?", "check on that?"],
+        "could you": ["send me the details?", "let me know?", "check on that?"],
+        "would you": ["like to go?", "be free later?", "mind checking?"],
+        "will you": ["be free today?", "be there soon?", "let me know?"],
+        "want to": ["go out later?", "meet up today?", "check it out?"],
+        "need to": ["check on that", "get back to you", "head out soon"],
+        "going to": ["be a little late", "check right now", "head home soon"],
+        "have to": ["go right now", "check on that", "finish this first"],
+        "where did": ["you go?", "you put it?", "you find it?", "that go?"],
+        "what did": ["you say?", "you do?", "you get?", "they say?"],
+        "when did": ["you get back?", "you leave?", "that happen?"],
+        "how did": ["it go?", "you do that?", "you find it?"],
+        "why did": ["you do that?", "that happen?", "you ask?"],
+        "what is": ["the address?", "the plan for today?", "going on?"],
+        "what are": ["you up to?", "you doing today?", "the details?"],
+        "where are": ["you right now?", "you going?", "we meeting?"],
+        "where were": ["you earlier?", "you going?", "we supposed to meet?"],
+        "how are": ["you doing today?", "things going?", "you feeling?"],
+        "how long": ["will it take?", "are you staying?", "until you're ready?"],
+        "how much": ["is it?", "does it cost?", "longer will it be?"],
+        "let me": ["know when you're free", "check on that", "get back to you"],
+        "on my": ["way there now", "way home", "phone right now"],
+        "at the": ["moment I'm busy", "hotel right now", "office right now"],
+        "in the": ["morning works best", "meantime let's wait", "same place"],
+        "thank you": ["so much!", "for the update!", "for letting me know!"],
+        "thanks for": ["letting me know!", "the update!", "helping out!"],
+        "sounds good": ["to me!", "see you then!", "let's do it!"],
+        "see you": ["later today!", "in a bit!", "tomorrow!"],
+        "i love": ["it!", "this so much!", "that idea!", "to hear that!"],
+        "heading to": ["the office now.", "work now.", "bed soon."],
+        "hope you": ["are doing well!", "have a great day!", "feel better soon!"]
+    ]
+
+    private static let commonContinuationPhrases: [String: [String]] = [
+        "forgot": ["where you were", "what you said", "to tell you", "about that"],
+        "forget": ["about it", "to tell you", "where you were", "what I said"],
+        "remember": ["where you were", "what you said", "when we met"],
+        "where": ["did you go?", "did you disappear?", "are you?", "are you going?", "is it?"],
+        "what": ["is this?", "is that?", "are you doing?", "you said", "happened there", "time are you free", "do you think"],
+        "when": ["you are free", "are you coming", "did you get back"],
+        "know": ["where you are", "what you mean", "if you are free"],
+        "think": ["about it", "we should go", "so too"],
+        "want": ["to go out", "to see you", "to check on"],
+        "need": ["to check that", "to go now", "to talk to you"],
+        "going": ["to be there", "home now", "to check on"],
+        "just": ["got home", "woke up", "checking in", "forgot about that"],
+        "sorry": ["for the delay", "I missed that", "about that"],
+        "thanks": ["for letting me know", "for the update", "so much"],
+        "thank": ["you so much", "you for the update"]
+    ]
+
+    private static let stopWords: Set<String> = [
+        "the", "and", "for", "that", "this", "with", "you", "are", "was", "were",
+        "have", "has", "had", "not", "but", "what", "when", "where", "how", "who",
+        "from", "your", "just", "now", "can", "will", "would", "could", "should",
+        "timezone", "time", "app", "window", "selected", "visible", "untitled",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "http", "https", "www", "com", "org", "net", "search", "lookup", "query",
+        "email", "follow", "details", "chat", "message", "reply", "website", "link", "url",
+        "notes", "writing", "body", "google", "chrome", "safari", "firefox", "arc",
+        "messages", "whatsapp", "slack", "discord", "telegram", "mail", "outlook",
+        "spark", "textedit", "obsidian", "notion", "terminal", "iterm", "iterm2", "xcode", "cursor"
+    ]
+
+    private static let genericAnchorStopwords: Set<String> = stopWords.union([
+        "to", "in", "on", "at", "of", "it", "is", "be", "do", "me", "my", "we", "am",
+        "so", "if", "or", "an", "as", "by", "he", "she", "they", "love", "good", "hope", "know", "let"
+    ])
+
+    enum UserPersona: String, CaseIterable {
+        case auto, tech, business, casual
+
+        var label: String {
+            switch self {
+            case .auto: return "Auto"
+            case .tech: return "Tech"
+            case .business: return "Business"
+            case .casual: return "Casual"
+            }
+        }
+        var shortLabel: String {
+            switch self {
+            case .auto: return "Auto"
+            case .tech: return "Tech"
+            case .business: return "Biz"
+            case .casual: return "Cas"
+            }
+        }
+    }
+
+    static var activePersona: UserPersona {
+        get {
+            let raw = UserDefaults.standard.string(forKey: "AIKeyboardPersona") ?? "auto"
+            return UserPersona(rawValue: raw) ?? .auto
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: "AIKeyboardPersona")
+        }
+    }
+
+    static func effectivePersona(for context: String) -> UserPersona {
+        if activePersona != .auto { return activePersona }
+        if isTechContext(context) { return .tech }
+        let lower = context.lowercased()
+        if ["proposal", "invoice", "meeting", "deadline", "client", "budget", "schedule", "quarter"].contains(where: { lower.contains($0) }) {
+            return .business
+        }
+        return .auto
+    }
+
+    static func isTechContext(_ context: String) -> Bool {
+        let lower = context.lowercased()
+        let techApps = ["xcode", "code", "cursor", "terminal", "iterm", "github", "gitlab", "jira", "linear", "postman", "docker"]
+        if techApps.contains(where: { lower.contains("app: \($0)") || lower.contains($0) }) { return true }
+        let techTerms: Set<String> = [
+            "api", "bug", "deploy", "build", "server", "repo", "branch", "merge", "pr",
+            "docker", "kubernetes", "sql", "endpoint", "latency", "error", "crash", "stack",
+            "fix", "commit", "push", "test", "swift", "python", "typescript", "react",
+            "database", "staging", "production", "backend", "frontend", "logs", "timeout"
+        ]
+        let tokens = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        var hits = 0
+        for t in tokens where techTerms.contains(t) {
+            hits += 1
+            if hits >= 2 { return true }
+        }
+        return false
+    }
+
+    private static let techVocabulary: [String] = [
+        "deploy", "deployment", "debug", "endpoint", "refactor", "latency", "payload",
+        "schema", "migration", "pipeline", "container", "rollback", "merge", "branch",
+        "commit", "rebase", "stacktrace", "timeout", "cache", "webhook", "auth",
+        "token", "staging", "production", "hotfix", "database", "backend", "frontend",
+        "async", "sync", "repository", "pull", "build", "release", "logs"
+    ]
+
+    private static let businessVocabulary: [String] = [
+        "deliverable", "stakeholder", "timeline", "proposal", "alignment", "followup",
+        "quarterly", "schedule", "budget", "milestone", "agenda", "approval", "review",
+        "invoice", "contract", "priority", "summary", "update", "confirm", "coordinate"
+    ]
+
+    private static let casualVocabulary: [String] = [
+        "awesome", "totally", "definitely", "hangout", "tonight", "weekend", "chill",
+        "amazing", "excited", "laughing", "honestly", "basically", "seriously", "literally"
+    ]
+
+    static func contextWordMatches(prefix: String, in conversationContext: String, limit: Int = 4) -> [String] {
+        let lowerPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard lowerPrefix.count >= 2 else { return [] }
+        var personaMatches: [String] = []
+        switch effectivePersona(for: conversationContext) {
+        case .tech:
+            personaMatches = techVocabulary.filter { $0.hasPrefix(lowerPrefix) && $0 != lowerPrefix }
+        case .business:
+            personaMatches = businessVocabulary.filter { $0.hasPrefix(lowerPrefix) && $0 != lowerPrefix }
+        case .casual:
+            personaMatches = casualVocabulary.filter { $0.hasPrefix(lowerPrefix) && $0 != lowerPrefix }
+        case .auto:
+            break
+        }
+        if conversationContext.isEmpty { return Array(personaMatches.prefix(limit)) }
+        let keywords = extractKeywords(from: conversationContext)
+        var seen = Set<String>()
+        var matches: [String] = []
+        for kw in keywords {
+            let lk = kw.lowercased()
+            if lk.hasPrefix(lowerPrefix), lk != lowerPrefix, seen.insert(lk).inserted {
+                matches.append(kw)
+                if matches.count >= limit { break }
+            }
+        }
+        return matches
+    }
+
+    static func contextPhraseMatches(prefix: String, in conversationContext: String, limit: Int = 4) -> [String] {
+        let lowerPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard lowerPrefix.count >= 2, !conversationContext.isEmpty else { return [] }
+        let stripped = stripMetadata(from: conversationContext)
+        let words = stripped.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } }
+        guard words.count >= 2 else { return [] }
+        var seen = Set<String>()
+        var phrases: [String] = []
+        for i in stride(from: words.count - 2, through: 0, by: -1) {
+            let w0 = words[i].lowercased()
+            if w0.hasPrefix(lowerPrefix), w0 != lowerPrefix, !stopWords.contains(w0) {
+                let w1 = words[i + 1]
+                let phrase = (i + 2 < words.count && !stopWords.contains(w1.lowercased()) && words[i + 2].count >= 3 && !stopWords.contains(words[i + 2].lowercased()))
+                    ? "\(words[i]) \(w1) \(words[i + 2])"
+                    : "\(words[i]) \(w1)"
+                if seen.insert(phrase.lowercased()).inserted {
+                    phrases.append(phrase)
+                    if phrases.count >= limit { break }
+                }
+            }
+        }
+        return phrases
+    }
+
+    private static func stripMetadata(from text: String) -> String {
+        var cleaned = text
+        for pattern in ["App:\\s*[^|\\]\\n]+", "Window:\\s*[^|\\]\\n]+", "Field:\\s*[^|\\]\\n]+", "Timezone:\\s*[^|\\]\\n]+", "Time:\\s*[^|\\]\\n]+"] {
+            cleaned = cleaned.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        }
+        return cleaned
+    }
+
+    private static func extractKeywords(from text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        let cleaned = stripMetadata(from: text)
+        let rawTokens = cleaned
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { token in
+                token.count >= 3 && token.count <= 24
+                    && token.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+                    && !stopWords.contains(token.lowercased())
+                    // Very common function words ("already", "here") aren't topics.
+                    && (TypoCorrector.shared.rank(of: token.lowercased()) ?? Int.max) >= 400
+            }
+        var seen = Set<String>()
+        var unique: [String] = []
+        for token in rawTokens.reversed() {
+            let key = token.lowercased()
+            if seen.insert(key).inserted {
+                unique.append(token)
+            }
+        }
+        return unique
+    }
+
+    private func completionSuffix(of fullSentence: String, head: String) -> String? {
+        guard !head.isEmpty else { return fullSentence }
+        let fullLower = fullSentence.lowercased()
+        let headLower = head.lowercased()
+        guard fullLower.hasPrefix(headLower), fullSentence.count > head.count else { return nil }
+        let nextIdx = fullSentence.index(fullSentence.startIndex, offsetBy: head.count)
+        guard fullSentence[nextIdx].isWhitespace else { return nil }
+        let tail = String(fullSentence.dropFirst(head.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return tail.isEmpty ? nil : tail
+    }
+
+    private func buildLivePhrases(typedWords: [String], hasTrailingSpace: Bool, maxCount: Int) -> [String] {
+        guard !typedWords.isEmpty else { return [] }
+        let lastRaw = typedWords.last!
+        let prevRaw = typedWords.count >= 2 ? typedWords[typedWords.count - 2] : ""
+
+        var startingChains: [[String]] = []
+        if hasTrailingSpace {
+            let nextWords = prefixMatches(prefix: "", previousWord: lastRaw, limit: maxCount)
+            for next in nextWords {
+                startingChains.append(typedWords + [next])
+            }
+        } else {
+            let completions = prefixMatches(prefix: lastRaw, previousWord: prevRaw, limit: maxCount)
+            for comp in completions {
+                var base = Array(typedWords.dropLast())
+                let normalized = (lastRaw.first?.isUppercase == true && comp.first != nil)
+                    ? (comp.first!.uppercased() + comp.dropFirst())
+                    : comp
+                base.append(normalized)
+                startingChains.append(base)
+            }
+            if startingChains.isEmpty {
+                startingChains.append(typedWords)
+            }
+        }
+
+        var phrases: [String] = []
+        for chain in startingChains {
+            var words = chain
+            if words.contains(where: { Self.commonTypoCorrections[$0.lowercased()] != nil }) { continue }
+            var used = Set(words.map { $0.lowercased() })
+            for _ in 0..<3 {
+                guard let tail = words.last else { break }
+                let nextCandidates = prefixMatches(prefix: "", previousWord: tail, limit: 3)
+                guard let next = nextCandidates.first(where: {
+                    let lw = $0.lowercased()
+                    return !used.contains(lw) && Self.commonEnglishWordSet.contains(lw)
+                }) else { break }
+                words.append(next)
+                used.insert(next.lowercased())
+                if words.count >= 6 { break }
+            }
+            if words.count >= 3 && words.count > typedWords.count {
+                phrases.append(words.joined(separator: " "))
+            }
+        }
+        return Array(phrases.prefix(maxCount))
+    }
+
+    func recentStyleSnippets(limit: Int = 3) -> [String] {
+        queue.sync {
+            guard let db else { return [] }
+            let sql = "SELECT sentence FROM style_sentences ORDER BY last_used DESC LIMIT ?;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+
+            sqlite3_bind_int(stmt, 1, Int32(limit))
+            var results: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    results.append(String(cString: cStr))
+                }
+            }
+            return results
+        }
+    }
+
+    func topWords(limit: Int = 5) -> [String] {
+        let raw: [String] = queue.sync {
+            guard let db else { return [] }
+            let sql = """
+            SELECT word
+            FROM ngrams
+            GROUP BY lower(word)
+            ORDER BY SUM(count) DESC, MAX(last_used) DESC
+            LIMIT ?;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int(stmt, 1, Int32(limit * 4))
+
+            var results: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    results.append(String(cString: cStr))
+                }
+            }
+            return results
+        }
+        // Only real, common words as generic next-word fillers: never a typo or a rare one-off.
+        let fetched: [String] = raw.filter { (w: String) -> Bool in
+            let lw = w.lowercased()
+            let common = Self.commonEnglishWordSet.contains(lw) || TypoCorrector.shared.isCommonWord(lw)
+            return common && self.typoCorrection(for: lw) == nil
+        }
+        let defaults = ["the", "I", "to", "you", "and"]
+        var seen = Set(fetched.map { $0.lowercased() })
+        return Array((fetched + defaults.filter { seen.insert($0.lowercased()).inserted }).prefix(limit))
+    }
+
+    private static let commonEnglishWords: [String] = [
+        "the", "be", "to", "of", "and", "a", "in", "that", "have", "I",
+        "it", "for", "not", "on", "with", "he", "as", "you", "do", "at",
+        "this", "but", "his", "by", "from", "they", "we", "say", "her", "she",
+        "or", "an", "will", "my", "one", "all", "would", "there", "their", "what",
+        "so", "up", "out", "if", "about", "who", "get", "which", "go", "me",
+        "when", "make", "can", "like", "time", "no", "just", "him", "know", "take",
+        "people", "into", "year", "your", "good", "some", "could", "them", "see", "other",
+        "than", "then", "now", "look", "only", "come", "its", "over", "think", "also",
+        "back", "after", "use", "two", "how", "our", "work", "first", "well", "way",
+        "even", "new", "want", "because", "any", "these", "give", "day", "most", "us",
+        "is", "are", "was", "were", "been", "am", "has", "had", "did", "does",
+        "hello", "hi", "hey", "bye", "baby", "thanks", "thank", "please", "sorry", "okay",
+        "yes", "yeah", "nope", "maybe", "sure", "great", "nice", "cool", "love", "miss",
+        "home", "house", "office", "room", "car", "phone", "call", "text", "message", "email",
+        "today", "tomorrow", "tonight", "yesterday", "morning", "afternoon", "evening", "night", "week", "weekend",
+        "soon", "later", "already", "still", "always", "never", "often", "sometimes", "usually", "really",
+        "very", "much", "many", "more", "little", "few", "long", "short", "big", "small",
+        "right", "left", "here", "where", "why", "who", "whose", "whom", "before", "during",
+        "going", "coming", "heading", "leaving", "working", "doing", "making", "looking", "getting", "trying",
+        "waiting", "eating", "drinking", "sleeping", "walking", "driving", "running", "talking", "meeting", "calling",
+        "need", "help", "find", "tell", "ask", "feel", "try", "leave", "call", "keep",
+        "let", "begin", "seem", "talk", "turn", "start", "might", "show", "hear", "play",
+        "run", "move", "live", "believe", "hold", "bring", "happen", "write", "provide", "sit",
+        "stand", "lose", "pay", "meet", "include", "continue", "set", "learn", "change", "lead",
+        "understand", "watch", "follow", "stop", "create", "speak", "read", "allow", "add", "spend",
+        "grow", "open", "walk", "win", "offer", "remember", "consider", "appear", "buy", "wait",
+        "serve", "die", "send", "expect", "build", "stay", "fall", "cut", "reach", "kill",
+        "remain", "suggest", "raise", "pass", "sell", "require", "report", "decide", "pull", "dinner",
+        "lunch", "breakfast", "coffee", "tea", "water", "food", "happy", "tired", "busy", "free",
+        "ready", "done", "late", "early", "fine", "bad", "best", "better", "worse", "same",
+        "different", "next", "last", "own", "able", "true", "false", "real", "full", "easy",
+        "hard", "fast", "slow", "hot", "cold", "warm", "rain", "sun", "friend", "family",
+        "status", "update", "check", "running", "server", "dashboard", "desk", "plan", "trade", "trades",
+        "replied", "replies", "replying", "reply", "received", "responded", "returned", "reached",
+        "reviewed", "removed", "reminded", "reported", "requested", "resolved", "checked", "updated",
+        "tried", "started", "finished", "worked", "sent", "seen", "done", "gone", "taken", "given",
+        "written", "spoken", "broken", "chosen", "known", "shown", "told", "said", "made", "found",
+        "heard", "left", "kept", "felt", "paid", "met", "built", "bought", "brought", "thought",
+        "forgot", "forget", "forgetting", "forgets", "forgotten", "forgive", "forgave", "forgiven",
+        "remembered", "slept", "woke", "woken", "ate", "eaten", "drank", "drunk", "fell", "fallen",
+        "wrote", "grew", "grown", "knew", "three", "through", "throw", "threw", "thrown", "drove", "driven", "stole", "stolen",
+        "wore", "worn", "tore", "torn", "beat", "beaten", "hid", "hidden", "ran", "swam",
+        "began", "begun", "sang", "sung", "rang", "rung", "shook", "shaken", "took", "gave",
+        "came", "went", "got", "gotten", "sat", "stood", "understood", "lost", "won", "held",
+        "led", "fed", "meant", "spent", "lent", "bent", "caught", "taught", "fought", "sought",
+        "special", "arrangement", "available", "booking", "hotel", "offer", "stay",
+        "everything", "something", "anything", "nothing", "everyone", "someone", "anyone", "everybody", "somebody", "nobody",
+        "probably", "definitely", "actually", "honestly", "seriously", "literally", "especially", "basically", "apparently", "obviously",
+        "without", "through", "against", "instead", "however", "although", "whether", "whatever", "whenever", "wherever",
+        "problem", "question", "answer", "reason", "decision", "choice", "option", "options", "detail", "details",
+        "promise", "promised", "expect", "expected", "arrive", "arrived", "cancel", "cancelled", "confirm", "confirmed",
+        "schedule", "scheduled", "appointment", "reservation", "reserved", "reserve", "booked", "address", "location", "number",
+        "minute", "minutes", "hour", "hours", "month", "months", "years", "money", "price", "cost",
+        "order", "ordered", "deliver", "delivered", "delivery", "pickup", "restaurant", "hospital", "airport", "flight",
+        "ticket", "tickets", "passport", "luggage", "table", "menu", "bill", "receipt", "payment", "deposit",
+        "excited", "worried", "nervous", "hungry", "thirsty", "sleepy", "bored", "angry", "upset", "crazy",
+        "funny", "weird", "awesome", "amazing", "terrible", "horrible", "perfect", "wonderful", "beautiful", "handsome",
+        "pretty", "cute", "sweet", "smart", "helpful", "important", "possible", "impossible", "necessary", "similar",
+        "serious", "careful", "comfortable", "convenient", "expensive", "cheap", "worth", "traveling", "flying", "cooking",
+        "cleaning", "shopping", "watching", "reading", "listening", "playing", "studying", "learning", "teaching", "helping",
+        "checking", "texting", "sending", "staying", "asking", "telling", "saying", "thinking", "knowing", "feeling",
+        "wanting", "needing", "having", "taking", "giving", "finding", "keeping", "using", "showing", "putting",
+        "bringing", "buying", "paying", "loving", "missing", "hoping", "wishing", "explain", "explained", "understand",
+        "clear", "world", "word", "project", "beauty", "comfort", "importance", "definite",
+        "spelling", "receive", "separate", "occurred", "luck", "until"
+    ]
+
+    private static let commonEnglishWordSet: Set<String> = Set(commonEnglishWords.map { $0.lowercased() })
+
+    private static let commonTypoCorrections: [String: String] = [
+        "teh": "the",
+        "tehe": "the",
+        "thx": "thanks",
+        "helo": "hello",
+        "recieve": "receive",
+        "adress": "address",
+        "adres": "address",
+        "seperate": "separate",
+        "occured": "occurred",
+        "wierd": "weird",
+        "definitly": "definitely",
+        "definately": "definitely",
+        "improtant": "important",
+        "beutiful": "beautiful",
+        "comforatble": "comfortable",
+        "speling": "spelling",
+        "wich": "which",
+        "tomorow": "tomorrow",
+        "tommorrow": "tomorrow",
+        "untill": "until",
+        "becuase": "because",
+        "beleive": "believe",
+        "freind": "friend"
+    ]
+
+    /// Apostrophe-less contractions; applied on commit (not while the word is still being typed).
+    private static let contractionFixes: [String: String] = [
+        "dont": "don't", "didnt": "didn't", "doesnt": "doesn't", "isnt": "isn't", "wasnt": "wasn't",
+        "werent": "weren't", "arent": "aren't", "havent": "haven't", "hasnt": "hasn't", "hadnt": "hadn't",
+        "couldnt": "couldn't", "shouldnt": "shouldn't", "wouldnt": "wouldn't", "cant": "can't", "wont": "won't",
+        "im": "I'm", "ive": "I've", "youre": "you're", "youve": "you've", "youll": "you'll",
+        "theyre": "they're", "theyve": "they've", "thats": "that's", "whats": "what's", "theres": "there's",
+        "wheres": "where's", "hows": "how's", "aint": "ain't", "wouldve": "would've", "couldve": "could've",
+        "shouldve": "should've", "alot": "a lot"
+    ]
+
+    /// Chat slang, tech words and common Hinglish that must never be "corrected".
+    private static let protectedWords: Set<String> = [
+        "lol", "lmao", "omg", "btw", "idk", "tbh", "imo", "imho", "brb", "ttyl", "pls", "plz", "ok", "okay",
+        "ya", "yea", "nah", "haha", "hahaha", "hehe", "hmm", "umm", "gonna", "wanna", "gotta", "kinda", "sorta",
+        "dunno", "yep", "nope", "bro", "sis", "wifi", "app", "apps", "emoji", "ios", "android", "mac", "macbook",
+        "iphone", "ipad", "google", "gmail", "whatsapp", "zoom", "uber", "grab", "ai", "api", "url", "http",
+        "https", "www", "com", "github", "xcode", "gradle", "kotlin", "adb", "apk", "danang", "pattaya", "jomtien", "gemini", "chatgpt", "claude", "grok", "binance", "crypto",
+        "kya", "hai", "hain", "nahi", "nahin", "haan", "acha", "accha", "achha", "theek", "thik", "kaise",
+        "kaisa", "kaha", "kahan", "kab", "kyun", "kyu", "kuch", "bhi", "aur", "mein", "tum", "aap", "hum",
+        "yaar", "bhai", "chalo", "abhi", "baad", "pehle", "karo", "karna", "kar", "raha", "rahi", "rahe",
+        "gaya", "gayi", "hoga", "tha", "thi", "hoon", "mujhe", "tujhe", "kal", "aaj", "bas", "matlab", "sab",
+        "wala", "wali", "toh", "phir", "kitna", "kitne", "kaun", "yeh", "woh", "bolo", "dekho", "samjha",
+        "pata", "chahiye", "lekin", "sahi", "galat", "khana", "paani", "ghar", "dost"
+    ]
+
+    static let validTwoLetterWords: Set<String> = [
+        "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "if", "in", "is", "it", "me",
+        "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we", "ya", "yo", "ah", "eh", "uh"
+    ]
+
+    private let rejectionLock = NSLock()
+    private static let rejectedDefaultsKey = "AIKeyboardRejectedAutocorrections"
+    private static let undoneOnceDefaultsKey = "AIKeyboardUndoneOnceAutocorrections"
+    private static let rejectedTSKey = "AIKeyboardRejectedAutocorrectionsTS"
+    /// An undone autocorrection is respected for 14 days, then the fix comes back: a stale rejection
+    /// can never block a common typo fix for good.
+    private static let rejectionTTL: TimeInterval = 14 * 86400
+    private lazy var rejectedAt: [String: Double] = {
+        let d = UserDefaults.standard
+        // Older builds kept permanent rejections; start clean so none of them blocks a fix any more.
+        d.removeObject(forKey: Self.rejectedDefaultsKey)
+        d.removeObject(forKey: Self.undoneOnceDefaultsKey)
+        let now = Date().timeIntervalSince1970
+        let stored = (d.dictionary(forKey: Self.rejectedTSKey) as? [String: Double]) ?? [:]
+        return stored.filter { now - $0.value < Self.rejectionTTL }
+    }()
+    /// Caller holds rejectionLock.
+    private func isRejected(_ lower: String) -> Bool {
+        guard let t = rejectedAt[lower] else { return false }
+        return Date().timeIntervalSince1970 - t < Self.rejectionTTL
+    }
+
+    /// Total times the user committed this word, in any context.
+    func userWordCount(_ word: String) -> Int {
+        let lower = word.lowercased()
+        return queue.sync {
+            guard let db else { return 0 }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE lower(word) = ?;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+    }
+
+    /// A real word the user meant: dictionary, protected slang/tech/Hinglish, a word the user
+    /// refused to have corrected, or one they have committed at least twice.
+    func isValidWord(_ word: String) -> Bool {
+        let lower = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if userVocabHas(lower) { return true }
+        if Self.commonTypoCorrections[lower] != nil || Self.contractionFixes[lower] != nil { return false }
+        if Self.commonEnglishWordSet.contains(lower) || TypoCorrector.shared.contains(lower) { return true }
+        if Self.protectedWords.contains(lower) { return true }
+        rejectionLock.lock()
+        let rejected = isRejected(lower)
+        rejectionLock.unlock()
+        if rejected { return true }
+        return userWordCount(lower) >= 1
+    }
+
+    private func isDictionaryOrProtected(_ lower: String) -> Bool {
+        if Self.commonEnglishWordSet.contains(lower) || TypoCorrector.shared.contains(lower) || Self.protectedWords.contains(lower) {
+            return true
+        }
+        rejectionLock.lock()
+        defer { rejectionLock.unlock() }
+        return isRejected(lower)
+    }
+
+    /// True when the correction comes from the hand-written override map (always trusted).
+    func isOverrideCorrection(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        return Self.commonTypoCorrections[lower] != nil || Self.contractionFixes[lower] != nil
+    }
+
+    /// Typo fix for a word. Override map first, then the general dictionary corrector when the
+    /// word is not a real word and the best candidate is a clear winner. isPartial: the word is
+    /// still being typed, so skip it while it can still grow into a dictionary word.
+    func typoCorrection(for word: String, isPartial: Bool = false) -> String? {
+        let lower = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Never autocorrect a word he has typed before.
+        if userVocabHas(lower) { return nil }
+        if let fixed = Self.commonTypoCorrections[lower] { return fixed }
+        if !isPartial, let fixed = Self.contractionFixes[lower] { return fixed }
+        guard lower.count >= 3, lower.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        if isDictionaryOrProtected(lower) { return nil }
+        let corrector = TypoCorrector.shared
+        guard let best = corrector.bestCorrection(for: lower), best.confident else { return nil }
+        // While a word is still being typed, leave it alone if it can grow into a real word, unless
+        // it is an obvious slip of a very common word and every possible completion is rare
+        // ("adn" -> "and", even though the rare "adnan" starts with "adn").
+        if isPartial, let completionRank = corrector.bestCompletionRank(lower),
+           !(best.distance <= 0.6 && best.rank < 1000 && completionRank > 20000) {
+            return nil
+        }
+        // Words the user has typed repeatedly count as theirs, except obvious slips of very common
+        // words (swapped/doubled letters such as "hte", "wiht", "thsi") that the history learned by mistake.
+        // (A typo learned a few times by mistake, e.g. "acheive", still gets fixed; only a word typed
+        // many times is treated as deliberate.)
+        let uses = userWordCount(lower)
+        if uses >= 1 && !(best.distance <= 0.6 && (best.rank < 1000 || (best.rank < 10000 && uses < 6))) { return nil }
+        return best.word
+    }
+
+    /// Correction to write into the text field when a word is committed (space/punctuation/return).
+    func autocorrection(for word: String) -> String? {
+        typoCorrection(for: word, isPartial: false)
+    }
+
+    /// The user undid an autocorrect. Their word is kept for the rest of this session; it is kept
+    /// for good (and learned) only when they undo the same fix again in a later session, so one
+    /// stray backspace doesn't switch off a correction like "becasue" -> "because" forever.
+    func rejectAutocorrection(original: String) {
+        let lower = original.lowercased()
+        rejectionLock.lock()
+        rejectedAt[lower] = Date().timeIntervalSince1970
+        // Keep the 500 most recent.
+        if rejectedAt.count > 500 {
+            for k in rejectedAt.sorted(by: { $0.value < $1.value }).prefix(rejectedAt.count - 500).map({ $0.key }) { rejectedAt[k] = nil }
+        }
+        UserDefaults.standard.set(rejectedAt, forKey: Self.rejectedTSKey)
+        rejectionLock.unlock()
+    }
+
+    /// Phrase suggestions that fit the sentence (round 7b policy, same on every platform):
+    /// - mid-word ("Can you se"): a phrase may show when its first word completes the typed letters
+    ///   and the rest fits (every later word is common, in the conversation, or one Chetan uses)
+    /// - after a space: the first word must be among the top 6 next words or a strong bigram
+    ///   (curated collocation, or used after the previous word at least twice)
+    /// - at the start of a message: with a conversation to reply to, or a short phrase of common words
+    /// - always: 2...maxWords words (1 at the start), no repeat of the previous word, no typos or
+    ///   fragments, and no off-topic tails such as "see the pen". Saved sentences longer than
+    ///   maxWords (old prompts, notes) never show. None beats a bad one.
+    func relevantPhrases(_ phrases: [String], sentence: String, hasTrailingSpace: Bool, prefix: String,
+                         previousWord: String, topWords: [String], hasConversation: Bool,
+                         maxWords: Int = 6, limit: Int = 3, contextText: String = "") -> [String] {
+        let atStart = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let midWord = !atStart && !hasTrailingSpace && !prefix.isEmpty
+        let agree = Set(topWords.prefix(6).map { $0.lowercased() })
+        let prev = previousWord.lowercased()
+        let typed = prefix.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let ctxTokens = Set(contextText.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in phrases {
+            let phrase = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tokens = phrase.split(separator: " ").map {
+                $0.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+            }.filter { !$0.isEmpty }
+            guard let first = tokens.first, tokens.count <= maxWords, seen.insert(phrase.lowercased()).inserted else { continue }
+            if midWord {
+                guard tokens.count >= 2, first.hasPrefix(typed), first != typed else { continue }
+                guard agree.contains(first) || (TypoCorrector.shared.rank(of: first) ?? Int.max) < 3000 else { continue }
+            } else if !atStart {
+                guard tokens.count >= 2 else { continue }
+                guard agree.contains(first) || isStrongBigram(prev, first) else { continue }
+                if !prev.isEmpty && tokens.contains(prev) { continue }
+            }
+            // Off-topic guard: every word after the first (all words at a start without
+            // conversation) must be common, mentioned in the conversation, or one Chetan really uses.
+            if !(atStart && hasConversation) {
+                let checked = atStart ? tokens : Array(tokens.dropFirst())
+                let supported = checked.allSatisfy { t in
+                    let letters = t.filter { $0.isLetter || $0 == "'" || $0 == "’" }
+                    if letters.isEmpty || t.contains(where: { $0.isNumber }) { return true }
+                    if (TypoCorrector.shared.rank(of: letters) ?? Int.max) < 1500 { return true }
+                    if ctxTokens.contains(letters) { return true }
+                    return userWordCount(letters) >= 1
+                }
+                guard supported else { continue }
+            }
+            let clean = tokens.allSatisfy { t in
+                let letters = t.filter { $0.isLetter || $0 == "'" || $0 == "’" }
+                if letters.isEmpty || t.contains(where: { $0.isNumber }) { return true }
+                if letters.contains("'") || letters.contains("’") { return true }
+                if typoCorrection(for: letters) != nil { return false }
+                return letters.count == 1 || isValidWord(letters)
+            }
+            guard clean else { continue }
+            out.append(phrase)
+            if out.count == limit { break }
+        }
+        return out
+    }
+
+    /// Full-sentence recall: when the typed text (2+ words) is the start of a sentence typed before,
+    /// the whole original sentence, verbatim (digits, +, emails, addresses). Stays on the device.
+    func recalledSentence(startingWith typed: String) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.split(separator: " ").count >= 2 else { return nil }
+        let escaped = t.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+        return queue.sync {
+            guard let db else { return nil }
+            var stmt: OpaquePointer?
+            let sql = "SELECT sentence FROM style_sentences WHERE sentence LIKE ? || '%' ESCAPE '\\' AND length(sentence) > ? ORDER BY count DESC, last_used DESC LIMIT 1;"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, escaped, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(stmt, 2, Int32(t.count))
+            guard sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return nil }
+            return String(cString: c)
+        }
+    }
+
+    // MARK: - Learn once: exact-casing vocabulary and word pairs
+
+    /// Token as typed: surrounding punctuation trimmed, + @ . # kept inside/leading, no whitespace.
+    static func cleanToken(_ raw: String) -> String? {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lead: Set<Character> = ["(", "\"", "“", "[", "{", "<", "'", "‘"]
+        let trail: Set<Character> = [".", ",", "!", "?", ";", ":", ")", "\"", "”", "]", "}", ">", "'", "’", "‘"]
+        while let f = t.first, lead.contains(f) { t.removeFirst() }
+        while let l = t.last, trail.contains(l) { t.removeLast() }
+        guard t.count >= 2, t.count <= 64, !t.contains(where: { $0.isWhitespace }) else { return nil }
+        guard t.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        return t
+    }
+
+    /// Learn a word after a single use, keeping its exact casing (names, WhatsApp, emails, +84...).
+    func recordToken(_ raw: String, previous: String = "") {
+        guard let tok = Self.cleanToken(raw) else { return }
+        let lower = tok.lowercased()
+        guard Self.commonTypoCorrections[lower] == nil else { return }
+        let letterish = tok.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" || $0 == "-" }
+        if letterish {
+            if lower.count == 2 && !Self.validTwoLetterWords.contains(lower) && !Self.protectedWords.contains(lower) { return }
+            if typoCorrection(for: lower) != nil { return }
+            if !Self.commonEnglishWordSet.contains(lower) && !Self.protectedWords.contains(lower) {
+                let rank = TypoCorrector.shared.rank(of: lower)
+                if lower.count == 3 && (rank ?? Int.max) >= 6000 { return }
+                if rank == nil, let longer = TypoCorrector.shared.bestCompletionRank(lower), longer < 5000 { return }
+            }
+        }
+        // Sentence-start capital on an ordinary dictionary word is not his casing.
+        var display = tok
+        if tok.first?.isUppercase == true, tok.dropFirst().allSatisfy({ !$0.isUppercase }),
+           Self.commonEnglishWordSet.contains(lower) || TypoCorrector.shared.contains(lower) { display = lower }
+        if lower == "i" || lower.hasPrefix("i'") { display = "I" + lower.dropFirst() }
+        let prevLower = Self.cleanToken(previous)?.lowercased() ?? ""
+        // Round 11: a capital at the start of a sentence is the keyboard's auto-capital, not his casing for the word:
+        // keep whatever casing he already has for it.
+        if prevLower.isEmpty, display == tok, tok.first?.isUppercase == true, tok.dropFirst().allSatisfy({ !$0.isUppercase }), lower != "i", !lower.hasPrefix("i'"),
+           let existing = userDisplay(lower) { display = existing }
+        let now = Date().timeIntervalSince1970
+        let disp = display
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, "INSERT INTO user_vocab (lower, display, count, last_used) VALUES (?, ?, 1, ?) ON CONFLICT(lower) DO UPDATE SET display = CASE WHEN excluded.display = lower(excluded.display) AND display != lower(display) THEN display ELSE excluded.display END, count = count + 1, last_used = excluded.last_used;", -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, disp, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_double(stmt, 3, now)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
+            if !prevLower.isEmpty {
+                var s2: OpaquePointer?
+                if sqlite3_prepare_v2(db, "INSERT INTO user_pairs (prev, lower, display, count, last_used) VALUES (?, ?, ?, 1, ?) ON CONFLICT(prev, lower) DO UPDATE SET display = CASE WHEN excluded.display = lower(excluded.display) AND display != lower(display) THEN display ELSE excluded.display END, count = count + 1, last_used = excluded.last_used;", -1, &s2, nil) == SQLITE_OK {
+                    sqlite3_bind_text(s2, 1, prevLower, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(s2, 2, lower, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_text(s2, 3, disp, -1, SQLITE_TRANSIENT)
+                    sqlite3_bind_double(s2, 4, now)
+                    sqlite3_step(s2)
+                }
+                sqlite3_finalize(s2)
+            }
+        }
+    }
+
+    func userVocabHas(_ lower: String) -> Bool {
+        queue.sync {
+            guard let db else { return false }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT 1 FROM user_vocab WHERE lower = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW
+        }
+    }
+
+    /// Exact casing of a word he has typed (nil if never typed).
+    func userDisplay(_ word: String) -> String? {
+        let lower = word.lowercased()
+        return queue.sync {
+            guard let db else { return nil }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT display FROM user_vocab WHERE lower = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            guard sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return nil }
+            return String(cString: c)
+        }
+    }
+
+    /// Words he typed before, first in the bar: completions of the prefix (pair-matched ones first),
+    /// or, after a space, the word he used after the previous word last time.
+    func userWordPicks(prefix: String, previousWord: String?, limit: Int = 3) -> [String] {
+        let prev = Self.cleanToken(previousWord ?? "")?.lowercased() ?? ""
+        return queue.sync {
+            guard let db else { return [] }
+            var stmt: OpaquePointer?
+            var rows: [String] = []
+            if prefix.isEmpty {
+                guard !prev.isEmpty,
+                      sqlite3_prepare_v2(db, "SELECT display FROM user_pairs WHERE prev = ? ORDER BY last_used DESC, count DESC LIMIT ?;", -1, &stmt, nil) == SQLITE_OK else { return [] }
+                sqlite3_bind_text(stmt, 1, prev, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int(stmt, 2, Int32(limit))
+            } else {
+                let esc = prefix.lowercased().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+                let sql = "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND v.display != ? ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT ?;"
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+                sqlite3_bind_text(stmt, 1, esc, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, prefix, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 3, prev, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int(stmt, 4, Int32(limit * 3))
+            }
+            defer { sqlite3_finalize(stmt) }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let c = sqlite3_column_text(stmt, 0) else { continue }
+                let w = String(cString: c)
+                if !prefix.isEmpty {
+                    // A common dictionary word he has typed only once or twice ("their", "do") is not "his"
+                    // word yet: it must not outrank the normal ranking ("the" for "th").
+                    let lw = w.lowercased()
+                    let n = Int(sqlite3_column_int(stmt, 1))
+                    if n < 3 && (Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500) { continue }
+                }
+                rows.append(w)
+            }
+            return Array(rows.prefix(limit))
+        }
+    }
+
+    // MARK: - Never empty (round 7c: "something is better than nothing", "at least guess")
+
+    static let starterWords = ["I", "Hi", "The", "Thanks", "Yes", "Hey", "Can", "Sure"]
+    private static let fillerWords = ["the", "a", "to", "I", "you", "and", "it", "is", "that", "of"]
+    private static let defaultNextWord = ["the": "same", "a": "lot", "to": "be", "you": "can", "i": "think", "and": "then", "it": "is", "that": "is", "of": "the", "is": "it", "in": "the", "my": "own"]
+    private static let starterPhrases = ["How are you?", "Sounds good!", "Thanks, I'll check"]
+
+    /// Pads the word pills to at least `count` with guesses: starters at the start of a message,
+    /// next-word n-grams after a word, the most frequent completions mid-word (then the typed word and
+    /// the closest dictionary matches for an unknown prefix), then frequent words. Good picks stay first.
+    /// Next words after a content word nothing else knows about ("quiet ", "colour "): plausible by word
+    /// shape instead of the generic "you / the / to". Nil when the tables or his own history know the word.
+    func contentWordFallback(previousWord raw: String) -> [String]? {
+        let p = raw.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        guard p.count >= 3, p.allSatisfy({ $0.isLetter }) else { return nil }
+        if Self.commonNextWordBigrams[p] != nil || !Self.contextualNextWords(for: p).isEmpty { return nil }
+        if Self.functionWords.contains(p) { return nil }
+        if !userWordPicks(prefix: "", previousWord: p, limit: 1).isEmpty { return nil }
+        if p.hasSuffix("ly") { return ["and", "to", "the"] }
+        let adj = ["ful", "ous", "ive", "able", "ible", "less", "ic", "al", "ish", "est", "er"]
+        if Self.adjectiveWords.contains(p) || adj.contains(where: { p.hasSuffix($0) }) { return ["and", "enough", "for"] }
+        if p.hasSuffix("ing") { return ["the", "to", "a"] }
+        if p.hasSuffix("ed") { return ["to", "the", "by"] }
+        return ["and", "is", "of"]
+    }
+    private static let functionWords: Set<String> = ["the", "and", "but", "for", "nor", "yet", "with", "from", "into", "onto", "upon", "about", "over", "under", "after", "before", "than", "then", "that", "this", "these", "those", "there", "their", "they", "them", "your", "yours", "ours", "his", "her", "hers", "its", "our", "who", "whom", "whose", "which", "what", "when", "where", "why", "how", "are", "was", "were", "been", "being", "has", "had", "having", "does", "did", "doing", "can", "could", "will", "would", "shall", "should", "may", "might", "must", "not", "also", "very", "just", "only"]
+    private static let adjectiveWords: Set<String> = ["quiet", "nice", "good", "bad", "big", "small", "happy", "sad", "busy", "free", "cool", "warm", "cold", "hot", "new", "old", "great", "fine", "late", "early", "safe", "clean", "cheap", "expensive", "beautiful", "pretty", "quick", "slow", "fast", "easy", "hard", "close", "far", "full", "empty", "tired", "sick", "ready", "sure", "glad", "sorry", "calm", "loud", "soft", "dark", "bright", "huge", "tiny", "rich", "poor", "young", "true", "real", "perfect", "amazing", "awesome", "lovely", "strange", "weird", "funny", "serious", "simple"]
+
+
+    // MARK: - Round 10: corrections unlearn the wrong word ("teh cat" fixed to "the cat")
+    private var lastFieldText = ""
+    private let fieldLock = NSLock()
+
+    /// Damerau-Levenshtein distance (small words only).
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }; if y.isEmpty { return x.count }
+        var d = [[Int]](repeating: [Int](repeating: 0, count: y.count + 1), count: x.count + 1)
+        for i in 0...x.count { d[i][0] = i }; for j in 0...y.count { d[0][j] = j }
+        for i in 1...x.count { for j in 1...y.count {
+            let c = x[i-1] == y[j-1] ? 0 : 1
+            d[i][j] = min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + c)
+            if i > 1, j > 1, x[i-1] == y[j-2], x[i-2] == y[j-1] { d[i][j] = min(d[i][j], d[i-2][j-2] + 1) }
+        } }
+        return d[x.count][y.count]
+    }
+
+    /// A word he typed earlier in the same text was replaced by a close variant: (wrong, corrected, previous word).
+    static func correctionPair(old: String, new: String) -> (wrong: String, corrected: String, previous: String)? {
+        let strip = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))
+        let o = old.split(whereSeparator: { $0.isWhitespace }).map { $0.trimmingCharacters(in: strip) }.filter { !$0.isEmpty }
+        let n = new.split(whereSeparator: { $0.isWhitespace }).map { $0.trimmingCharacters(in: strip) }.filter { !$0.isEmpty }
+        var i = 0
+        while i < o.count, i < n.count, o[i].lowercased() == n[i].lowercased() { i += 1 }
+        guard i < o.count, i < n.count else { return nil }
+        var oe = o.count, ne = n.count
+        while oe > i + 1, ne > i + 1, o[oe-1].lowercased() == n[ne-1].lowercased() { oe -= 1; ne -= 1 }
+        let w = o[i], c = n[i]
+        let lw = w.lowercased(), lc = c.lowercased()
+        guard lw != lc, lw.allSatisfy({ $0.isLetter || $0 == "'" }), lc.allSatisfy({ $0.isLetter || $0 == "'" }) else { return nil }
+        let dist = editDistance(lw, lc)
+        guard dist <= (max(lw.count, lc.count) <= 4 ? 1 : 2) else { return nil }
+        return (w, c, i > 0 ? n[i-1] : "")
+    }
+
+    /// Call with the current paragraph/field text whenever a word is committed. When a word he typed earlier was
+    /// replaced by a close variant, the wrong word is unlearned (only if it was learned from his typing, count <= 3).
+    @discardableResult
+    func observeFieldText(_ text: String) -> (wrong: String, corrected: String)? {
+        fieldLock.lock(); let old = lastFieldText; lastFieldText = text; fieldLock.unlock()
+        guard !old.isEmpty, let p = Self.correctionPair(old: old, new: text) else { return nil }
+        return unlearnCorrection(wrong: p.wrong, corrected: p.corrected, previous: p.previous) ? (p.wrong, p.corrected) : nil
+    }
+    func resetFieldText() { fieldLock.lock(); lastFieldText = ""; fieldLock.unlock() }
+
+    /// Removes a mistyped word he corrected: vocab, pairs, learned n-grams and the token inside remembered sentences
+    /// (replaced by the correction). Established words (typed 4+ times) are left alone.
+    @discardableResult
+    func unlearnCorrection(wrong: String, corrected: String, previous: String) -> Bool {
+        let lw = wrong.lowercased(), lc = corrected.lowercased()
+        guard lw != lc, !lw.isEmpty, !lc.isEmpty else { return false }
+        let count: Int = queue.sync {
+            guard let db else { return -1 }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT count FROM user_vocab WHERE lower = ?;", -1, &stmt, nil) == SQLITE_OK else { return -1 }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lw, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : -1
+        }
+        guard count >= 1, count <= 3 else { return false }
+        let sentences: [(Int64, String)] = queue.sync {
+            guard let db else { return [] }
+            func run(_ sql: String, _ args: [String]) {
+                var st: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
+                for (k, a) in args.enumerated() { sqlite3_bind_text(st, Int32(k + 1), a, -1, SQLITE_TRANSIENT) }
+                sqlite3_step(st); sqlite3_finalize(st)
+            }
+            run("DELETE FROM user_vocab WHERE lower = ?;", [lw])
+            run("DELETE FROM user_pairs WHERE prev = ? OR lower = ?;", [lw, lw])
+            run("DELETE FROM ngrams WHERE (lower(word) = ? OR prev_word = ?) AND count <= 3;", [lw, lw])
+            var st: OpaquePointer?
+            var rows: [(Int64, String)] = []
+            if sqlite3_prepare_v2(db, "SELECT id, sentence FROM style_sentences WHERE instr(' ' || lower(sentence) || ' ', ?) > 0 OR instr(' ' || lower(sentence) || ' ', ?) > 0;", -1, &st, nil) == SQLITE_OK {
+                sqlite3_bind_text(st, 1, " " + lw + " ", -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(st, 2, " " + lw + ".", -1, SQLITE_TRANSIENT)
+                while sqlite3_step(st) == SQLITE_ROW { rows.append((sqlite3_column_int64(st, 0), String(cString: sqlite3_column_text(st, 1)))) }
+                sqlite3_finalize(st)
+            }
+            for (id, s) in rows {
+                let fixed = s.split(separator: " ", omittingEmptySubsequences: false).map { tok -> String in
+                    let t = String(tok)
+                    let core = t.trimmingCharacters(in: .punctuationCharacters)
+                    guard core.lowercased() == lw, let r = t.range(of: core) else { return t }
+                    return t.replacingCharacters(in: r, with: corrected)
+                }.joined(separator: " ")
+                run("UPDATE OR REPLACE style_sentences SET sentence = ? WHERE id = ?;", [fixed, String(id)])
+            }
+            return rows
+        }
+        _ = sentences
+        invalidateOwnSentenceCache()
+        storeLogger.info("unlearned a corrected word")
+        return true
+    }
+
+
+    // MARK: - Round 10: context n-grams from his own sentences (3/2/1 words of context, recency weighted)
+    private var ownSentenceCache: (at: TimeInterval, rows: [(toks: [String], disp: [String], w: Double)], pos: [String: [(Int, Int)]], bigrams: Set<String>, trigrams: Set<String>)?
+    private let ownCacheLock = NSLock()
+    func invalidateOwnSentenceCache() { ownCacheLock.lock(); ownSentenceCache = nil; ownCacheLock.unlock() }
+
+    private static func ctxTokens(_ s: String) -> [String] {
+        let strip = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))
+        return s.split(whereSeparator: { $0.isWhitespace }).map { $0.trimmingCharacters(in: strip) }.filter { !$0.isEmpty }
+    }
+
+    private func ownSentenceRows() -> (at: TimeInterval, rows: [(toks: [String], disp: [String], w: Double)], pos: [String: [(Int, Int)]], bigrams: Set<String>, trigrams: Set<String>) {
+        let now = Date().timeIntervalSince1970
+        ownCacheLock.lock()
+        if let c = ownSentenceCache, now - c.at < 20 { ownCacheLock.unlock(); return c }
+        ownCacheLock.unlock()
+        let raw: [(String, Int, Double)] = queue.sync {
+            guard let db else { return [] }
+            var st: OpaquePointer?
+            var out: [(String, Int, Double)] = []
+            guard sqlite3_prepare_v2(db, "SELECT sentence, count, last_used FROM style_sentences ORDER BY last_used DESC LIMIT 3000;", -1, &st, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(st) }
+            while sqlite3_step(st) == SQLITE_ROW {
+                guard let c = sqlite3_column_text(st, 0) else { continue }
+                out.append((String(cString: c), Int(sqlite3_column_int(st, 1)), sqlite3_column_double(st, 2)))
+            }
+            return out
+        }
+        let rows = raw.map { (s, n, t) -> (toks: [String], disp: [String], w: Double) in
+            let d = Self.ctxTokens(s)
+            let days = max(0, (now - t) / 86400)
+            return (d.map { $0.lowercased() }, d, Double(min(n, 5)) * (1 + 2 / (1 + days)))
+        }
+        var pos: [String: [(Int, Int)]] = [:]
+        var bigrams = Set<String>(), trigrams = Set<String>()
+        for (ri, r) in rows.enumerated() {
+            for (j, t) in r.toks.enumerated() {
+                pos[t, default: []].append((ri, j))
+                if j + 1 < r.toks.count { bigrams.insert(t + " " + r.toks[j + 1]) }
+                if j + 2 < r.toks.count { trigrams.insert(t + " " + r.toks[j + 1] + " " + r.toks[j + 2]) }
+            }
+        }
+        let c = (at: now, rows: rows, pos: pos, bigrams: bigrams, trigrams: trigrams)
+        ownCacheLock.lock(); ownSentenceCache = c; ownCacheLock.unlock()
+        return c
+    }
+
+    /// Next words after the typed context (complete words only), best first, with a support score:
+    /// 3-word and 2-word matches in his own sentences weigh most, then curated English continuations,
+    /// then 1-word matches. strong = backed by 2+ words of context or a curated continuation.
+    func contextNextWordsScored(_ sentence: String) -> [(word: String, score: Double, strong: Bool)] {
+        var toks = Self.ctxTokens(sentence)
+        if !sentence.isEmpty, !(sentence.last?.isWhitespace ?? true), !toks.isEmpty { toks.removeLast() }
+        guard !toks.isEmpty else { return [] }
+        let low = toks.map { $0.lowercased() }
+        var score: [String: Double] = [:], strong: Set<String> = [], disp: [String: String] = [:]
+        let cache = ownSentenceRows()
+        let rows = cache.rows
+        for n in stride(from: min(3, low.count), through: 1, by: -1) {
+            let key = Array(low.suffix(n))
+            let wN: Double = n == 3 ? 9 : (n == 2 ? 4 : 1)
+            for (ri, j) in cache.pos[key[0]] ?? [] {
+                let r = rows[ri]
+                guard j + n < r.toks.count, Array(r.toks[j..<(j + n)]) == key else { continue }
+                let nx = r.toks[j + n]
+                score[nx, default: 0] += wN * r.w
+                if n >= 2 { strong.insert(nx) }
+                if disp[nx] == nil { disp[nx] = r.disp[j + n] }
+            }
+        }
+        let curated = Self.contextualNextWords(for: low.suffix(3).joined(separator: " ")) + (Self.commonNextWordBigrams[low.last!] ?? [])
+        for (k, c) in curated.enumerated() {
+            let lc = c.lowercased()
+            score[lc, default: 0] += max(0.5, 3 - Double(k) * 0.4); strong.insert(lc)
+            if disp[lc] == nil { disp[lc] = c }
+        }
+        return score.sorted { $0.value > $1.value }.compactMap { (k, v) in
+            let d = disp[k] ?? k
+            let shown = k == "i" ? "I" : (userDisplay(k) ?? d)
+            guard isShowablePill(shown, typedPrefix: ""), !shown.contains(where: { $0.isNumber }) else { return nil }
+            return (shown, v, strong.contains(k))
+        }
+    }
+
+    /// A phrase reads naturally: every word pair is backed by his sentences, a curated continuation or a learned n-gram.
+    func phraseIsNatural(_ phrase: String) -> Bool {
+        let t = Self.ctxTokens(phrase).map { $0.lowercased() }
+        guard t.count >= 2 else { return false }
+        let cache = ownSentenceRows()
+        var curatedPair: [Bool] = []
+        for k in 0..<(t.count - 1) {
+            let a = t[k], b = t[k + 1]
+            let cur = isStrongBigram(a, b)
+            curatedPair.append(cur)
+            if cur || cache.bigrams.contains(a + " " + b) { continue }
+            return false
+        }
+        // 3+ words: every word triple must be one he has typed, or be made of two curated English pairs
+        // (stops chains like "be there is it" / "this is it was" that only work pair by pair).
+        if t.count >= 3 {
+            for k in 0..<(t.count - 2) {
+                if cache.trigrams.contains(t[k] + " " + t[k + 1] + " " + t[k + 2]) { continue }
+                if Self.extraTrigrams.contains(t[k] + " " + t[k + 1] + " " + t[k + 2]) { continue }
+                if curatedPair[k], Self.commonTwoWordNextWords[t[k] + " " + t[k + 1]]?.contains(where: { $0.lowercased() == t[k + 2] }) == true { continue }
+                return false
+            }
+        }
+        return true
+    }
+
+    static let phraseFunctionWords: Set<String> = ["the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "was", "were", "be", "been", "but", "or", "by", "as", "if", "so", "my", "your", "i", "you", "it", "that", "this", "we", "he", "she", "they", "me", "him", "her", "them", "us", "there", "here", "then", "than", "not", "do", "did", "have", "has", "had", "will", "would", "can", "could", "what", "which", "who", "when", "am"]
+    static let extraTrigrams: Set<String> = ["as soon as", "as much as", "as well as", "let me know", "thank you so", "thank you for", "see you soon", "see you later", "talk to you", "on my way", "a lot of", "in a few", "a few minutes", "at the moment", "by the way", "in the morning", "for the update", "how are you", "what do you", "do you want", "do you have", "i am going", "i will be", "i have been", "it is not", "is it possible"]
+    private func ownBigramFrequent(_ a: String, _ b: String) -> Bool {
+        queue.sync {
+            guard let db else { return false }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE prev_word = ? AND lower(word) = ?;", -1, &stmt, nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, a, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, b, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) >= 5
+        }
+    }
+
+    /// The longest leading part (2+ words) of a phrase that reads naturally, without a dangling tail word.
+    func naturalPrefix(_ phrase: String) -> String? {
+        var toks = phrase.split(separator: " ").map(String.init)
+        while toks.count >= 2 {
+            while toks.count > 2, let l = toks.last, Self.phraseTailStop.contains(l.lowercased().trimmingCharacters(in: .punctuationCharacters)) { toks.removeLast() }
+            let cand = toks.joined(separator: " ")
+            let tail = toks.last!.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            let head = toks.first!.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            // Two little words ("that you", "and I") say nothing unless he types that pair often.
+            let bothFunction = toks.count == 2 && Self.phraseFunctionWords.contains(head) && Self.phraseFunctionWords.contains(tail) && !ownBigramFrequent(head, tail)
+            if !(toks.count == 2 && Self.phraseTailStop.contains(tail) && tail != "i"), !bothFunction, phraseIsNatural(cand) { return cand }
+            toks.removeLast()
+        }
+        return nil
+    }
+
+    /// Extends a lead word with the words that most often follow it in this context (stops when support runs out).
+    func contextPhrase(context: String, lead: String, maxWords: Int = 4) -> String? {
+        var toks = [lead]
+        var s = (context.hasSuffix(" ") || context.isEmpty ? context : context + " ") + lead + " "
+        while toks.count < maxWords {
+            let used = Set(toks.map { $0.lowercased() })
+            guard let nx = contextNextWordsScored(s).first(where: { $0.strong && !used.contains($0.word.lowercased()) }) else { break }
+            toks.append(nx.word); s += nx.word + " "
+        }
+        while toks.count > 2, let l = toks.last, Self.phraseTailStop.contains(l.lowercased()) { toks.removeLast() }
+        guard toks.count >= 2 else { return nil }
+        return toks.joined(separator: " ")
+    }
+
+    // MARK: - Round 9: phrases built from the word pills ("quickly" -> "quickly as possible")
+    private static let phraseTailStop: Set<String> = ["the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "but", "or", "by", "as", "if", "so", "my", "your", "i"]
+
+    private func ngramNext(after prev: String) -> [String] {
+        queue.sync {
+            guard let db else { return [] }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT word FROM ngrams WHERE prev_word = ? AND word != '' ORDER BY count DESC LIMIT 4;", -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, prev, -1, SQLITE_TRANSIENT)
+            var out: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW { if let c = sqlite3_column_text(stmt, 0) { out.append(String(cString: c)) } }
+            return out
+        }
+    }
+
+    /// The words that followed "word" in one of his remembered sentences (up to maxExtra, ending at punctuation).
+    private func ownContinuation(after word: String, maxExtra: Int) -> [String] {
+        let lw = word.lowercased()
+        let sentences: [String] = queue.sync {
+            guard let db else { return [] }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT sentence FROM style_sentences WHERE instr(' ' || lower(sentence) || ' ', ?) > 0 ORDER BY count DESC, last_used DESC LIMIT 6;", -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, " " + lw + " ", -1, SQLITE_TRANSIENT)
+            var out: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW { if let c = sqlite3_column_text(stmt, 0) { out.append(String(cString: c)) } }
+            return out
+        }
+        let enders = CharacterSet(charactersIn: ".,!?;:")
+        for s in sentences {
+            let toks = s.split(separator: " ").map(String.init)
+            guard let i = toks.firstIndex(where: { $0.lowercased() == lw }), i < toks.count - 1 else { continue }
+            var out: [String] = []
+            for t in toks[(i + 1)...] {
+                out.append(t)
+                if t.rangeOfCharacter(from: enders, options: .backwards)?.upperBound == t.endIndex || out.count >= maxExtra { break }
+            }
+            guard let last = out.last?.trimmingCharacters(in: enders), !last.isEmpty else { continue }
+            out[out.count - 1] = last
+            return out
+        }
+        return []
+    }
+
+    /// Likely next words after a word: his own pairs, n-grams, curated continuations, then word-shape guesses.
+    func nextWordsAfter(_ word: String) -> [String] {
+        let w = word.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'")))
+        guard !w.isEmpty else { return [] }
+        var all: [String] = userWordPicks(prefix: "", previousWord: w, limit: 3)
+        all += ngramNext(after: w)
+        all += Self.contextualNextWords(for: w)
+        all += Self.commonNextWordBigrams[w] ?? []
+        all += contentWordFallback(previousWord: w) ?? []
+        var seen = Set<String>()
+        return all.map { $0.lowercased() == "i" ? "I" : $0 }
+            .filter { $0.lowercased() != w && !$0.contains(where: { $0.isNumber }) && seen.insert($0.lowercased()).inserted && isShowablePill($0, typedPrefix: "") }
+    }
+
+    private func buildPhrase(from lead: String, variant: Int, maxWords: Int) -> String? {
+        let lw = lead.lowercased()
+        var tokens = [lead]
+        let commonLead = Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500
+        if variant == 0, !commonLead {
+            let own = ownContinuation(after: lw, maxExtra: maxWords - 1)
+            if !own.isEmpty, own.allSatisfy({ isShowablePill($0, typedPrefix: "") && !$0.contains(where: { $0.isNumber }) }) { tokens += own }
+        }
+        if tokens.count == 1 {
+            var cur = lw
+            var used: Set<String> = [lw]
+            while tokens.count < 3 {
+                let cands = nextWordsAfter(cur).filter { !used.contains($0.lowercased()) }
+                guard let c = (tokens.count == 1 ? (cands.count > variant ? cands[variant] : cands.first) : cands.first) else { break }
+                tokens.append(c); used.insert(c.lowercased()); cur = c.lowercased()
+            }
+        }
+        while tokens.count > 2, let l = tokens.last, Self.phraseTailStop.contains(l.lowercased()) { tokens.removeLast() }
+        return tokens.count >= 2 ? tokens.joined(separator: " ") : nil
+    }
+
+    /// 2-4 word phrases that extend the top word pills (all complete real or learned words), his own
+    /// sentences first, then n-grams, then common continuations. Never repeats a word pill or an excluded phrase.
+    func extendWordsToPhrases(words: [String], prefix: String, exclude: [String], limit: Int = 3, maxWords: Int = 4, context: String = "") -> [String] {
+        var seen = Set<String>()
+        for e in exclude + words { seen.insert(e.lowercased().trimmingCharacters(in: .whitespaces)) }
+        let leads = words.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.contains(" ") && !$0.hasPrefix("ⓘ") && isShowablePill($0, typedPrefix: prefix) }
+            .prefix(3)
+        var out: [String] = []
+        // Context before the word being typed (drop the partial word).
+        var ctxBase = context
+        if !prefix.isEmpty, ctxBase.lowercased().hasSuffix(prefix.lowercased()) { ctxBase = String(ctxBase.dropLast(prefix.count)) }
+        for variant in 0...1 {
+            for lead in leads {
+                if out.count >= limit { return out }
+                let built = variant == 0 ? (contextPhrase(context: ctxBase, lead: lead, maxWords: maxWords) ?? buildPhrase(from: lead, variant: 0, maxWords: maxWords))
+                                         : buildPhrase(from: lead, variant: variant, maxWords: maxWords)
+                if let b = built, let p = naturalPrefix(b), seen.insert(p.lowercased()).inserted { out.append(p) }
+            }
+        }
+        // A request ("can you send me the ...") with nothing better: finish the noun politely ("details please").
+        if out.isEmpty {
+            let lc = " " + ctxBase.lowercased() + " "
+            if [" can you ", " could you ", " would you ", " please ", " send me ", " share the ", " give me "].contains(where: { lc.contains($0) }) {
+                for lead in leads.prefix(2) where !Self.phraseFunctionWords.contains(lead.lowercased()) {
+                    let p = lead + " please"
+                    if seen.insert(p.lowercased()).inserted { out.append(p) }
+                }
+            }
+        }
+        return out
+    }
+
+    func guessWords(prefix: String, previousWord: String, atStart: Bool, have: [String], count: Int = 3) -> [String] {
+        if prefix.isEmpty, !atStart, let cf = contentWordFallback(previousWord: previousWord) {
+            var seenC = Set<String>()
+            // Words he has typed after this word come before generic guesses ("zorbex" -> "cat").
+            let own = userWordPicks(prefix: "", previousWord: previousWord, limit: 3)
+            let merged = (own + cf + have).filter { seenC.insert($0.lowercased()).inserted }
+            return Array(merged.prefix(max(count, have.count)))
+        }
+        var out: [String] = []
+        var seen = Set<String>()
+        func add(_ w: String) {
+            let t = w.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, seen.insert(t.lowercased()).inserted else { return }
+            out.append(t)
+        }
+        // Mid-word: drop misspelled words and words that don't fit the typed letters, unless it's the
+        // typed text itself (unknown prefix) or the correction of a typo.
+        let lp0 = prefix.lowercased()
+        let fix0 = prefix.isEmpty ? nil : (typoCorrection(for: lp0) ?? typoCorrection(for: lp0, isPartial: true))?.lowercased()
+        have.filter { w in
+            guard !prefix.isEmpty else { return true }
+            let lw = w.lowercased()
+            if lw == lp0 { return true }
+            if let f = fix0, lw == f { return true }
+            return lw.hasPrefix(lp0) && isPresentableWord(lw)
+        }.forEach(add)
+        if let f = fix0, f != lp0, out.count < count { add(f) }
+        if out.count >= count && (prefix.isEmpty || isKnownWord(prefix) || out.contains(where: { $0.lowercased().hasPrefix(prefix.lowercased()) && $0.count > prefix.count })) { return out }
+        let prev = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if prefix.isEmpty {
+            if atStart || prev.isEmpty { Self.starterWords.forEach(add) }
+            if !prev.isEmpty {
+                Self.contextualNextWords(for: prev).forEach(add)
+                (Self.commonNextWordBigrams[prev] ?? []).forEach(add)
+                prefixMatches(prefix: "", previousWord: prev, limit: 6, includeUncensoredFallback: false).forEach(add)
+            }
+            topWords(limit: 10).forEach(add)
+            Self.fillerWords.forEach(add)
+        } else {
+            TypoCorrector.shared.topCompletions(prefix, limit: 6).forEach(add)
+            Self.commonEnglishWords.filter { $0.lowercased().hasPrefix(prefix.lowercased()) && $0.lowercased() != prefix.lowercased() }.prefix(6).forEach(add)
+            // Closest dictionary matches only when they start with the same letters ("qui" -> not "who").
+            if out.count < count { fuzzyWordMatches(for: prefix, limit: 6).filter { $0.lowercased().hasPrefix(String(prefix.lowercased().prefix(2))) }.forEach(add) }
+            if out.count < count { Self.fillerWords.forEach(add) }
+            // Only complete real words (or ones he learned) are ever shown: no typed fragment or misspelling.
+            out.removeAll { w in
+                let lw = w.lowercased()
+                if lw == prefix.lowercased() { return !(isPresentableWord(lw) && shouldEchoTypedWord(lw)) }
+                return false
+            }
+        }
+        return Array(out.prefix(max(count, have.count)))
+    }
+
+    /// True when a pill is made only of complete real words (dictionary or learned): never a typed
+    /// fragment ("qui", "th") or a misspelling ("quicly"). Digits and contractions are fine.
+    func isShowablePill(_ item: String, typedPrefix: String) -> Bool {
+        let t = item.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        let typed = typedPrefix.lowercased()
+        let tokens = t.split(separator: " ").map(String.init)
+        if tokens.count == 1 {
+            let lw = (Self.cleanToken(t) ?? t).lowercased()
+            if userVocabHas(lw) { return true }
+            if lw.contains(where: { $0.isNumber }) { return false }
+            if lw.contains("'") || lw.contains("’") { return true }
+            if !typed.isEmpty && lw == typed { return isPresentableWord(lw) && shouldEchoTypedWord(lw) }
+            return isPresentableWord(lw)
+        }
+        for tok in tokens {
+            let lw = tok.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+            if lw.isEmpty || lw.contains(where: { $0.isNumber }) || lw.contains("'") || lw.contains("’") || lw.contains("@") { continue }
+            if lw.count == 1 { if lw == "a" || lw == "i" { continue } else { return false } }
+            if userVocabHas(lw) { continue }
+            if !isPresentableWord(lw) { return false }
+        }
+        return true
+    }
+
+    /// A word fit to be shown or built on: not a typo the corrector would fix.
+    func isPresentableWord(_ word: String) -> Bool {
+        let lw = word.lowercased()
+        guard !lw.isEmpty else { return false }
+        if userVocabHas(lw) { return true }
+        return typoCorrection(for: lw) == nil && (isKnownWord(lw) || lw.count <= 2)
+    }
+
+    /// One low-confidence phrase so the phrase row is never empty: the best candidate that is at least
+    /// clean and insertable, else a phrase built from the top word and its likeliest next word, else a starter.
+    func guessPhrase(candidates: [String], sentence: String, hasTrailingSpace: Bool, prefix: String,
+                     previousWord: String, topWords: [String], maxWords: Int = 7) -> String? {
+        let atStart = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let typed = prefix.lowercased()
+        let prev = previousWord.lowercased()
+        for raw in candidates {
+            let phrase = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tokens = phrase.split(separator: " ").map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
+            guard let first = tokens.first, tokens.count <= maxWords else { continue }
+            if !atStart && tokens.count < 2 { continue }
+            if !typed.isEmpty && !first.hasPrefix(typed) { continue }
+            if !prev.isEmpty && typed.isEmpty && tokens.contains(prev) { continue }
+            let clean = tokens.allSatisfy { t in
+                let letters = t.filter { $0.isLetter }
+                return letters.isEmpty || typoCorrection(for: letters) == nil
+            }
+            if clean { return phrase }
+        }
+        if atStart { return Self.starterPhrases.first }
+        // Never build a phrase on a misspelled partial word ("quicly the"): only use a top word that is
+        // correct and completes the typed letters, else the correction of what was typed.
+        var lead = topWords.first { w in
+            let lw = w.lowercased()
+            guard isPresentableWord(lw) else { return false }
+            return typed.isEmpty || lw.hasPrefix(typed)
+        }
+        if lead == nil, !typed.isEmpty, let fix = typoCorrection(for: typed) ?? typoCorrection(for: typed, isPartial: true), fix.lowercased() != typed {
+            lead = fix
+        }
+        if lead == nil, !typed.isEmpty, typoCorrection(for: typed) == nil, isKnownWord(typed) { lead = prefix }
+        guard var lead else { return nil }
+        lead = lead.trimmingCharacters(in: .whitespaces)
+        let l = lead.lowercased()
+        if let next = (Self.contextualNextWords(for: l).first ?? Self.commonNextWordBigrams[l]?.first), next.lowercased() != l {
+            return lead + " " + next
+        }
+        return lead + " " + (Self.defaultNextWord[l] ?? "and")
+    }
+
+    /// "see you", "thank you": a curated collocation, or Chetan used this word after the previous one twice+.
+    func isStrongBigram(_ prev: String, _ word: String) -> Bool {
+        guard !prev.isEmpty else { return false }
+        if Self.commonNextWordBigrams[prev]?.contains(where: { $0.lowercased() == word }) == true { return true }
+        if Self.contextualNextWords(for: prev).contains(where: { $0.lowercased() == word }) { return true }
+        return queue.sync {
+            guard let db else { return false }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE prev_word = ? AND lower(word) = ?;", -1, &stmt, nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, prev, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, word, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) >= 2
+        }
+    }
+
+    /// Whether to offer the typed letters themselves as the first suggestion. Only for a real word
+    /// the user is likely finishing ("be", "quite"), never for fragments that happen to be in the
+    /// frequency list ("th", "wh", "hel", "pro", "bec") when a longer word is more common.
+    func shouldEchoTypedWord(_ word: String) -> Bool {
+        let lower = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty, isKnownWord(lower) else { return false }
+        let inCommonSet = Self.commonEnglishWordSet.contains(lower)
+        if lower.count <= 3 && !inCommonSet && !Self.validTwoLetterWords.contains(lower) { return false }
+        let own = TypoCorrector.shared.rank(of: lower) ?? Int.max
+        if inCommonSet || (lower.count >= 4 && own < 1500) { return true }  // "than" even though "thanks" is common
+        if let longer = TypoCorrector.shared.bestCompletionRank(lower), longer < own { return false }
+        return true
+    }
+
+    func isKnownWord(_ word: String) -> Bool {
+        let lower = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if userVocabHas(lower) { return true }
+        if Self.commonTypoCorrections[lower] != nil { return false }
+        if Self.commonEnglishWordSet.contains(lower) { return true }
+        // Real dictionary words ("quite") are known even if never typed; typos the history learned
+        // by mistake ("adn") are not.
+        if TypoCorrector.shared.isCommonWord(lower) || Self.protectedWords.contains(lower) { return true }
+        if typoCorrection(for: lower) != nil { return false }
+        return queue.sync {
+            guard let db else { return false }
+            let sql = "SELECT 1 FROM ngrams WHERE lower(word) = ? LIMIT 1;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW
+        }
+    }
+
+
+    private static let qwertyCoords: [Character: (x: Double, y: Double)] = [
+        "q": (0, 0), "w": (1, 0), "e": (2, 0), "r": (3, 0), "t": (4, 0), "y": (5, 0), "u": (6, 0), "i": (7, 0), "o": (8, 0), "p": (9, 0),
+        "a": (0.4, 1), "s": (1.4, 1), "d": (2.4, 1), "f": (3.4, 1), "g": (4.4, 1), "h": (5.4, 1), "j": (6.4, 1), "k": (7.4, 1), "l": (8.4, 1),
+        "z": (1.0, 2), "x": (2.0, 2), "c": (3.0, 2), "v": (4.0, 2), "b": (5.0, 2), "n": (6.0, 2), "m": (7.0, 2)
+    ]
+
+    func fuzzyWordMatches(for input: String, limit: Int = 3) -> [String] {
+        let target = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty else { return [] }
+
+        let userPool: [String] = queue.sync {
+            guard let db else { return [] }
+            let sql = """
+            SELECT word
+            FROM ngrams
+            GROUP BY lower(word)
+            ORDER BY SUM(count) DESC, MAX(last_used) DESC
+            LIMIT 250;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            var words: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    words.append(String(cString: cStr))
+                }
+            }
+            return words
+        }
+
+        var seen = Set<String>()
+        var rankedPool: [String] = []
+        for w in Self.commonEnglishWords + userPool {
+            if seen.insert(w.lowercased()).inserted {
+                rankedPool.append(w)
+            }
+        }
+
+        let targetChars = Array(target)
+        let scored: [(word: String, score: Double)] = rankedPool.enumerated().compactMap { idx, candidate in
+            let lower = candidate.lowercased()
+            guard lower != target else { return nil }
+            let dist = Self.qwertyEditDistance(targetChars, Array(lower))
+            let prefixBonus = lower.hasPrefix(target) ? -0.9 : (lower.first == target.first ? -0.2 : 0.0)
+            let subseqBonus = Self.isSubsequence(targetChars, Array(lower)) ? -0.25 : 0.0
+            let freqPenalty = Double(idx) * 0.0025
+            return (candidate, dist + prefixBonus + subseqBonus + freqPenalty)
+        }
+        return scored
+            .sorted { $0.score < $1.score }
+            .prefix(limit)
+            .map(\.word)
+    }
+
+    private static func isSubsequence(_ sub: [Character], _ full: [Character]) -> Bool {
+        guard sub.count <= full.count else { return false }
+        var i = 0
+        for ch in full {
+            if i < sub.count && sub[i] == ch { i += 1 }
+        }
+        return i == sub.count
+    }
+
+    private static func qwertyEditDistance(_ a: [Character], _ b: [Character]) -> Double {
+        if a.isEmpty { return Double(b.count) }
+        if b.isEmpty { return Double(a.count) }
+        var dp = Array(repeating: Array(repeating: 0.0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { dp[i][0] = Double(i) }
+        for j in 0...b.count { dp[0][j] = Double(j) }
+        for i in 1...a.count {
+            for j in 1...b.count {
+                if a[i - 1] == b[j - 1] {
+                    dp[i][j] = dp[i - 1][j - 1]
+                } else {
+                    let subCost: Double
+                    if let c1 = qwertyCoords[a[i - 1]], let c2 = qwertyCoords[b[j - 1]] {
+                        let d = hypot(c1.x - c2.x, c1.y - c2.y)
+                        subCost = d <= 1.5 ? 0.45 : 1.0
+                    } else {
+                        subCost = 1.0
+                    }
+                    let delCost = (i >= 2 && a[i - 1] == a[i - 2]) ? 0.35 : 1.0
+                    let insCost = (j >= 2 && b[j - 1] == b[j - 2]) ? 0.35 : 1.0
+                    var best = min(dp[i - 1][j - 1] + subCost, dp[i - 1][j] + delCost, dp[i][j - 1] + insCost)
+                    if i >= 2 && j >= 2 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                        best = min(best, dp[i - 2][j - 2] + 0.55)
+                    }
+                    dp[i][j] = best
+                }
+            }
+        }
+        return dp[a.count][b.count]
+    }
+
+    func swipeMatches(keys: String, limit: Int = 8) -> [String] {
+        let trace = Array(keys.lowercased().filter { $0.isLetter })
+        guard trace.count >= 2, let firstKey = trace.first, let lastKey = trace.last else { return [] }
+
+        let userPool: [String] = queue.sync {
+            guard let db else { return [] }
+            let sql = """
+            SELECT word
+            FROM ngrams
+            GROUP BY lower(word)
+            ORDER BY SUM(count) DESC, MAX(last_used) DESC
+            LIMIT 250;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            var words: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    words.append(String(cString: cStr))
+                }
+            }
+            return words
+        }
+
+        var seen = Set<String>()
+        var pool: [String] = []
+        for w in Self.commonEnglishWords + userPool {
+            if w.count >= 2 && seen.insert(w.lowercased()).inserted {
+                pool.append(w)
+            }
+        }
+
+        func keyDistance(_ a: Character, _ b: Character) -> Double {
+            if a == b { return 0 }
+            guard let c1 = Self.qwertyCoords[a], let c2 = Self.qwertyCoords[b] else { return 9.0 }
+            return hypot(c1.x - c2.x, c1.y - c2.y)
+        }
+
+        for (startChar, bucket) in Self.uncensoredByFirstChar where keyDistance(firstKey, startChar) <= 1.5 {
+            for w in bucket where seen.insert(w).inserted {
+                pool.append(w)
+            }
+        }
+
+        var scored: [(word: String, score: Double)] = []
+        for (idx, candidate) in pool.enumerated() {
+            let chars = Array(candidate.lowercased().filter { $0.isLetter })
+            guard chars.count >= 2, let cFirst = chars.first, let cLast = chars.last else { continue }
+
+            let dFirst = keyDistance(firstKey, cFirst)
+            let dLast = keyDistance(lastKey, cLast)
+            guard dFirst <= 1.5 && dLast <= 1.5 else { continue }
+
+            // Deduplicate consecutive identical letters in candidate (e.g. "hello" -> "helo")
+            var compact: [Character] = []
+            for ch in chars {
+                if compact.last != ch { compact.append(ch) }
+            }
+
+            // Subsequence match through the swiped trace
+            var tIdx = 0
+            var totalStepCost = 0.0
+            var matchedAll = true
+            for ch in compact {
+                var found = false
+                while tIdx < trace.count {
+                    let d = keyDistance(trace[tIdx], ch)
+                    tIdx += 1
+                    if d <= 1.35 {
+                        totalStepCost += d
+                        found = true
+                        break
+                    }
+                }
+                if !found {
+                    matchedAll = false
+                    break
+                }
+            }
+            guard matchedAll else { continue }
+
+            let lengthPenalty = abs(Double(compact.count) - Double(trace.count)) * 0.25
+            let freqPenalty = Double(idx) * 0.004
+            let score = dFirst * 1.4 + dLast * 1.4 + totalStepCost + lengthPenalty + freqPenalty
+            scored.append((candidate, score))
+        }
+
+        return scored
+            .sorted { $0.score < $1.score }
+            .prefix(limit)
+            .map(\.word)
+    }
+
+    private static let uncensoredDictionary: [String] = {
+        let candidateBundles = [Bundle.main, Bundle(for: PersonalHistoryStore.self)]
+        for bundle in candidateBundles {
+            if let url = bundle.url(forResource: "uncensored_words", withExtension: "zlib"),
+               let compressed = try? Data(contentsOf: url),
+               let decompressed = try? (compressed as NSData).decompressed(using: .zlib) as Data {
+                let text = String(decoding: decompressed, as: UTF8.self)
+                let words = text.split(separator: "\n").map(String.init)
+                if !words.isEmpty { return words }
+            }
+        }
+        #if os(macOS)
+        if let raw = try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8) {
+            let extra = [
+                "fuck", "fucking", "fucked", "fucker", "shit", "shitting", "bullshit", "asshole",
+                "blowjob", "handjob", "masturbate", "masturbating", "masturbated", "masturbates",
+                "masturbation", "masturbator", "orgasm", "orgasms", "cum", "cumming", "cumshot",
+                "horny", "porn", "porno", "boobs", "tits", "titties", "bdsm", "viagra", "cialis",
+                "milf", "nsfw", "wtf", "lmao", "stfu", "vibrator", "buttplug"
+            ]
+            let dictSet = Set(
+                raw.split(separator: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .filter { $0.count >= 3 && $0.count <= 16 && $0.allSatisfy(\.isLetter) }
+            ).union(extra)
+            return dictSet.sorted()
+        }
+        #endif
+        return []
+    }()
+
+    private static let uncensoredByFirstChar: [Character: [String]] = {
+        var map: [Character: [String]] = [:]
+        for w in uncensoredDictionary {
+            if let first = w.first {
+                map[first, default: []].append(w)
+            }
+        }
+        return map
+    }()
+
+    static func uncensoredPrefixMatches(prefix: String, limit: Int) -> [String] {
+        let lower = prefix.lowercased()
+        let dict = uncensoredDictionary
+        guard !lower.isEmpty, !dict.isEmpty else { return [] }
+
+        var lo = 0
+        var hi = dict.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if dict[mid] < lower {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+
+        var matches: [String] = []
+        var idx = lo
+        while idx < dict.count && dict[idx].hasPrefix(lower) {
+            if dict[idx] != lower {
+                matches.append(dict[idx])
+                if matches.count >= limit { break }
+            }
+            idx += 1
+        }
+        return matches
+    }
+}
+
+
+// MARK: - General typo correction
+
+/// Frequency-ranked English dictionary (Resources/en_words_freq.txt, most common word first,
+/// ~44k words) searched with a weighted Damerau-Levenshtein distance. Used for autocorrect on
+/// commit and for typo-aware predictions. The hand-written typo map stays as an override.
+final class TypoCorrector: @unchecked Sendable {
+    static let shared = TypoCorrector()
+
+    struct Candidate {
+        let word: String
+        let distance: Double
+        let rank: Int
+        let score: Double
+    }
+
+    private let wordStrings: [String]
+    private let wordBytes: [[UInt8]]
+    private let masks: [UInt32]
+    private let rankByWord: [String: Int]
+    private let indicesByLength: [[Int]]
+    private let sortedWords: [String]
+    /// Capitalised entries in the list are names (Danny, London): valid words, never correction targets.
+    private let targetable: [Bool]
+
+    init(wordList: [String]? = nil) {
+        let list = wordList ?? TypoCorrector.loadWordList()
+        var strings: [String] = []
+        var ranks: [String: Int] = [:]
+        var canTarget: [Bool] = []
+        strings.reserveCapacity(list.count)
+        for raw in list {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let w = trimmed.lowercased()
+            guard !w.isEmpty, w.utf8.count < 32, ranks[w] == nil,
+                  w.utf8.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
+            ranks[w] = strings.count
+            strings.append(w)
+            canTarget.append(trimmed.first?.isUppercase != true)
+        }
+        targetable = canTarget
+        wordStrings = strings
+        rankByWord = ranks
+        wordBytes = strings.map { Array($0.utf8) }
+        masks = wordBytes.map { TypoCorrector.letterMask($0) }
+        var byLength = Array(repeating: [Int](), count: 33)
+        for (i, b) in wordBytes.enumerated() { byLength[b.count].append(i) }
+        indicesByLength = byLength
+        sortedWords = strings.sorted()
+    }
+
+    var isLoaded: Bool { !wordStrings.isEmpty }
+    var wordCount: Int { wordStrings.count }
+
+    static func loadWordList() -> [String] {
+        var urls: [URL] = []
+        for bundle in [Bundle.main, Bundle(for: TypoCorrector.self)] {
+            if let url = bundle.url(forResource: "en_words_freq", withExtension: "txt") { urls.append(url) }
+        }
+        if let dir = ProcessInfo.processInfo.environment["AIKEYBOARD_RESOURCES_DIR"] {
+            urls.append(URL(fileURLWithPath: dir).appendingPathComponent("en_words_freq.txt"))
+        }
+        for url in urls {
+            if let text = try? String(contentsOf: url, encoding: .utf8) {
+                let list = text.split(whereSeparator: \.isNewline).map(String.init)
+                if !list.isEmpty { return list }
+            }
+        }
+        return []
+    }
+
+    func rank(of word: String) -> Int? { rankByWord[word.lowercased()] }
+    func contains(_ word: String) -> Bool { rankByWord[word.lowercased()] != nil }
+    /// A lowercase (non-name) dictionary word among the maxRank most frequent ones.
+    func isCommonWord(_ word: String, maxRank: Int = 20000) -> Bool {
+        guard let r = rankByWord[word.lowercased()] else { return false }
+        return r < maxRank && targetable[r]
+    }
+
+    /// Most frequent dictionary words that start with prefix (the guess when nothing else fits).
+    func topCompletions(_ prefix: String, limit: Int = 6) -> [String] {
+        let p = prefix.lowercased()
+        guard !p.isEmpty else { return [] }
+        var lo = 0
+        var hi = sortedWords.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sortedWords[mid] < p { lo = mid + 1 } else { hi = mid }
+        }
+        var found: [(Int, String)] = []
+        var idx = lo
+        while idx < sortedWords.count && sortedWords[idx].hasPrefix(p) {
+            let w = sortedWords[idx]
+            if w != p, let r = rankByWord[w], r < targetable.count, targetable[r] { found.append((r, w)) }
+            idx += 1
+        }
+        return found.sorted { $0.0 < $1.0 }.prefix(limit).map { $0.1 }
+    }
+
+    /// Best (lowest) frequency rank among longer words that start with prefix, or nil if none.
+    func bestCompletionRank(_ prefix: String) -> Int? {
+        let p = prefix.lowercased()
+        guard !p.isEmpty else { return nil }
+        var lo = 0
+        var hi = sortedWords.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sortedWords[mid] < p { lo = mid + 1 } else { hi = mid }
+        }
+        var best: Int?
+        var idx = lo
+        while idx < sortedWords.count, sortedWords[idx].hasPrefix(p) {
+            if sortedWords[idx] != p, let r = rankByWord[sortedWords[idx]] { best = min(best ?? r, r) }
+            idx += 1
+        }
+        return best
+    }
+
+    /// True when some longer dictionary word starts with prefix (so it may still be typed out).
+    func isPrefixOfLongerWord(_ prefix: String) -> Bool {
+        let p = prefix.lowercased()
+        guard !p.isEmpty else { return false }
+        var lo = 0
+        var hi = sortedWords.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sortedWords[mid] < p { lo = mid + 1 } else { hi = mid }
+        }
+        var idx = lo
+        while idx < sortedWords.count, sortedWords[idx].hasPrefix(p) {
+            if sortedWords[idx] != p { return true }
+            idx += 1
+        }
+        return false
+    }
+
+    func candidates(for raw: String, limit: Int = 5) -> [Candidate] {
+        let a = Array(raw.lowercased().utf8)
+        guard a.count >= 2, a.count < 30, a.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { return [] }
+        let maxCost: Double = a.count <= 4 ? 1.0 : 2.0
+        let maxBits = a.count <= 4 ? 2 : 4
+        let aMask = Self.letterMask(a)
+        var found: [Candidate] = []
+        let lo = max(1, a.count - 2)
+        let hi = min(32, a.count + 2)
+        for length in lo...hi {
+            for idx in indicesByLength[length] {
+                if !targetable[idx] || (aMask ^ masks[idx]).nonzeroBitCount > maxBits { continue }
+                let b = wordBytes[idx]
+                if b == a { continue }
+                let d = Self.weightedDistance(a, b)
+                guard d <= maxCost else { continue }
+                found.append(Candidate(word: wordStrings[idx], distance: d, rank: idx,
+                                       score: d + 0.12 * log(Double(idx) + 1)))
+            }
+        }
+        found.sort { $0.score < $1.score }
+        return Array(found.prefix(limit))
+    }
+
+    /// Best correction and whether it is safe to apply automatically (clear winner, close match).
+    func bestCorrection(for raw: String) -> (word: String, confident: Bool, distance: Double, rank: Int, margin: Double)? {
+        let found = candidates(for: raw, limit: 3)
+        guard let best = found.first else { return nil }
+        let length = raw.count
+        let margin = found.count > 1 ? found[1].score - best.score : 1.0
+        var confident = margin >= 0.2
+        if length <= 3 {
+            confident = confident && best.distance <= 0.6 && best.rank < 3000
+        }
+        if best.rank > 20000 && best.distance > 0.6 { confident = false }
+        return (best.word, confident, best.distance, best.rank, margin)
+    }
+
+    private static func letterMask(_ bytes: [UInt8]) -> UInt32 {
+        var m: UInt32 = 0
+        for c in bytes where c >= 97 && c <= 122 { m |= 1 << UInt32(c - 97) }
+        return m
+    }
+
+    private static let keyCoords: [UInt8: (Double, Double)] = {
+        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        let offsets: [Double] = [0, 0.4, 1.0]
+        var map: [UInt8: (Double, Double)] = [:]
+        for (r, row) in rows.enumerated() {
+            for (i, ch) in row.utf8.enumerated() { map[ch] = (Double(i) + offsets[r], Double(r)) }
+        }
+        return map
+    }()
+
+    private static func substitutionCost(_ x: UInt8, _ y: UInt8) -> Double {
+        if let c1 = keyCoords[x], let c2 = keyCoords[y], hypot(c1.0 - c2.0, c1.1 - c2.1) <= 1.25 { return 0.7 }
+        return 1.0
+    }
+
+    /// Weighted optimal-string-alignment distance. Cheap edits: swapped neighbours (0.6), a letter
+    /// moved two places (0.9), doubled-letter slips (0.5), neighbouring-key substitutions (0.7).
+    /// Changing the first letter costs an extra 0.3 because people rarely mistype it.
+    static func weightedDistance(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        let n = a.count
+        let m = b.count
+        if n == 0 { return Double(m) }
+        if m == 0 { return Double(n) }
+        let w = m + 1
+        var dp = [Double](repeating: 0, count: (n + 1) * w)
+        for i in 0...n { dp[i * w] = Double(i) }
+        for j in 0...m { dp[j] = Double(j) }
+        for i in 1...n {
+            for j in 1...m {
+                var best = dp[(i - 1) * w + j - 1] + (a[i - 1] == b[j - 1] ? 0 : substitutionCost(a[i - 1], b[j - 1]))
+                let del = (i >= 2 && a[i - 1] == a[i - 2]) ? 0.5 : 1.0
+                let ins = (j >= 2 && b[j - 1] == b[j - 2]) ? 0.5 : 1.0
+                best = min(best, dp[(i - 1) * w + j] + del, dp[i * w + j - 1] + ins)
+                if i >= 2, j >= 2, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1], a[i - 1] != a[i - 2] {
+                    best = min(best, dp[(i - 2) * w + j - 2] + 0.6)
+                }
+                if i >= 3, j >= 3 {
+                    let x = a[i - 3], y = a[i - 2], z = a[i - 1]
+                    let movedRight = b[j - 3] == y && b[j - 2] == z && b[j - 1] == x
+                    let movedLeft = b[j - 3] == z && b[j - 2] == x && b[j - 1] == y
+                    if (movedRight || movedLeft) && !(x == y && y == z) {
+                        best = min(best, dp[(i - 3) * w + j - 3] + 0.9)
+                    }
+                }
+                dp[i * w + j] = best
+            }
+        }
+        var result = dp[n * w + m]
+        if a[0] != b[0] && !(n >= 2 && m >= 2 && a[0] == b[1] && a[1] == b[0]) {
+            result += 0.3
+        }
+        return result
+    }
+}
