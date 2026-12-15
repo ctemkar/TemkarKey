@@ -2140,6 +2140,18 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return s.split(whereSeparator: { $0.isWhitespace }).map { $0.trimmingCharacters(in: strip) }.filter { !$0.isEmpty }
     }
 
+    /// Tokens with a flag that the token ended a clause ("delay," / "now."): n-grams must not run across it.
+    private static func ctxTokensMarked(_ s: String) -> [(tok: String, brk: Bool)] {
+        let strip = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))
+        let enders = CharacterSet(charactersIn: ".,!?;:")
+        return s.split(whereSeparator: { $0.isWhitespace }).compactMap { raw in
+            let t = raw.trimmingCharacters(in: strip)
+            guard !t.isEmpty else { return nil }
+            let brk = raw.unicodeScalars.last.map { enders.contains($0) || $0 == "\u{2026}" } ?? false
+            return (t, brk)
+        }
+    }
+
     private func ownSentenceRows() -> (at: TimeInterval, rows: [(toks: [String], disp: [String], w: Double)], pos: [String: [(Int, Int)]], bigrams: Set<String>, trigrams: Set<String>) {
         let now = Date().timeIntervalSince1970
         ownCacheLock.lock()
@@ -2158,9 +2170,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
             return out
         }
         let rows = raw.map { (s, n, t) -> (toks: [String], disp: [String], w: Double) in
-            let d = Self.ctxTokens(s)
+            var low: [String] = [], d: [String] = []
+            for (tok, brk) in Self.ctxTokensMarked(s) {
+                low.append(tok.lowercased()); d.append(tok)
+                if brk { low.append("|"); d.append("|") }   // clause boundary marker: no n-gram spans it
+            }
             let days = max(0, (now - t) / 86400)
-            return (d.map { $0.lowercased() }, d, Double(min(n, 5)) * (1 + 2 / (1 + days)))
+            return (low, d, Double(min(n, 5)) * (1 + 2 / (1 + days)))
         }
         var pos: [String: [(Int, Int)]] = [:]
         var bigrams = Set<String>(), trigrams = Set<String>()
@@ -2180,8 +2196,11 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// 3-word and 2-word matches in his own sentences weigh most, then curated English continuations,
     /// then 1-word matches. strong = backed by 2+ words of context or a curated continuation.
     func contextNextWordsScored(_ sentence: String) -> [(word: String, score: Double, strong: Bool)] {
-        var toks = Self.ctxTokens(sentence)
-        if !sentence.isEmpty, !(sentence.last?.isWhitespace ?? true), !toks.isEmpty { toks.removeLast() }
+        var marked = Self.ctxTokensMarked(sentence)
+        if !sentence.isEmpty, !(sentence.last?.isWhitespace ?? true), !marked.isEmpty { marked.removeLast() }
+        // Only the current clause counts as context ("Sorry for the delay, " starts afresh after the comma).
+        if let lastBrk = marked.lastIndex(where: { $0.brk }) { marked = Array(marked[(lastBrk + 1)...]) }
+        let toks = marked.map { $0.tok }
         guard !toks.isEmpty else { return [] }
         let low = toks.map { $0.lowercased() }
         var score: [String: Double] = [:], strong: Set<String> = [], disp: [String: String] = [:]
@@ -2194,6 +2213,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 let r = rows[ri]
                 guard j + n < r.toks.count, Array(r.toks[j..<(j + n)]) == key else { continue }
                 let nx = r.toks[j + n]
+                if nx == "|" { continue }
                 score[nx, default: 0] += wN * r.w
                 if n >= 2 { strong.insert(nx) }
                 if disp[nx] == nil { disp[nx] = r.disp[j + n] }
@@ -2237,6 +2257,50 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
         }
         return true
+    }
+
+    /// The phrase must join the text before the cursor naturally: the trigram (two words before + the phrase's first word)
+    /// is one he has typed or a curated pair, or (one word of context) the pair is known. Stops "for the same time",
+    /// "call you are typing ..." that are fine inside their own sentence but not after this context.
+    func junctionNatural(context: String, phrase: String) -> Bool {
+        var marked = Self.ctxTokensMarked(context)
+        if !context.isEmpty, !(context.last?.isWhitespace ?? true), !marked.isEmpty { marked.removeLast() }
+        if let b = marked.lastIndex(where: { $0.brk }) { marked = Array(marked[(b + 1)...]) }
+        let c = marked.map { $0.tok.lowercased() }
+        let p = Self.ctxTokens(phrase).map { $0.lowercased() }
+        guard let p0 = p.first, let c1 = c.last else { return true }
+        let cache = ownSentenceRows()
+        // (last context word + first two phrase words) must be a known trigram too: "for the update", not "for the same time".
+        if p.count >= 2 {
+            let p1 = p[1]
+            let t3 = c1 + " " + p0 + " " + p1
+            let okT3 = cache.trigrams.contains(t3) || Self.extraTrigrams.contains(t3)
+                || Self.commonTwoWordNextWords[c1 + " " + p0]?.contains(where: { $0.lowercased() == p1 }) == true
+            if !okT3 { return false }
+        }
+        if c.count >= 2 {
+            let c2 = c[c.count - 2]
+            let tri = c2 + " " + c1 + " " + p0
+            if cache.trigrams.contains(tri) || Self.extraTrigrams.contains(tri) { return true }
+            if Self.commonTwoWordNextWords[c2 + " " + c1]?.contains(where: { $0.lowercased() == p0 }) == true { return true }
+            return false
+        }
+        return cache.bigrams.contains(c1 + " " + p0) || isStrongBigram(c1, p0)
+    }
+
+    /// The typed letters are already a word ("i", "no", "to") but the word before them only works with a longer one
+    /// ("the code i" -> "is"): move that longer candidate in front of the echo.
+    func preferExtensionOverEcho(_ words: [String], prefix: String, previousWord: String) -> [String] {
+        let lp = prefix.lowercased()
+        let prev = previousWord.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'")))
+        guard !lp.isEmpty, !prev.isEmpty, words.count >= 2 else { return words }
+        let cache = ownSentenceRows()
+        func fits(_ w: String) -> Bool { cache.bigrams.contains(prev + " " + w.lowercased()) || isStrongBigram(prev, w.lowercased()) }
+        // Stable partition of the top four: words that follow his previous word (his own pairs / curated pairs) first.
+        let head = Array(words.prefix(4)), tail = Array(words.dropFirst(4))
+        let good = head.filter { $0.lowercased().hasPrefix(lp) && fits($0) }
+        guard !good.isEmpty else { return words }
+        return good + head.filter { w in !good.contains(where: { $0 == w }) } + tail
     }
 
     static let phraseFunctionWords: Set<String> = ["the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "was", "were", "be", "been", "but", "or", "by", "as", "if", "so", "my", "your", "i", "you", "it", "that", "this", "we", "he", "she", "they", "me", "him", "her", "them", "us", "there", "here", "then", "than", "not", "do", "did", "have", "has", "had", "will", "would", "can", "could", "what", "which", "who", "when", "am"]
@@ -2375,12 +2439,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
         // Context before the word being typed (drop the partial word).
         var ctxBase = context
         if !prefix.isEmpty, ctxBase.lowercased().hasSuffix(prefix.lowercased()) { ctxBase = String(ctxBase.dropLast(prefix.count)) }
+        let junctionCtx = (ctxBase.isEmpty || ctxBase.hasSuffix(" ")) ? ctxBase : ctxBase + " "
         for variant in 0...1 {
             for lead in leads {
                 if out.count >= limit { return out }
                 let built = variant == 0 ? (contextPhrase(context: ctxBase, lead: lead, maxWords: maxWords) ?? buildPhrase(from: lead, variant: 0, maxWords: maxWords))
                                          : buildPhrase(from: lead, variant: variant, maxWords: maxWords)
-                if let b = built, let p = naturalPrefix(b), seen.insert(p.lowercased()).inserted { out.append(p) }
+                if let b = built, let p = naturalPrefix(b), junctionNatural(context: junctionCtx, phrase: p), seen.insert(p.lowercased()).inserted { out.append(p) }
             }
         }
         // A request ("can you send me the ...") with nothing better: finish the noun politely ("details please").

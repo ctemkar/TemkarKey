@@ -79,3 +79,9 @@ Debug logs: Android/iOS no longer log suggestion contents (counts only). Android
 - iOS sim e2e (stamp 1754 code, harness hardened): 40 PASS, 0 FAIL. Cause of earlier MISSING KEY: simulator dropped the keyboard after Return (UIKit "Keyboard queue task timeout"), harness-only; KBTests now has ensureKeyboard() re-tap/relaunch.
 - Mac e2e 1915: PASS fails=0 (installed). Cause of NODUMP: single 4 s read; pills() now polls 12 s, dump also written to Application Support/candidates_e2e.json.
 - Still showing: "the delay checking now", "me know if you" -> next round.
+
+## R12b (21:20 Asia/Saigon) odd phrases + word ranking, build 202612152044
+- Bench (~/emu_test/bench, with en_words_freq): before word-top1 54.3% / top3 71.0% / keys-saved 58.8% -> after 54.7% / 71.3% / 58.7%.
+- Odd phrases: n-grams no longer run across clause punctuation ("Sorry for the delay, checking now" no longer feeds "the delay checking now"); a phrase must join the typed text naturally (junctionNatural: "for the same time", "call you ... me know if you" dropped).
+- Echo/extension ranking: typed letters that are already a word ("i","no") yield to the longer word his previous word needs ("the code i" -> "is").
+- iOS sim e2e (2044): 40 PASS, 0 FAIL. iPhone install pending (device unreachable/locked at 21:15; installer waiting). Mac candidate 2044 staged; watcher waits for unlocked + idle.

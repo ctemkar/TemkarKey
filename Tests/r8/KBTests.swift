@@ -301,7 +301,7 @@ import XCTest
       for t in ["I will call you ", "Thank you so much for "] {
         clear(); typeStr(t); usleep(2_500_000); r = rows()
         let ph = r.phrases.filter { !$0.hasPrefix("ⓘ") }
-        let odd = ph.filter { ["that you", "and the", "and i", "i live in a lot"].contains($0.lowercased()) }
+        let odd = ph.filter { ["that you", "and the", "and i", "i live in a lot", "the delay checking now", "me know if you", "the same time", "same time"].contains($0.lowercased()) }
         let lastW = t.split(separator: " ").last.map { $0.lowercased() } ?? ""
         check("r10-context-\(t)", r.words.count >= 3 && !ph.isEmpty && odd.isEmpty && !r.words.map { $0.lowercased() }.contains(lastW), "words=\(r.words) phrases=\(r.phrases)")
         shot("r10_ctx_" + t.replacingOccurrences(of: " ", with: "_"))

@@ -127,7 +127,7 @@ import sys
 b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]; s=sys.argv[2]
 words=[p for p in pills if ' ' not in p]; phrases=[p for p in pills if ' ' in p and not p.startswith('ⓘ')]
 low=[p.lower() for p in pills]; last=s.split()[-1].lower()
-odd=[p for p in phrases if p.lower() in ('that you','and the','and i','i live in a lot')]
+odd=[p for p in phrases if p.lower() in ('that you','and the','and i','i live in a lot','the delay checking now','me know if you','the same time','same time')]
 ok=len(pills)>=5 and len(words)>=3 and len(phrases)>=1 and len(low)==len(set(low)) and last not in [w.lower() for w in words] and not odd
 print(("PASS" if ok else "FAIL")+" r10-context-bar ["+s+"] :: words="+str(words)+" phrases="+str(phrases))
 PY

@@ -268,11 +268,15 @@ final class PredictorEngine: @unchecked Sendable {
             let guessPrev = prefix.isEmpty ? prevTokenForPhrases : (ctxSentence.split(separator: " ").dropLast().last.map(String.init) ?? "")
             let lpx = prefix.lowercased()
             // No words shorter than what he already typed that don't continue it ("be" for "beca").
-            let wordPills = self.store.guessWords(prefix: prefix, previousWord: guessPrev, atStart: atStartNow, have: Array(wordMatches.prefix(6)), count: 6)
+            let wordPills0 = self.store.guessWords(prefix: prefix, previousWord: guessPrev, atStart: atStartNow, have: Array(wordMatches.prefix(6)), count: 6)
                 .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count }
+            let wordPills = self.store.preferExtensionOverEcho(wordPills0, prefix: prefix, previousWord: guessPrev)
             // Round 9: phrases built from the top word pills (his own sentences stay first).
             let recalledNow = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
-            rawSentenceMatches = rawSentenceMatches.filter { self.store.phraseIsNatural($0) }
+            do {
+                let jctx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
+                rawSentenceMatches = rawSentenceMatches.filter { self.store.phraseIsNatural($0) && self.store.junctionNatural(context: jctx, phrase: $0) }
+            }
             let extPhrases = self.store.extendWordsToPhrases(words: Array(wordPills.prefix(3)), prefix: prefix,
                                                              exclude: rawSentenceMatches + recalledNow, limit: 3, context: ctxSentence)
             if rawSentenceMatches.isEmpty, extPhrases.isEmpty,
