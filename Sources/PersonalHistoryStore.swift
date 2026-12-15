@@ -1143,6 +1143,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "me the": ["details", "link", "file", "address", "report"],
         "so much": ["for"],
         "by the": ["way"],
+        "based on": ["what", "the", "your", "my", "this"],
         "and it": ["worked", "is", "was", "will"],
         "it worked": ["well", "perfectly", "fine"],
         "you are": ["welcome", "going", "doing", "right", "free"],
@@ -1918,7 +1919,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         if prevLower.isEmpty, display == tok, tok.first?.isUppercase == true, tok.dropFirst().allSatisfy({ !$0.isUppercase }), lower != "i", !lower.hasPrefix("i'"),
            let existing = userDisplay(lower) { display = existing }
         let now = Date().timeIntervalSince1970
-        let disp = display
+        let disp = Self.unshout(display)
         queue.async { [weak self] in
             guard let self, let db = self.db else { return }
             var stmt: OpaquePointer?
@@ -1943,6 +1944,23 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
     }
 
+    /// 1.3: a word that is not in the dictionary, that he typed fewer than 3 times, and that is a confident typo of a real word.
+    func isLearnedSlip(_ word: String) -> Bool {
+        let l = word.lowercased()
+        guard l.count >= 4, l.allSatisfy({ $0.isASCII && $0.isLetter }), TypoCorrector.shared.rank(of: l) == nil,
+              Self.protectedWords.contains(l) == false else { return false }
+        guard let b = TypoCorrector.shared.bestCorrection(for: l), b.confident, b.word != l else { return false }
+        let n: Int = queue.sync {
+            guard let db else { return 0 }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT count FROM user_vocab WHERE lower = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, l, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+        return n < 3 && userWordCount(l) < 3
+    }
+
     func userVocabHas(_ lower: String) -> Bool {
         queue.sync {
             guard let db else { return false }
@@ -1955,6 +1973,56 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     /// Exact casing of a word he has typed (nil if never typed).
+    /// 1.3: "YOU" typed in caps once is not his casing for a common word.
+    /// 1.3: after a form of "be", the -ing verb to offer ("are cont" -> "continuing"), or nil when one is already in the top 3.
+    static func ingPick(words: [String], prefix: String, previousWord: String?) -> String? {
+        guard let pw = previousWord?.lowercased(), beForms.contains(pw), prefix.count >= 3,
+              !words.prefix(3).contains(where: { $0.lowercased().hasSuffix("ing") }) else { return nil }
+        let lp = prefix.lowercased()
+        func ingForm(_ w: String) -> String? {
+            let l = w.lowercased(); guard l.count >= 3, !l.hasSuffix("ing") else { return nil }
+            var cands = [l + "ing"]
+            if l.hasSuffix("e"), !l.hasSuffix("ee") { cands.insert(String(l.dropLast()) + "ing", at: 0) }
+            if let last = l.last, !"aeiouwxy".contains(last) { cands.append(l + String(last) + "ing") }
+            return cands.first { $0.hasPrefix(lp) && TypoCorrector.shared.rank(of: $0) != nil }
+        }
+        return words.prefix(8).lazy.compactMap { ingForm($0) }.first
+            ?? TypoCorrector.shared.topCompletions(lp, limit: 40).first(where: { $0.hasSuffix("ing") && $0.count >= lp.count + 3 })
+    }
+
+    /// 1.3: singular vs plural from the nearest determiner ("the full sentence", "every 5 minutes", "these choices").
+    static func numberAgree(_ words: [String], context: String, prefix: String) -> [String] {
+        guard words.count >= 2, !prefix.isEmpty else { return words }
+        let lw = words.prefix(3).map { $0.lowercased() }
+        func pairIdx() -> Int? {
+            for i in 1..<lw.count { let a = lw[0], b = lw[i]; if min(a.count, b.count) < 3 { continue }; if b == a + "s" || a == b + "s" || b == a + "es" || a == b + "es" { return i } }
+            return nil
+        }
+        guard let j = pairIdx() else { return words }
+        var toks = ctxTokens(context).map { $0.lowercased() }
+        if !(context.last?.isWhitespace ?? true), !toks.isEmpty { toks.removeLast() }
+        let sing: Set<String> = ["a", "an", "this", "each", "every", "one", "another", "single"]   // not "the" (his "the tests", "the words")
+        let plur: Set<String> = ["these", "those", "many", "several", "few", "both", "all", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "multiple", "various", "more", "most", "other", "some"]
+        var want: Bool? = nil   // true = plural
+        for t in toks.reversed().prefix(3) {
+            if t.allSatisfy({ $0.isNumber }) { want = t != "1"; break }
+            if plur.contains(t) { want = true; break }
+            if sing.contains(t) { want = false; break }
+        }
+        guard let plural = want else { return words }
+        let firstIsPlural = lw[0].count > lw[j].count
+        if firstIsPlural == plural { return words }
+        var w = words; w.swapAt(0, j); return w
+    }
+
+    static let beForms: Set<String> = ["are", "is", "am", "was", "were", "be", "been", "being", "i'm", "you're", "we're", "they're", "he's", "she's", "it's", "im", "youre"]
+    static func unshout(_ w: String) -> String {
+        let l = w.lowercased()
+        guard w.count >= 2, w != l, w == w.uppercased(), w.contains(where: { $0.isLetter }) else { return w }
+        if commonEnglishWordSet.contains(l) || (TypoCorrector.shared.rank(of: l) ?? Int.max) < 3000 { return l }
+        return w
+    }
+
     func userDisplay(_ word: String) -> String? {
         let lower = word.lowercased()
         return queue.sync {
@@ -1964,7 +2032,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
             guard sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return nil }
-            return String(cString: c)
+            return Self.unshout(String(cString: c))
         }
     }
 
@@ -2008,8 +2076,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     let lw = w.lowercased()
                     let n = Int(sqlite3_column_int(stmt, 1))
                     if n < 3 && (Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500) { continue }
+                    // 1.3: a slip he typed once or twice ("coing", "convertign") is not offered back.
+                    if n < 3, lw.count >= 4, TypoCorrector.shared.rank(of: lw) == nil, let b = TypoCorrector.shared.bestCorrection(for: lw), b.confident, b.word != lw { continue }
                 }
-                rows.append(w)
+                rows.append(Self.unshout(w))
             }
             rows = rows.isEmpty ? recentRows : [rows[0]] + recentRows + rows.dropFirst()   // top pick stays, his recent word comes second
             return Array(rows.prefix(limit))
@@ -2294,6 +2364,15 @@ final class PersonalHistoryStore: @unchecked Sendable {
             return starters.contains(f) && phraseIsNatural(phrase)
         }
         guard let p0 = p.first, let c1 = c.last else { return true }
+        // 1.3: after "thank you (so much) for" only a thanks-shaped phrase ("your help", "the update"), not "the delay" / "the Play store".
+        if c1 == "for", c.count >= 2, c.contains(where: { $0 == "thank" || $0 == "thanks" || $0 == "thx" }) {
+            let okFirst: Set<String> = ["your", "the", "everything", "all", "being", "taking", "sharing", "helping", "letting", "this", "that", "such", "our", "my", "a", "coming", "checking", "sending", "understanding"]
+            guard okFirst.contains(p0) else { return false }
+            if p0 == "the" || p0 == "a", p.count >= 2 {
+                let thanksNouns: Set<String> = ["help", "update", "info", "information", "quick", "reply", "support", "feedback", "gift", "invite", "invitation", "tip", "link", "offer", "lovely", "kind", "great", "ride", "food", "advice", "heads", "reminder", "details", "photos", "pictures", "call", "chat", "meeting", "opportunity", "warm", "wonderful", "nice", "delicious", "fast", "prompt"]
+                if !thanksNouns.contains(p[1]) { return false }
+            }
+        }
         let cache = ownSentenceRows()
         if relaxed {
             guard cache.bigrams.contains(c1 + " " + p0) || isStrongBigram(c1, p0) else { return false }
@@ -3348,8 +3427,8 @@ extension PersonalHistoryStore {
         }
         let best = pair.filter { $0.value.w >= 5 }.sorted { $0.value.w > $1.value.w }.prefix(2).map { $0.value.disp }
         guard !best.isEmpty else { return ([], []) }
-        if ["to", "at", "in", "on", "from", "into"].contains(prev) { return ([], best.map { "the " + $0 }) }
-        if ["the", "our", "this", "my", "your"].contains(prev) { return ([], best) }
+        // 1.3: only "send it to the Play store" style; no topic phrase after a bare "the" ("pay the Play store").
+        if ["to", "into", "from", "on"].contains(prev) { return ([], best.prefix(1).map { "the " + $0 }) }
         return ([], [])
     }
 }

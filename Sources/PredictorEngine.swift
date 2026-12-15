@@ -258,6 +258,27 @@ final class PredictorEngine: @unchecked Sendable {
                 let at = min(1, wordMatches.count)   // the top pick stays; his recent topic word comes right after it
                 wordMatches = self.deduplicate(Array(wordMatches.prefix(at)) + topic.words + Array(wordMatches.dropFirst(at)))
             }
+            // 1.3: after a form of "be", a verb in -ing is likely ("I hope you are con" -> "continuing").
+            if let pw = effectivePrevWord?.lowercased(), PersonalHistoryStore.beForms.contains(pw), prefix.count >= 3,
+               !wordMatches.prefix(3).contains(where: { $0.lowercased().hasSuffix("ing") }) {
+                let lp = prefix.lowercased()
+                // Prefer the -ing form of a word already offered ("continue" -> "continuing"), else the commonest -ing completion.
+                func ingForm(_ w: String) -> String? {
+                    let l = w.lowercased(); guard l.count >= 3, !l.hasSuffix("ing") else { return nil }
+                    var cands = [l + "ing"]
+                    if l.hasSuffix("e"), !l.hasSuffix("ee") { cands.insert(String(l.dropLast()) + "ing", at: 0) }
+                    if let last = l.last, !"aeiouwxy".contains(last) { cands.append(l + String(last) + "ing") }
+                    return cands.first { $0.hasPrefix(lp) && TypoCorrector.shared.rank(of: $0) != nil }
+                }
+                let derived = wordMatches.prefix(8).lazy.compactMap { ingForm($0) }.first
+                if let ing = derived ?? TypoCorrector.shared.topCompletions(lp, limit: 40).first(where: { $0.hasSuffix("ing") && $0.count >= lp.count + 3 }) {
+                    let at = min(2, wordMatches.count)
+                    wordMatches = self.deduplicate(Array(wordMatches.prefix(at)) + [ing] + Array(wordMatches.dropFirst(at)))
+                }
+            }
+            // 1.3: no slip he typed once or twice ("coing", "convertign").
+            if !prefix.isEmpty { wordMatches = wordMatches.filter { !self.store.isLearnedSlip($0) } }
+            wordMatches = PersonalHistoryStore.numberAgree(wordMatches, context: ctxSentence, prefix: prefix)
             // Phrases must fit the sentence: none while a word is half typed (no "The pills still
             // don't show up..." after "th"), and after a space only short ones led by a top word.
             let prevTokenForPhrases = ctxSentence.split(separator: " ").last.map(String.init) ?? ""
@@ -294,7 +315,7 @@ final class PredictorEngine: @unchecked Sendable {
             let recalled = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
             var wordsFinal = Array(wordPills.prefix(3))
             // De-duplicate after casing ("quickly" must not appear twice).
-            do { var seenW = Set<String>(); wordsFinal = wordsFinal.filter { seenW.insert($0.lowercased()).inserted } }
+            do { var seenW = Set<String>(); wordsFinal = wordsFinal.filter { seenW.insert($0.lowercased().replacingOccurrences(of: "’", with: "'")).inserted } }
 
             var phraseCands = Array(rawSentenceMatches.prefix(2)) + extPhrases
             do {   // every phrase (also guessed ones) must join the typed text naturally
@@ -306,7 +327,7 @@ final class PredictorEngine: @unchecked Sendable {
             func normP(_ x: String) -> String { x.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
             phraseCands = topic.phrases + phraseCands   // what he just wrote about ("the Play store"), after the join filter
             // No phrase pill stops on a dangling function word ("much and") unless it ends with punctuation.
-            let dangling: Set<String> = ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its"]
+            let dangling: Set<String> = ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its", "where", "when", "which", "who", "what", "not", "than", "will", "would", "can", "could", "should", "must", "i", "we", "they", "he", "she"]
             phraseCands = phraseCands.filter { p in
                 guard let lc = p.last, lc.isLetter || lc.isNumber, let l = p.split(separator: " ").last else { return true }
                 return !dangling.contains(l.lowercased())
@@ -473,7 +494,7 @@ final class PredictorEngine: @unchecked Sendable {
 
     private func deduplicate(_ items: [String]) -> [String] {
         var seen = Set<String>()
-        return items.filter { seen.insert($0.lowercased()).inserted }
+        return items.filter { seen.insert($0.lowercased().replacingOccurrences(of: "’", with: "'")).inserted }
     }
 
     #if canImport(llama) && !targetEnvironment(simulator)

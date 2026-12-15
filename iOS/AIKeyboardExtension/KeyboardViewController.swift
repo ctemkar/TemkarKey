@@ -1110,8 +1110,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let topic = store.recentTopic(prefix: prefix, previousWord: prevWord)
             if !topic.words.isEmpty {
                 var tSeen = Set<String>()
-                primaryPool = (topic.words.map { matchCase($0) } + primaryPool).filter { tSeen.insert($0.lowercased()).inserted }
+                // 1.3: the top pick stays; his recent topic word comes second (same as the Mac).
+                primaryPool = (Array(primaryPool.prefix(1)) + topic.words.map { matchCase($0) } + Array(primaryPool.dropFirst(1))).filter { tSeen.insert($0.lowercased()).inserted }
             }
+            if let ing = PersonalHistoryStore.ingPick(words: primaryPool, prefix: prefix, previousWord: prevWord) {
+                var iSeen = Set<String>()
+                let at = min(2, primaryPool.count)
+                primaryPool = (Array(primaryPool.prefix(at)) + [matchCase(ing)] + Array(primaryPool.dropFirst(at))).filter { iSeen.insert($0.lowercased()).inserted }
+            }
+            if !prefix.isEmpty { primaryPool = primaryPool.filter { !store.isLearnedSlip($0) } }
+            primaryPool = PersonalHistoryStore.numberAgree(primaryPool, context: sentence, prefix: prefix)
             var uniqueWords = Array((primaryPool + extraFallback).filter { !echoesPrev($0) }.prefix(12))
             // Mid-word: only words that complete the typed letters (or the correction of a typo); no
             // look-alikes such as "which" for "quicly", and never a misspelled word.

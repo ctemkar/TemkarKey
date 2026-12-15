@@ -828,7 +828,9 @@ class AIKeyboardService : InputMethodService() {
             val topicPicks = if (isSecureField()) emptyList() else store.recentTopicWords(prefix, 1).map(::matchCase)
             val baseWords = (ctxPicks.map(::matchCase) + ownPicks.map(::matchCase) + guessed + fitWords)
             // v1.2: one word from what he typed recently goes second, after the top pick.
-            val withTopic = if (topicPicks.isEmpty()) baseWords else baseWords.take(1) + topicPicks + baseWords.drop(1)
+            val withTopic0 = if (topicPicks.isEmpty()) baseWords else baseWords.take(1) + topicPicks + baseWords.drop(1)
+            val ing = store.ingPick(withTopic0.filter { prefix.isEmpty() || it.lowercase().startsWith(prefix.lowercase()) }, prefix, prevWord)
+            val withTopic = if (ing == null) withTopic0 else withTopic0.take(2) + matchCase(ing) + withTopic0.drop(2)
             val uniqueWords = withTopic
                 .filter { store.isShowablePill(it, prefix) }
                 .filter { seen.add(it.lowercase()) }

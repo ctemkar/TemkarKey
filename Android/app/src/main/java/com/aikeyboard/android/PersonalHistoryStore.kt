@@ -1449,6 +1449,31 @@ class PersonalHistoryStore private constructor(context: Context) :
             .use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** Words he typed before come first: completions of the prefix, or the word he used after the previous word last time. */
+    /** 1.3: "YOU" typed in caps once is not his casing for a common word. */
+    fun unshout(w: String): String {
+        val l = w.lowercase()
+        if (w.length < 2 || w == l || w != w.uppercase() || w.none { it.isLetter() }) return w
+        return if (commonEnglishWordSet.contains(l) || (typoCorrector.rank(l) ?: Int.MAX_VALUE) < 3000) l else w
+    }
+
+    private val beForms = setOf("are", "is", "am", "was", "were", "be", "been", "being", "i'm", "you're", "we're", "they're", "he's", "she's", "it's", "im", "youre")
+
+    /** 1.3: after a form of "be", the -ing verb to offer ("are cont" -> "continuing"), or null. */
+    fun ingPick(words: List<String>, prefix: String, previousWord: String?): String? {
+        val pw = previousWord?.lowercase() ?: return null
+        if (!beForms.contains(pw) || prefix.length < 2 || words.take(3).any { it.lowercase().endsWith("ing") }) return null
+        val lp = prefix.lowercase()
+        fun ingForm(w: String): String? {
+            val l = w.lowercase(); if (l.length < 3 || l.endsWith("ing")) return null
+            val c = ArrayList<String>(); c.add(l + "ing")
+            if (l.endsWith("e") && !l.endsWith("ee")) c.add(0, l.dropLast(1) + "ing")
+            if (!"aeiouwxy".contains(l.last())) c.add(l + l.last() + "ing")
+            return c.firstOrNull { it.startsWith(lp) && typoCorrector.rank(it) != null }
+        }
+        return words.take(8).firstNotNullOfOrNull { ingForm(it) }
+            ?: typoCorrector.topCompletions(lp, 40).firstOrNull { it.endsWith("ing") && it.length >= lp.length + 3 }
+    }
+
     fun userWordPicks(prefix: String, previousWord: String?, limit: Int = 3): List<String> {
         val prev = cleanToken(previousWord.orEmpty())?.lowercase().orEmpty()
         val rows = ArrayList<String>()
@@ -1473,7 +1498,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                 }
             }
         }
-        return rows.take(limit)
+        return rows.take(limit).map { unshout(it) }
     }
 
     /** v1.2 (parity with Swift recentTopic): uncommon words he typed in the last 3 days, weighted by recency, that complete the prefix. */

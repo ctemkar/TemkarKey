@@ -109,3 +109,12 @@ Debug logs: Android/iOS no longer log suggestion contents (counts only). Android
 - iPhone: v1.2 202612160231 installed (devicectl confirmed 03:09).
 - Android 1.2 APK: search e2e fails=0, r8 ANDROID-SUMMARY fails=0, label "TemkarKey v1.2".
 - Mac: v1.2 candidate staged; watcher waits for unlocked + idle and no sim test running. IME still 1915 until then.
+
+
+## R15 — v1.3 (stamp 202612160433), Dec 16 2026 05:15 (UTC+7)
+- Bench, same-time baseline (1.2 = r14base2) -> 1.3 (r14f): top1 54.7 -> 55.0, top3 71.2 -> 70.7, keys-saved 57.7 -> 57.5. ("the" -> singular was tried and dropped: top1 54.3.)
+- his-latest replay letters saved: 91 (1.2) -> 94/135. "what" after "Based on" now 0 letters (was 2); "continuing" 4 (was 5); "YOU" -> "you".
+- Odd phrases: "the delay"/"the play store" after "Thank you so much for" -> "your help"; "bill and I will" gone; "pay the Play store" gone; "me know" not shown after "I will call you". "above the typing spot" still offered after "above the" (his own sentence).
+- iOS sim: test_e2e 39/39 PASS (simfull29); test_search incl. his-latest PASS (search8). iPhone: 1.3 installed 05:11 (devicectl).
+- Android 1.3: search e2e fails=0, r8 fails=0, "TemkarKey v1.3".
+- Mac: 1.3 candidate staged (replaces 1.2); watcher installs it after unlock + idle + Mac e2e pass. IME still 1915.

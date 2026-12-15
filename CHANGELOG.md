@@ -3,7 +3,17 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
-## Unreleased (next = 1.3)
+## Unreleased (next = 1.4)
+
+## 1.3 (stamp 202612160433)
+- Singular/plural from the nearest determiner ("every 5 minutes", "these choices", "a sentence").
+- After a form of "be", the -ing verb is offered ("I hope you are cont" -> "continuing").
+- "based on" -> "what"; caps typed once ("YOU") no longer becomes his casing for a common word.
+- Slips typed once or twice ("convertign") are not offered back; ' and ’ variants are not shown twice.
+- No topic phrase after a bare "the" ("pay the Play store"); only one, after to/into/from/on.
+- After "thank you ... for", only a thanks-shaped phrase ("your help"), not "the delay" / "the Play store".
+- Phrase pills don't end on a modal or pronoun ("bill and I will"), or on where/when/not.
+- Android: no all-caps casing, -ing after "be".
 
 ## 1.2 (stamp 202612160231)
 - "me know" phrase only after let/tell/give... (no "call you me know").
