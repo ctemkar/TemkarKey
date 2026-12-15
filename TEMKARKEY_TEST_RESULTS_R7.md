@@ -85,3 +85,8 @@ Debug logs: Android/iOS no longer log suggestion contents (counts only). Android
 - Odd phrases: n-grams no longer run across clause punctuation ("Sorry for the delay, checking now" no longer feeds "the delay checking now"); a phrase must join the typed text naturally (junctionNatural: "for the same time", "call you ... me know if you" dropped).
 - Echo/extension ranking: typed letters that are already a word ("i","no") yield to the longer word his previous word needs ("the code i" -> "is").
 - iOS sim e2e (2044): 40 PASS, 0 FAIL. iPhone install pending (device unreachable/locked at 21:15; installer waiting). Mac candidate 2044 staged; watcher waits for unlocked + idle.
+
+## R12c/d (23:55 Asia/Saigon)
+- 2122 committed ccb4f76; iPhone installed 2122 at ~22:55 (devicectl confirmed).
+- R12d 2319: phrases after a comma/full stop must start a clause; clause-opener words after a comma; relaxed junction check on all phrases. Bench ALL: top1 54.5% / top3 71.3% / keys 58.5% (2122-era 54.7/71.3/58.7). Strict all-phrase filter cost keystrokes, so relaxed.
+- iOS sim e2e 2319: fails=0. Still shows "me know" after "I will call you", "your help today" ok. iPhone install of 2319 pending (device unavailable); installer waiting until 08:00.

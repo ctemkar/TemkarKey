@@ -2262,14 +2262,21 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// The phrase must join the text before the cursor naturally: the trigram (two words before + the phrase's first word)
     /// is one he has typed or a curated pair, or (one word of context) the pair is known. Stops "for the same time",
     /// "call you are typing ..." that are fine inside their own sentence but not after this context.
-    func junctionNatural(context: String, phrase: String) -> Bool {
+    func junctionNatural(context: String, phrase: String, relaxed: Bool = false) -> Bool {
         var marked = Self.ctxTokensMarked(context)
         if !context.isEmpty, !(context.last?.isWhitespace ?? true), !marked.isEmpty { marked.removeLast() }
         if let b = marked.lastIndex(where: { $0.brk }) { marked = Array(marked[(b + 1)...]) }
+        let hadBreak = marked.isEmpty && !Self.ctxTokensMarked(context).isEmpty
         let c = marked.map { $0.tok.lowercased() }
         let p = Self.ctxTokens(phrase).map { $0.lowercased() }
+        // Right after a comma / full stop a phrase has to read like the start of a clause ("so I will", not "morning back when").
+        if hadBreak, let f = p.first {
+            let starters: Set<String> = ["i", "we", "you", "it", "the", "so", "and", "but", "let", "please", "thanks", "thank", "if", "can", "could", "would", "will", "do", "what", "how", "when", "where", "why", "this", "that", "there", "he", "she", "they", "my", "your", "just", "also", "then", "yes", "no", "sure", "ok", "okay", "hi", "hello", "see", "sorry", "or", "because", "since", "maybe", "i'm", "i'll", "it's", "that's", "don't", "can't", "just"]
+            return starters.contains(f) && phraseIsNatural(phrase)
+        }
         guard let p0 = p.first, let c1 = c.last else { return true }
         let cache = ownSentenceRows()
+        if relaxed { return cache.bigrams.contains(c1 + " " + p0) || isStrongBigram(c1, p0) }
         // (last context word + first two phrase words) must be a known trigram too: "for the update", not "for the same time".
         if p.count >= 2 {
             let p1 = p[1]
@@ -2462,6 +2469,17 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     func guessWords(prefix: String, previousWord: String, atStart: Bool, have: [String], count: Int = 3) -> [String] {
+        // After a comma / semicolon a new clause starts: suggest clause openers, not words that follow the word before the comma.
+        if prefix.isEmpty, let lastCh = previousWord.last, ",;:".contains(lastCh) {
+            let lpw = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            let keepCurated: Set<String> = ["thanks", "thank", "sorry", "ok", "okay", "yes", "no", "hi", "hello", "hey", "sure", "please", "well", "also", "anyway", "then", "however", "meanwhile"]
+            if !keepCurated.contains(lpw) {
+                let st = ["I", "so", "and", "we", "but", "you", "let", "it"]
+                var seenS = Set<String>()
+                let own = have.filter { st.contains($0) }
+                return Array((own + st).filter { seenS.insert($0.lowercased()).inserted }.prefix(max(count, 6)))
+            }
+        }
         if prefix.isEmpty, !atStart, let cf = contentWordFallback(previousWord: previousWord) {
             var seenC = Set<String>()
             // Words he has typed after this word come before generic guesses ("zorbex" -> "cat").

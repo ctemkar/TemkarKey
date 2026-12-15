@@ -293,7 +293,7 @@ final class PredictorEngine: @unchecked Sendable {
             var phraseCands = Array(rawSentenceMatches.prefix(2)) + extPhrases
             do {   // every phrase (also guessed ones) must join the typed text naturally
                 let jctx2 = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
-                let joined = phraseCands.filter { self.store.junctionNatural(context: jctx2, phrase: $0) }
+                let joined = phraseCands.filter { self.store.junctionNatural(context: jctx2, phrase: $0, relaxed: true) }
                 if !joined.isEmpty || extPhrases.isEmpty { phraseCands = joined }
             }
             // A phrase that is just the start of another one ("a few" next to "a few minutes") is dropped.
