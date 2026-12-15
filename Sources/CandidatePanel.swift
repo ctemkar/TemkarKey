@@ -98,7 +98,15 @@ final class CandidatePanel: NSPanel {
         if FileManager.default.fileExists(atPath: flag) {
             let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
             let json: [String: Any] = ["build": stamp, "pills": self.candidates, "t": Date().timeIntervalSince1970]
-            if let d = try? JSONSerialization.data(withJSONObject: json) { try? d.write(to: URL(fileURLWithPath: "/tmp/aikeyboard_candidates.json")) }
+            if let d = try? JSONSerialization.data(withJSONObject: json) {
+                // Write to both the classic /tmp path and Application Support (some launches cannot write /tmp).
+                var okTmp = true
+                do { try d.write(to: URL(fileURLWithPath: "/tmp/aikeyboard_candidates.json"), options: .atomic) } catch { okTmp = false }
+                let alt = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidates_e2e.json"
+                do { try d.write(to: URL(fileURLWithPath: alt), options: .atomic) } catch {
+                    if !okTmp { AIKeyboardController.testKeyLog("dump write failed: " + error.localizedDescription) }
+                }
+            }
         }
         self.selectedIndex = min(max(selectedIndex, 0), self.candidates.count - 1)
         self.onSelect = onSelect

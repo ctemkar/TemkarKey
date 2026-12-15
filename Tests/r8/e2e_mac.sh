@@ -32,15 +32,24 @@ send_optdown() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell applicati
 send_down() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell application "System Events" to key code 125' >/dev/null; sleep 0.4; }
 KLOG=/tmp/aikeyboard_keys.log
 clear_doc() { send_cmd_a; send_key 51; sleep 0.5; }
-pills() { sleep 4; python3 -c "
-import json
+ALT="$HOME/Library/Application Support/AIKeyboard/candidates_e2e.json"
+# R12: poll up to 12 s for the candidate dump (either path) instead of a single read after 4 s.
+pills() { sleep 2; for i in 1 2 3 4 5 6 7 8 9 10; do
+  for f in "$DUMP" "$ALT"; do
+    if [ -s "$f" ]; then python3 -c "
+import json,sys
 try:
-  d=json.load(open('$DUMP')); print(d.get('build','?')+'|'+'||'.join(d.get('pills',[])))
-except Exception as e: print('NODUMP|')"; }
+  d=json.load(open(sys.argv[1])); print(d.get('build','?')+'|'+'||'.join(d.get('pills',[])))
+except Exception: print('')" "$f" | grep . && return
+    fi
+  done
+  sleep 1
+done; echo 'NODUMP|'; }
+rmdump() { rm -f "$DUMP" "$ALT"; }
 [ "$(idle)" -ge 45 ] || { echo "ABORT user active (idle $(idle)s)" >> $OUT; exit 3; }
 : > $D/e2e.txt; open -a TextEdit $D/e2e.txt; sleep 2; ASK 'tell application "TextEdit" to activate' >/dev/null; sleep 1.5
 safe || abort "TextEdit did not come to front"
-touch "$FLAG"; rm -f $DUMP
+touch "$FLAG"; rmdump
 echo "installed build: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Library/Input Methods/AIKeyboard.app/Contents/Info.plist")" >> $OUT
 clear_doc; send_text "to do it qui"; P=$(pills); echo "CASE[to do it qui] pills=$P doc=[$(doc)]" >> $OUT
 python3 - "$P" >> $OUT <<'PY'
@@ -51,7 +60,7 @@ bad=[p for p in pills if 'quicly' in p.lower().split() or 'qui' in p.lower().spl
 print(("PASS" if pills and len(low)==len(set(low)) and not bad else "FAIL")+" pills-complete-no-dupes :: "+str(pills)+" bad="+str(bad))
 print(("PASS" if b.isdigit() and len(b)==12 else "FAIL")+" version-in-ime :: build="+b)
 PY
-rm -f $DUMP; send_key 48; sleep 1.5; T="$(doc)"; echo "TAB-ACCEPT doc=[$T]" >> $OUT
+rmdump; send_key 48; sleep 1.5; T="$(doc)"; echo "TAB-ACCEPT doc=[$T]" >> $OUT
 python3 - "$T" >> $OUT <<'PY'
 import sys
 t=sys.argv[1]; ok=t.lower().startswith("to do it ") and t.endswith(" ") and not t.endswith("  ") and len(t.split())>=4
@@ -63,8 +72,8 @@ import sys
 t=sys.argv[1]; print(("PASS" if t.lower()=="quickly " else "FAIL")+" autocorrect-quicly :: ["+t+"]")
 PY
 clear_doc; send_text "my WhatsApp number is +84 900 000 000"; send_key 36; sleep 1.5
-clear_doc; rm -f $DUMP; send_text "my WhatsApp"; P=$(pills); echo "CASE[my WhatsApp] pills=$P" >> $OUT
-rm -f $DUMP; send_key 48; sleep 1.5; T="$(doc)"; echo "RECALL doc=[$T]" >> $OUT
+clear_doc; rmdump; send_text "my WhatsApp"; P=$(pills); echo "CASE[my WhatsApp] pills=$P" >> $OUT
+rmdump; send_key 48; sleep 1.5; T="$(doc)"; echo "RECALL doc=[$T]" >> $OUT
 python3 - "$T" "$P" >> $OUT <<'PY'
 import sys
 t=sys.argv[1]; want="my whatsapp number is +84 900 000 000"
@@ -72,7 +81,7 @@ print(("PASS" if t.strip().lower()==want and not t.endswith("  ") else "FAIL")+"
 PY
 # ---- R9: phrases built from the word pills: type, step to the first extension phrase (Option+Down), Tab; check pills + inserted text
 for W in quic tha beca; do
-  clear_doc; rm -f $DUMP; send_text "$W"; P=$(pills)
+  clear_doc; rmdump; send_text "$W"; P=$(pills)
   KP=$(python3 - "$P" "$W" <<'PY'
 import sys
 b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
@@ -88,7 +97,7 @@ PY
   echo "R9CASE[$W] pills=$P pick=$KP" >> $OUT
   if [ "$K" = "-1" ]; then echo "FAIL r9-ext-phrase-$W :: no extension phrase in pills=$P" >> $OUT; continue; fi
   [ "$DU" = "ok" ] && echo "PASS r9-pills-nodupes-$W :: $P" >> $OUT || echo "FAIL r9-pills-nodupes-$W :: $P" >> $OUT
-  rm -f $DUMP /tmp/aikeyboard_pick; : > $KLOG
+  rmdump; rm -f /tmp/aikeyboard_pick; : > $KLOG
   # Synthetic Down/Option+Down never reaches an IMK; write the 0-based index for Tab to accept.
   echo "$K" > /tmp/aikeyboard_pick
   send_key 48; sleep 1.5; T="$(doc)"
@@ -101,14 +110,14 @@ print(("PASS" if ok else "FAIL")+" r9-insert-"+w+" :: ["+t+"] wanted ["+ph+" ]")
 PY
 done
 # INFO (not counted): Option+Down once, then Tab
-clear_doc; rm -f $DUMP; send_text "quic"; P=$(pills); : > $KLOG; send_optdown; send_key 48; sleep 1.5
+clear_doc; rmdump; send_text "quic"; P=$(pills); : > $KLOG; send_optdown; send_key 48; sleep 1.5
 echo "INFO optdown-tab pills=$P doc=[$(doc)] keys=$(tr '\n' ';' < $KLOG | cut -c1-300)" >> $OUT
 # ---- R11: auto-capital at the start of a field / after ". "
 clear_doc; send_text "hello. how are you"; sleep 1.5; T="$(doc)"; echo "R11CAP doc=[$T]" >> $OUT
 [ "$T" = "Hello. How are you" ] && echo "PASS r11-auto-capital :: [$T]" >> $OUT || echo "FAIL r11-auto-capital :: [$T]" >> $OUT
 # ---- R10: the bar shows several pills built from the words already typed (context guesses + phrases) ----
 for S in "I will call you " "Thank you so much for " "Can you send me the "; do
-  clear_doc; rm -f $DUMP; send_text "$S"; P=$(pills)
+  clear_doc; rmdump; send_text "$S"; P=$(pills)
   TAG=$(echo "$S" | tr -cd 'a-zA-Z' | cut -c1-12)
   screencapture -x -R0,0,1600,1000 "$D/r10_bar_$TAG.png" 2>/dev/null
   AXP=$(ASK 'tell application "System Events" to get value of every static text of every window of (every process whose name contains "AIKeyboard")' | tr '\n' ' ' | cut -c1-300)
@@ -131,14 +140,14 @@ T0="$(doc)"; echo "R10CLEARED doc=[$T0]" >> $OUT
 [ -z "$(echo "$T0" | tr -d '[:space:]')" ] || { echo "FAIL r10-typed-corrected :: not cleared [$T0]" >> $OUT; }
 send_text "zorbex cat "; sleep 1.5; T="$(doc)"; echo "R10TYPED doc=[$T]" >> $OUT
 [ "$(echo "$T" | tr 'A-Z' 'a-z')" = "zorbex cat " ] && echo "PASS r10-typed-corrected :: [$T]" >> $OUT || echo "FAIL r10-typed-corrected :: [$T]" >> $OUT
-clear_doc; rm -f $DUMP; send_text "zor"; P=$(pills); echo "R10CASE[zor] pills=$P" >> $OUT
+clear_doc; rmdump; send_text "zor"; P=$(pills); echo "R10CASE[zor] pills=$P" >> $OUT
 python3 - "$P" >> $OUT <<'PY'
 import sys
 b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
 ok=not any('zorbix' in p.lower() for p in pills) and any(p.lower()=='zorbex' for p in pills)
 print(("PASS" if ok else "FAIL")+" r10-unlearned-zorbix :: "+str(pills))
 PY
-clear_doc; rm -f $DUMP; send_text "zorbex "; P=$(pills); echo "R10CASE[zorbex ] pills=$P" >> $OUT
+clear_doc; rmdump; send_text "zorbex "; P=$(pills); echo "R10CASE[zorbex ] pills=$P" >> $OUT
 python3 - "$P" >> $OUT <<'PY'
 import sys
 b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]

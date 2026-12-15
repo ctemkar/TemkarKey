@@ -30,6 +30,8 @@ import XCTest
     func btn(_ id: String) -> XCUIElement { app.buttons.matching(identifier: id).firstMatch }
     // Suggestion rows sit above the "q" key: words (lower row) and phrase pills (upper row).
     func rows() -> (words: [String], phrases: [String]) {
+      ensureKeyboard("rows")
+      guard btn("q").exists else { log("NO KEYBOARD for rows"); return ([], []) }
       let qY = btn("q").frame.minY
       let snap = try? app.snapshot()
       var items: [(String, CGFloat, CGFloat)] = []
@@ -75,6 +77,7 @@ import XCTest
       return els.first(where: { $0.frame.minY >= q - 2 }) ?? btn(id)
     }
     func typeStr(_ s: String) {
+      ensureKeyboard("type")
       for ch in s {
         let id = ch == " " ? "space" : String(ch)
         if ch.isLetter || ch == " " {
@@ -88,7 +91,23 @@ import XCTest
       }
     }
     func fieldText() -> String { (tf.value as? String) ?? "" }
-    func clear() { tf.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap(); usleep(400_000); if !btn("q").exists { tf.tap(); sleep(1) }; if !btn("⌫").exists { tf.tap(); sleep(1) }; typeStr("x"); for _ in 0..<45 { let d = btn("⌫"); if d.exists { d.tap() } } }
+    // R12: the simulator sometimes drops the keyboard after return (queue timeout / extension torn down).
+    // Bring it back by tapping the field; if that fails, relaunch the host app and re-pick TemkarKey.
+    func ensureKeyboard(_ why: String) {
+      if btn("q").exists { return }
+      for _ in 0..<3 { if tf.exists { tf.tap(); sleep(2) }; if btn("q").exists { log("RECOVER(\(why)) keyboard back after tap"); return } }
+      log("RECOVER(\(why)) keyboard missing: relaunching host app")
+      app.terminate(); sleep(1); app.launch(); sleep(3)
+      app.swipeUp()
+      if tf.waitForExistence(timeout: 8) { tf.tap(); sleep(2) }
+      for _ in 0..<4 {
+        if btn("\u{232B}").exists { break }
+        let g = app.buttons["Next keyboard"]
+        if g.exists { g.tap(); sleep(2) } else { break }
+      }
+      log("RECOVER(\(why)) after relaunch kbd(q)=\(btn("q").exists)")
+    }
+    func clear() { ensureKeyboard("clear"); tf.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap(); usleep(400_000); if !btn("q").exists { tf.tap(); sleep(1) }; if !btn("⌫").exists { tf.tap(); sleep(1) }; typeStr("x"); for _ in 0..<45 { let d = btn("⌫"); if d.exists { d.tap() } } }
     func pills(_ label: String) {
       usleep(2_500_000)
       let r = rows()
@@ -100,7 +119,7 @@ import XCTest
       log("tapPhrase[\(begins)] exists=\(b.exists)")
       if b.exists { b.tap(); usleep(900_000) }
     }
-    func submit() { let r = btn("return"); if r.exists { r.tap() } else { log("NO RETURN KEY") }; usleep(800_000); if !btn("q").exists { tf.tap(); sleep(1) } }
+    func submit() { let r = btn("return"); if r.exists { r.tap() } else { log("NO RETURN KEY") }; usleep(800_000); ensureKeyboard("submit") }
     if mode == "cap" {
       var fails = 0
       func check(_ name: String, _ ok: Bool, _ detail: String) { if !ok { fails += 1 }; log((ok ? "PASS " : "FAIL ") + name + " :: " + detail) }
@@ -140,6 +159,27 @@ import XCTest
       check("cap-phrases-after-period", (r3.words + r3.phrases.filter { !$0.hasPrefix("ⓘ") }).allSatisfy { $0.first?.isUppercase == true }, "words=\(r3.words) phrases=\(r3.phrases)")
       clear()
       log("CAP-SUMMARY fails=\(fails)")
+      return
+    }
+    if mode == "tail" {
+      var fails = 0
+      func check(_ name: String, _ ok: Bool, _ detail: String) { if !ok { fails += 1 }; log((ok ? "PASS " : "FAIL ") + name + " :: " + detail) }
+      clear(); typeStr("so it was qui"); usleep(2_500_000); var r = rows()
+      log("TAIL pills words=\(r.words) phrases=\(r.phrases)")
+      if let gp = r.phrases.first(where: { $0.contains(" ") && !$0.hasPrefix("ⓘ") }) {
+        app.buttons.matching(NSPredicate(format: "label == %@", gp)).firstMatch.tap(); usleep(900_000)
+        let accepted = fieldText().trimmingCharacters(in: .whitespaces)
+        log("TAIL accepted=[\(accepted)] kbd(q)=\(btn("q").exists)")
+        submit(); log("TAIL after submit kbd(q)=\(btn("q").exists) field=[\(fieldText())]"); shot("tail_after_submit")
+        clear(); log("TAIL after clear kbd(q)=\(btn("q").exists) field=[\(fieldText())]")
+        typeStr("so it was"); usleep(2_500_000); r = rows()
+        let back = r.phrases.contains { $0.lowercased().hasPrefix(accepted.lowercased()) } || r.words.contains { $0.lowercased() == accepted.lowercased() }
+        check("generated-not-learned", !back, "accepted=[\(accepted)] words=\(r.words) phrases=\(r.phrases)")
+      } else { log("SKIP generated-not-learned (no phrase pill) words=\(r.words) phrases=\(r.phrases)") }
+      clear(); usleep(2_500_000); r = rows()
+      check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("chetan") }, "words=\(r.words) phrases=\(r.phrases)")
+      clear()
+      log("TAIL-SUMMARY fails=\(fails)")
       return
     }
     if mode == "dbg" {
@@ -324,6 +364,7 @@ import XCTest
   func test_e2e() throws { try setupAndRun(mode: "e2e") }
   func test_e2efast() throws { try setupAndRun(mode: "e2efast") }
   func test_cap() throws { try setupAndRun(mode: "cap") }
+  func test_tail() throws { try setupAndRun(mode: "tail") }
   func test_dbg() throws { try setupAndRun(mode: "dbg") }
   func test_dbg2() throws { try setupAndRun(mode: "dbg2") }
   func test_dbg3() throws { try setupAndRun(mode: "dbg3") }
