@@ -2036,7 +2036,19 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     /// 1.3: singular vs plural from the nearest determiner ("the full sentence", "every 5 minutes", "these choices").
-    static func numberAgree(_ words: [String], context: String, prefix: String) -> [String] {
+    /// 1.5: no determiner -> the form he types more often (2x), e.g. "the sentence suggestion".
+    func numberAgreeHis(_ words: [String], context: String, prefix: String) -> [String] {
+        Self.numberAgree(words, context: context, prefix: prefix, byUse: { a, b in
+            let na = self.userWordCount(a), nb = self.userWordCount(b)
+            guard max(na, nb) >= 3 else { return nil }
+            let aIsPlural = a.count > b.count
+            if na >= 2 * max(nb, 1) { return aIsPlural }
+            if nb >= 2 * max(na, 1) { return !aIsPlural }
+            return nil
+        })
+    }
+
+    static func numberAgree(_ words: [String], context: String, prefix: String, byUse: ((String, String) -> Bool?)? = nil) -> [String] {
         guard words.count >= 2, !prefix.isEmpty else { return words }
         let lw = words.prefix(3).map { $0.lowercased() }
         func pairIdx() -> Int? {
@@ -2054,7 +2066,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if plur.contains(t) { want = true; break }
             if sing.contains(t) { want = false; break }
         }
-        guard let plural = want else { return words }
+        guard let plural = want ?? byUse?(lw[0], lw[j]) else { return words }
         let firstIsPlural = lw[0].count > lw[j].count
         if firstIsPlural == plural { return words }
         var w = words; w.swapAt(0, j); return w
@@ -2594,6 +2606,152 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return tokens.count >= 2 ? tokens.joined(separator: " ") : nil
     }
 
+    /// 1.5: the phrase row is built from the words currently suggested.
+    /// - every phrase starts with one of the shown word pills (whole-sentence recall excepted);
+    /// - each of the first three word pills gets a phrase that extends it, using the words before it;
+    /// - a word that leads one of his own phrases is shown as a word pill too ("the" + "the Play store").
+    /// Lower-cased recent-topic phrases (cached per call site is not needed: small query).
+    /// 1.5: a word worth keeping ahead of a nearby-key correction: a common English word or one he typed.
+    func isStrongWord(_ w: String) -> Bool {
+        let lw = w.lowercased()
+        return Self.commonEnglishWordSet.contains(lw) || userWordCount(lw) >= 1 || TypoCorrector.shared.isCommonWord(lw, maxRank: 5000)
+    }
+
+    /// 1.5: a 3+ word phrase that is part of one of his last 200 sentences ("the internal test").
+    func ownRecentFragment(_ p: String) -> Bool {
+        let f = p.trimmingCharacters(in: .whitespaces)
+        guard f.split(separator: " ").count >= 3 else { return false }
+        return queue.sync {
+            guard let db else { return false }
+            var stmt: OpaquePointer?
+            let q = "SELECT 1 FROM (SELECT sentence FROM style_sentences ORDER BY rowid DESC LIMIT 200) WHERE instr(lower(sentence), lower(?)) > 0 LIMIT 1;"
+            guard sqlite3_prepare_v2(db, q, -1, &stmt, nil) == SQLITE_OK else { return false }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, f, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW
+        }
+    }
+
+    func recentTopicPhraseKeys() -> Set<String> {
+        let a = recentTopic(prefix: "", previousWord: "to").phrases + recentTopic(prefix: "", previousWord: "the").phrases
+        return Set(a.map { $0.lowercased() })
+    }
+
+    static let alignDangling: Set<String> = ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "is", "are", "was", "my", "your", "will", "can", "i"]
+
+    func alignPhrases(words: [String], phrases: [String], prefix: String, context: String, recalled: [String]) -> (words: [String], phrases: [String]) {
+        func key(_ x: String) -> String { x.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
+        func first(_ p: String) -> String { key(String(p.split(separator: " ").first ?? "")) }
+        let recSet = Set(recalled.map { key($0) })
+        var ws = words
+        var shown = ws.filter { !$0.contains(" ") && !$0.hasPrefix("ⓘ") }
+        var shownKeys = shown.prefix(6).map { key($0) }
+        let lp = prefix.lowercased()
+        var ctxBase = context
+        if !prefix.isEmpty, ctxBase.lowercased().hasSuffix(lp) { ctxBase = String(ctxBase.dropLast(prefix.count)) }
+        let junctionCtx = (ctxBase.isEmpty || ctxBase.hasSuffix(" ")) ? ctxBase : ctxBase + " "
+        let junctionCtx0 = junctionCtx
+        var extraWords: [String] = []
+        for p in phrases where !recSet.contains(key(p)) && lp.isEmpty && !ctxBase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {   // not on an empty field: starters stay first
+            let f = first(p)
+            guard !f.isEmpty, !shownKeys.contains(f), lp.isEmpty || (f.hasPrefix(lp) && f != lp) else { continue }
+            // A little lead word ("the") only where the context takes it: "send the app to" + "the Play store".
+            if Self.phraseFunctionWords.contains(f) {
+                let pv = Self.ctxTokens(junctionCtx).last?.lowercased() ?? ""
+                guard ["to", "into", "from", "on", "at", "in"].contains(pv) || junctionNatural(context: junctionCtx, phrase: p) else { continue }
+            }
+            if let w = p.split(separator: " ").first.map(String.init) { extraWords.append(w.trimmingCharacters(in: .punctuationCharacters)); shownKeys.append(f) }
+        }
+        if !extraWords.isEmpty {
+            let at = min(1, ws.count)
+            var seenW = Set<String>()
+            ws = (Array(ws.prefix(at)) + extraWords + Array(ws.dropFirst(at))).filter { seenW.insert(key($0)).inserted }
+        }
+        shown = ws.filter { !$0.contains(" ") && !$0.hasPrefix("ⓘ") }
+        let top = Array(shown.prefix(3))
+        let topKeys = top.map { key($0) }
+        let shown6 = shown.prefix(6).map { key($0) }
+        var out: [String] = []
+        var seenP = Set<String>()
+        for p in phrases {
+            let k = key(p)
+            guard seenP.insert(k).inserted else { continue }
+            if recSet.contains(k) || shown6.contains(first(p)) {
+                let f = first(p)
+                if !recSet.contains(k), Self.phraseFunctionWords.contains(f) || Self.alignDangling.contains(f) {
+                    let nt = Self.ctxTokens(p).map { $0.lowercased() }
+                    let tri = nt.prefix(3).joined(separator: " ")
+                    let ok = ownSentenceExists(p) || recentTopicPhraseKeys().contains(k) || Self.extraTrigrams.contains(tri)
+                        || (nt.count == 2 && isStrongBigram(nt[0], nt[1])) || junctionNatural(context: junctionCtx0, phrase: p, relaxed: true)
+                    if !ok { continue }
+                }
+                out.append(p)
+            }
+        }
+        for lead in top {
+            let lk = key(lead)
+            if out.contains(where: { !recSet.contains(key($0)) && first($0) == lk }) { continue }
+            var cands: [String] = []
+            if let c = contextPhrase(context: ctxBase, lead: lead, maxWords: 4) { cands.append(c) }
+            for v in 0...1 { if let b = buildPhrase(from: lead, variant: v, maxWords: 4) { cands.append(b) } }
+            // Odd chains built on a little word ("and the thai BahT", "of the keyboard remains"): only his own sentences,
+            // his recent topic phrases or a curated collocation may start with a function word.
+            let genericLead = Self.phraseFunctionWords.contains(lk) || Self.alignDangling.contains(lk)
+            for c in cands {
+                guard let n = naturalPrefix(c), n.split(separator: " ").count >= 2, first(n) == lk else { continue }
+                if genericLead, !junctionNatural(context: junctionCtx, phrase: n) {
+                    let nt = Self.ctxTokens(n).map { $0.lowercased() }
+                    let tri = nt.prefix(3).joined(separator: " ")
+                    guard ownSentenceExists(n) || recentTopicPhraseKeys().contains(key(n)) || Self.extraTrigrams.contains(tri)
+                            || (nt.count == 2 && isStrongBigram(nt[0], nt[1])) else { continue }
+                }
+                // The lead word is already offered for this spot, so only the phrase itself has to read naturally.
+                guard phraseIsNatural(n), ownFragmentOK(context: junctionCtx, phrase: n) else { continue }
+                if let last = n.split(separator: " ").last.map({ String($0).lowercased() }), Self.alignDangling.contains(last), n.last?.isLetter == true { continue }
+                let nk = key(n)
+                if out.contains(where: { key($0).hasPrefix(nk + " ") || nk.hasPrefix(key($0) + " ") }) { continue }
+                if seenP.insert(nk).inserted { out.append(n); break }
+            }
+        }
+        // 1.5: mid-word, a shown word with no phrase yet is extended with the words HE most often writes after it
+        // ("send the app t" -> the | "the APK", "the Play store"), never generic "and / is / of" fillers.
+        if !lp.isEmpty {
+            for lead in top {
+                let lk = key(lead)
+                if out.contains(where: { !recSet.contains(key($0)) && first($0) == lk }) { continue }
+                let own = userWordPicks(prefix: "", previousWord: lk, limit: 4)
+                for n1 in own {
+                    let k1 = n1.lowercased()
+                    guard k1 != lk, !["and", "is", "of"].contains(k1), isShowablePill(n1, typedPrefix: "") else { continue }
+                    var cands = [lead + " " + n1]
+                    let own2 = userWordPicks(prefix: "", previousWord: k1, limit: 3)
+                    for n2 in own2 where n2.lowercased() != k1 && isShowablePill(n2, typedPrefix: "") { cands.insert(lead + " " + n1 + " " + n2, at: 0) }
+                    var added = false
+                    for c in cands {
+                        guard let n = naturalPrefix(c), n.split(separator: " ").count >= 2, first(n) == lk else { continue }
+                        guard phraseIsNatural(n), ownFragmentOK(context: junctionCtx, phrase: n) else { continue }
+                        if let last = n.split(separator: " ").last.map({ String($0).lowercased() }), Self.alignDangling.contains(last), n.last?.isLetter == true { continue }
+                        let pvT = junctionCtx.split(separator: " ").last?.lowercased() ?? ""
+                        if n.split(separator: " ").dropFirst().first.map({ String($0).lowercased() }) == pvT, !pvT.isEmpty { continue }
+                        let nk = key(n)
+                        if out.contains(where: { key($0).hasPrefix(nk + " ") || nk.hasPrefix(key($0) + " ") }) { continue }
+                        if seenP.insert(nk).inserted { out.append(n); added = true; break }
+                    }
+                    if added { break }
+                }
+            }
+        }
+        let rec = out.filter { recSet.contains(key($0)) }
+        let rest = out.filter { !recSet.contains(key($0)) }
+        let topicKeys = recentTopicPhraseKeys()
+        func pri(_ p: String) -> Int { (topicKeys.contains(p.lowercased()) || ownRecentFragment(p)) ? -1 : (topKeys.firstIndex(of: first(p)) ?? 9) }
+        let ordered = rest.enumerated().sorted { a, b in
+            let ia = pri(a.element), ib = pri(b.element)
+            return ia != ib ? ia < ib : a.offset < b.offset
+        }.map { $0.element }
+        return (ws, Array((rec + ordered).prefix(4)))
+    }
+
     /// 2-4 word phrases that extend the top word pills (all complete real or learned words), his own
     /// sentences first, then n-grams, then common continuations. Never repeats a word pill or an excluded phrase.
     func extendWordsToPhrases(words: [String], prefix: String, exclude: [String], limit: Int = 3, maxWords: Int = 4, context: String = "") -> [String] {
@@ -2826,6 +2984,81 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "a": (0.4, 1), "s": (1.4, 1), "d": (2.4, 1), "f": (3.4, 1), "g": (4.4, 1), "h": (5.4, 1), "j": (6.4, 1), "k": (7.4, 1), "l": (8.4, 1),
         "z": (1.0, 2), "x": (2.0, 2), "c": (3.0, 2), "v": (4.0, 2), "b": (5.0, 2), "n": (6.0, 2), "m": (7.0, 2)
     ]
+
+    /// 1.5: nearby-key slips ("gjr" -> "the", "cakk" -> "call"). Candidates are real words (dictionary or his own);
+    /// the typed letters are matched against the start of each word with QWERTY-neighbour substitutions cheap,
+    /// weighted by how common the word is, how often he uses it, and what he writes after the previous word.
+    func neighborTypoMatches(typed: String, previousWord: String?, limit: Int = 3) -> [String] {
+        let t = Array(typed.lowercased())
+        guard t.count >= 2, t.count <= 14, t.allSatisfy({ $0.isLetter && $0.isASCII }) else { return [] }
+        let joined = String(t)
+        var shortKnown = false
+        // A real word is left alone, except a 2-letter slip of a very common word ("os" -> "is", "rhe" -> "the").
+        if Self.commonEnglishWordSet.contains(joined) || TypoCorrector.shared.rank(of: joined) != nil {
+            if t.count != 2 { return [] }
+            shortKnown = true
+        }
+        func sub(_ a: Character, _ b: Character) -> Double {
+            if a == b { return 0 }
+            guard let c1 = Self.qwertyCoords[a], let c2 = Self.qwertyCoords[b] else { return 1.2 }
+            return hypot(c1.x - c2.x, c1.y - c2.y) <= 1.5 ? 0.4 : 1.2
+        }
+        // Cost of turning the typed letters into the first letters of the candidate (substitutions, one missing/extra letter).
+        func cost(_ w: [Character]) -> Double {
+            let n = t.count
+            var best = Double.infinity
+            for len in [n, n - 1, n + 1] where len >= 1 && len <= w.count {
+                let c = Array(w.prefix(len))
+                var dp = Array(repeating: Array(repeating: 9.0, count: len + 1), count: n + 1)
+                dp[0][0] = 0
+                for i in 0...n { for j in 0...len {
+                    let cur = dp[i][j]; if cur >= 9 { continue }
+                    if i < n && j < len { dp[i + 1][j + 1] = min(dp[i + 1][j + 1], cur + sub(t[i], c[j])) }
+                    if i < n { dp[i + 1][j] = min(dp[i + 1][j], cur + 1.0) }
+                    if j < len { dp[i][j + 1] = min(dp[i][j + 1], cur + 1.0) }
+                } }
+                best = min(best, dp[n][len] + (len == n ? 0 : 0.3))
+            }
+            return best
+        }
+        let budget = t.count <= 3 ? 1.45 : 0.45 * Double(t.count) * 0.75 + 0.3
+        var pool: [String: (rank: Int, own: Int)] = [:]
+        for (i, w) in Self.commonEnglishWords.enumerated() { pool[w.lowercased()] = (i, 0) }
+        let own: [(String, Int)] = queue.sync {
+            guard let db else { return [] }
+            var st: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT lower, count FROM user_vocab ORDER BY count DESC LIMIT 3000;", -1, &st, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(st) }
+            var o: [(String, Int)] = []
+            while sqlite3_step(st) == SQLITE_ROW { if let c = sqlite3_column_text(st, 0) { o.append((String(cString: c), Int(sqlite3_column_int(st, 1)))) } }
+            return o
+        }
+        for (w, n) in own {
+            if let e = pool[w] { pool[w] = (e.rank, n) } else if n >= 2 || TypoCorrector.shared.rank(of: w) != nil { pool[w] = (4000, n) }
+        }
+        let prev = (previousWord ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let ctxNext = Set(prev.isEmpty ? [] : contextNextWordsScored(prev + " ").prefix(8).map { $0.word.lowercased() })
+        var scored: [(String, Double)] = []
+        for (w, info) in pool {
+            guard w.count >= t.count - 1, w.allSatisfy({ $0.isLetter }) else { continue }
+            if w.hasPrefix(joined) { continue }   // exact-prefix completions are offered by the normal path
+            guard let f = w.first, sub(t[0], f) <= 0.4 else { continue }
+            let c = cost(Array(w))
+            guard c <= budget, c > 0 else { continue }
+            var s = c
+            s += 0.12 * log(1 + Double(info.rank))          // common words first
+            s -= min(0.5, 0.12 * Double(info.own))          // his own words
+            if ctxNext.contains(w) { s -= 0.6 }              // fits the previous word
+            if w.count == t.count { s -= 0.15 }
+            scored.append((w, s))
+        }
+        var res = scored.sorted { $0.1 < $1.1 }
+        if shortKnown {
+            // Only a very common word that differs by neighbour keys alone.
+            res = res.filter { r in r.0.count == 2 && (TypoCorrector.shared.rank(of: r.0) ?? Int.max) < 150 && zip(t, Array(r.0)).allSatisfy { sub($0, $1) <= 0.4 } && r.0 != joined }
+        }
+        return res.prefix(limit).map { $0.0 }
+    }
 
     func fuzzyWordMatches(for input: String, limit: Int = 3) -> [String] {
         let target = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

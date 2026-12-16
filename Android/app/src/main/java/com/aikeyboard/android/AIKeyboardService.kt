@@ -231,6 +231,12 @@ class AIKeyboardService : InputMethodService() {
                 consumedHwKey = keyCode
                 return true
             }
+            // 1.5: a physical / injected Enter works like the on-screen return key (learns the sentence he sent).
+            if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) && event.repeatCount == 0 && !event.isShiftPressed) {
+                handleKeyTap("return")
+                consumedHwKey = keyCode
+                return true
+            }
             if (keyCode == KeyEvent.KEYCODE_DEL && lastAutocorrection != null) {
                 performBackspace()
                 consumedHwKey = keyCode
@@ -836,6 +842,19 @@ class AIKeyboardService : InputMethodService() {
                 .filter { seen.add(it.lowercase().replace('’', '\'')) }
                 .take(12), ctxSentence, prefix)
                 .ifEmpty { listOf("the", "a", "to") }
+            // 1.5: nearby-key slips ("gjr" -> "the").
+            val nbWords = if (prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
+            val uniqueWordsNb = if (nbWords.isEmpty()) uniqueWords else run {
+                val top = matchCase(nbWords[0]); val lpN = prefix.lowercase()
+                // 1.5: only common words or his own count as real completions ("oswald" does not);
+                // 2 letters that start common words ("bi" -> big, bill) get no correction.
+                val hasExact = uniqueWords.any { it.lowercase().startsWith(lpN) && it.lowercase() != lpN && store.isStrongWord(it) }
+                if (hasExact && prefix.length == 2) uniqueWords else {
+                    val rest = uniqueWords.filter { !it.equals(top, true) }.toMutableList()
+                    rest.add(if (hasExact) minOf(3, rest.size) else 0, top)
+                    rest.toList()
+                }
+            }
             val recalled = if (isSecureField()) null else store.recalledSentence(sentence)
             currentRecalled = recalled
 
@@ -863,13 +882,16 @@ class AIKeyboardService : InputMethodService() {
                 // Round 10: no odd chains ("I live in a lot", "that you") among the non-own phrases.
                 val rest = uniquePhrases.filter { p -> historyOwn.none { it.equals(p, true) } && !p.equals(recalled, true) }.mapNotNull { store.naturalPrefix(it) }
                 val seenP = HashSet<String>()
-                val merged = (listOfNotNull(recalled) + historyOwn + extPhrases + rest).filter { seenP.add(it.lowercase()) }
+                // 1.5 (parity with Swift/iOS): "send the app to " -> his recent topic phrase ("the internal test").
+                val topicP = if (prefix.isEmpty() && hasTrailingSpace && !isSecureField()) listOfNotNull(store.recentTopicPhrase(prevTok)) else emptyList()
+                val merged = (listOfNotNull(recalled) + topicP + historyOwn + extPhrases + rest).filter { seenP.add(it.lowercase()) }
                 uniquePhrases = merged.filter { p -> merged.none { q -> q.length > p.length && q.lowercase().startsWith(p.lowercase() + " ") } }
             }
             // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
             if (ctxSentence.isBlank()) uniquePhrases = uniquePhrases.take(2) + ("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
 
-            updateCandidateBar(uniqueWords, uniquePhrases)
+            val aligned = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(uniqueWordsNb, uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
+            updateCandidateBar(aligned.first, aligned.second.take(3).ifEmpty { aligned.second })
         }
         debounceRunnable = runnable
         mainHandler.postDelayed(runnable, 90L)

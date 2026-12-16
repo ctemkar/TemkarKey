@@ -1119,7 +1119,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 primaryPool = (Array(primaryPool.prefix(at)) + [matchCase(ing)] + Array(primaryPool.dropFirst(at))).filter { iSeen.insert($0.lowercased()).inserted }
             }
             if !prefix.isEmpty { primaryPool = primaryPool.filter { !store.isLearnedSlip($0) } }
-            primaryPool = PersonalHistoryStore.numberAgree(primaryPool, context: sentence, prefix: prefix)
+            primaryPool = store.numberAgreeHis(primaryPool, context: sentence, prefix: prefix)
             var uniqueWords = Array((primaryPool + extraFallback).filter { !echoesPrev($0) }.prefix(12))
             // Mid-word: only words that complete the typed letters (or the correction of a typo); no
             // look-alikes such as "which" for "quicly", and never a misspelled word.
@@ -1141,6 +1141,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             uniqueWords = (guessedWords.map(matchCase) + uniqueWords).filter { seenW.insert($0.lowercased()).inserted }.prefix(12).map { $0 }
             // Only complete real (or learned) words: never a typed fragment ("qui", "th") or misspelling ("quicly").
             uniqueWords = uniqueWords.filter { store.isShowablePill($0, typedPrefix: prefix) }
+            // 1.5: nearby-key slips ("gjr" -> "the"). First when nothing completes the letters exactly; otherwise after the top 3.
+            if prefix.count >= 2, !store.isKnownWord(prefix) || prefix.count == 2,
+               let nb = store.neighborTypoMatches(typed: prefix, previousWord: prevWord, limit: 1).first {
+                let lpN = prefix.lowercased()
+                // Only common words or his own count as real completions ("oswald" does not); 2 letters that
+                // start common words ("bi" -> big, bill) get no correction.
+                let hasExact = uniqueWords.contains { $0.lowercased().hasPrefix(lpN) && $0.lowercased() != lpN && store.isStrongWord($0) }
+                if !(hasExact && prefix.count == 2) {
+                    uniqueWords.removeAll { $0.caseInsensitiveCompare(nb) == .orderedSame }
+                    uniqueWords.insert(matchCase(nb), at: hasExact ? min(3, uniqueWords.count) : 0)
+                }
+            }
             if uniqueWords.isEmpty { uniqueWords = ["the", "a", "to"] }
             // Empty field: lead with starters (I / Hi / Thanks ...), not words learned mid-sentence.
             if trimmedNow.isEmpty {
@@ -1183,6 +1195,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 merged = merged.filter { p in !merged.contains { q in q.count > p.count && q.lowercased().hasPrefix(p.lowercased() + " ") } }
                 do { let fctx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count)); merged = merged.filter { recalled.contains($0) || store.ownFragmentOK(context: fctx, phrase: $0) } }
                 uniquePhrases = merged
+            }
+            do {
+                // 1.5: the phrase row extends the words currently suggested.
+                let actx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
+                let al = store.alignPhrases(words: uniqueWords, phrases: uniquePhrases, prefix: prefix, context: actx, recalled: recalled)
+                uniqueWords = al.words
+                uniquePhrases = Array(al.phrases.prefix(3))
             }
             let shownPhrases = uniquePhrases
             if Task.isCancelled { return }

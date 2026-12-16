@@ -368,6 +368,29 @@ import XCTest
         let back = r.phrases.contains { $0.lowercased().hasPrefix(accepted.lowercased()) } || r.words.contains { $0.lowercased() == accepted.lowercased() }
         check("generated-not-learned", !back, "accepted=[\(accepted)] words=\(r.words) phrases=\(r.phrases)")
       } else { log("SKIP generated-not-learned (no phrase pill) words=\(r.words) phrases=\(r.phrases)") }
+      // 1.5: nearby-key slips ("gjr" -> "the": g/t, j/h, r/e) suggest the real word; exact prefixes are kept
+      for (t, want) in [("This could be the gjr", "the"), ("I will cakk", "call"), ("what os", "is")] {
+        clear(); typeStr(t); usleep(2_500_000); r = rows()
+        let wl = r.words.map { $0.lowercased() }
+        check("nb-typo-\(t)", wl.prefix(3).contains(want), "want \(want) in top3 words=\(r.words) phrases=\(r.phrases)")
+      }
+      do {
+        clear(); typeStr("bi"); usleep(2_500_000); r = rows()
+        let wl = r.words.map { $0.lowercased() }
+        check("nb-keeps-common-completions-bi", !wl.isEmpty && wl.prefix(3).allSatisfy { $0.hasPrefix("bi") }, "words=\(r.words)")
+      }
+      clear(); typeStr("to do it cont"); usleep(2_500_000); r = rows()
+      check("nb-keeps-exact-prefix-cont", r.words.prefix(3).contains { $0.lowercased().hasPrefix("cont") }, "words=\(r.words)")
+      // 1.5: the phrase row extends the words currently suggested (after a space and mid-word)
+      for t in ["send the app to ", "I hope you ", "send the app t", "quic", "Instead of "] {
+        clear(); typeStr(t); usleep(2_500_000); r = rows()
+        let wl = r.words.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        let ph = r.phrases.filter { $0.contains(" ") && !$0.hasPrefix("ⓘ") }
+        let top3 = Array(wl.prefix(3))
+        let linked = ph.filter { p in top3.contains((p.split(separator: " ").first.map(String.init) ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)) }
+        let recalledWhole = ph.contains { p in p.split(separator: " ").count >= 5 }
+        check("v15-phrase-extends-words-[\(t)]", !ph.isEmpty && (!linked.isEmpty || recalledWhole), "words=\(r.words) phrases=\(r.phrases)")
+      }
       // R8: empty field after learning shows starters, not a lone learned word
       clear(); usleep(2_500_000); r = rows()
       check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("chetan") }, "words=\(r.words) phrases=\(r.phrases)")

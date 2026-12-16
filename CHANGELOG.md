@@ -3,7 +3,19 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
-## Unreleased (next = 1.5)
+## Unreleased (next = 1.6)
+
+## 1.5 (stamp 202612161714)
+- Nearby-key typo guessing: slips such as "gjr" -> "the", "cakk" -> "call" (exact-prefix completions keep their place).
+- Phrase suggestions extend the words currently shown (alignPhrases on Mac, iPhone and Android); mid-word phrases stay visible on the Mac bar.
+- Singular/plural follows his own usage when there is no determiner (numberAgreeHis).
+- Empty field after learning still leads with starters (I / Hi / The), not a learned name such as "Chetan".
+- Tests: iOS/Android checks for nearby-key fixes, phrase-extends-words, and empty starters.
+- Mac: "send the app to " offers his recent topic phrase first again ("the internal test"); the final Mac stage keeps the same layout as the first bar.
+- Nearby-key fix goes first when the only completions are names he never typed ("what os" -> is), and is not added for 2 letters that start common words ("bi" -> big, bill).
+- Mac: "beca" -> "because I"; "my colleague has the A" -> APK (the controller no longer glued "the A" into "theA").
+- Android: his recent topic phrase after to/into/from/on (parity with Mac/iPhone); a physical or injected Enter learns the sentence like the on-screen return key.
+- Tests: Mac e2e runs the Spotlight step last and reports SKIP when Cmd+Space from the test cannot open Spotlight (Spotlight app suggestions untested on Mac); "what os" is a real top-3 check; new "bi" check; Android topic/APK/beca cases.
 
 ## 1.4 (stamp 202612160710)
 - His real next-word candidates come before the generic "and / is / of" guesses after an unfamiliar word, but stale generic words ("the" -> same/best) do not (bench top-1 55.1 -> 55.5, top-3 71.0 -> 71.7, keys 57.7 -> 58.3).

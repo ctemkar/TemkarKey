@@ -533,6 +533,10 @@ final class AIKeyboardController: IMKInputController {
         rollingPreviousSentences = String(combined.suffix(320))
     }
 
+    static func trimLeadingSpaces(_ s: String) -> String {
+        String(s.drop { $0 == " " || $0 == "\t" })
+    }
+
     private func resolveParagraphContext(from client: IMKTextInput) -> (previousSentences: String, currentSentence: String) {
         let sel = client.selectedRange()
         if sel.location != NSNotFound, sel.location > 0 {
@@ -543,12 +547,12 @@ final class AIKeyboardController: IMKInputController {
                 let boundaries = CharacterSet(charactersIn: ".!?\n")
                 if let lastBreak = raw.rangeOfCharacter(from: boundaries, options: .backwards) {
                     let prev = String(raw[..<lastBreak.upperBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let curr = String(raw[lastBreak.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    let curr = Self.trimLeadingSpaces(String(raw[lastBreak.upperBound...]))   // 1.5: keep a trailing space ("the A" was read as "theA")
                     rollingPreviousSentences = String(prev.suffix(320))
                     rollingBuffer = curr
                     return (rollingPreviousSentences, curr)
                 }
-                let curr = raw.trimmingCharacters(in: .whitespaces)
+                let curr = Self.trimLeadingSpaces(raw)
                 rollingBuffer = curr
                 return (rollingPreviousSentences, curr)
             }

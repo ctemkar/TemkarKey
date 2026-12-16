@@ -18,6 +18,7 @@
 		600E257AE5A0BEDB66F345AA /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 87438C698E2DEDAD40BB260C /* Vision.framework */; };
 		73630C0BBA342A72D8D5D605 /* en_words_freq.txt in Resources */ = {isa = PBXBuildFile; fileRef = 338CAC2201B19DDCB29F571D /* en_words_freq.txt */; };
 		756A8F03D113A16F0F92BADC /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 913F74B090BAAE166D4155AA /* ShareViewController.swift */; };
+		899526A4E3BBEA8830752B71 /* KBTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 424F414B51664DB76A2F7A07 /* KBTests.swift */; };
 		89A9D9F34D1F8024C0D673CD /* AIKeyboardShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B9644580B1003DAC76B0A837 /* AIKeyboardShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		9291B15A334FFB493DF8BA28 /* PersonalHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A732E0C3C1AD397A45484E9 /* PersonalHistoryStore.swift */; };
 		A20043D9952C8B39CAE79970 /* smollm2-135m-q4_k_m.gguf in Resources */ = {isa = PBXBuildFile; fileRef = BF4342960ACC5DBE7D4D4E67 /* smollm2-135m-q4_k_m.gguf */; };
@@ -41,6 +42,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = ED9278B5BD3EC7FECEF8B29A;
 			remoteInfo = AIKeyboardShareExtension;
+		};
+		BF69B52E37C1288EE7B8ABB7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1699DCBFB31849DA292E72F5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1FEC516D277AD0B99EF7725B;
+			remoteInfo = AIKeyboardiOS;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -76,8 +84,10 @@
 		2B20FE36FE98284D2958490E /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
 		31934F6FFA0D2534CC9B4D98 /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
 		338CAC2201B19DDCB29F571D /* en_words_freq.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = en_words_freq.txt; sourceTree = "<group>"; };
+		424F414B51664DB76A2F7A07 /* KBTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KBTests.swift; sourceTree = "<group>"; };
 		527298A157732B71CE3CCA24 /* AIKeyboardiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AIKeyboardiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		546E789DE5945C2C152F443C /* AIKeyboardExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AIKeyboardExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5832674D8C1239BA1B879213 /* AIKeyboardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AIKeyboardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		69C1619DD4AE301FDDA4552B /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		767934037149737F7BC3575F /* llama.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = llama.xcframework; path = ../Deps/llama.xcframework; sourceTree = "<group>"; };
 		87438C698E2DEDAD40BB260C /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
@@ -141,6 +151,14 @@
 			path = AIKeyboardExtension;
 			sourceTree = "<group>";
 		};
+		359504853FDBC222B9B7CAFF /* AIKeyboardUITests */ = {
+			isa = PBXGroup;
+			children = (
+				424F414B51664DB76A2F7A07 /* KBTests.swift */,
+			);
+			path = AIKeyboardUITests;
+			sourceTree = "<group>";
+		};
 		4E40D292DFA9BCA23F4E6C83 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -159,6 +177,7 @@
 				546E789DE5945C2C152F443C /* AIKeyboardExtension.appex */,
 				527298A157732B71CE3CCA24 /* AIKeyboardiOS.app */,
 				B9644580B1003DAC76B0A837 /* AIKeyboardShareExtension.appex */,
+				5832674D8C1239BA1B879213 /* AIKeyboardUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -178,6 +197,7 @@
 				26C372CB9CBAED4F3E3AED01 /* AIKeyboardExtension */,
 				063ED19B54BABFFB37786341 /* AIKeyboardiOS */,
 				8CFA91124F34BE9B4EA9ADE6 /* AIKeyboardShareExtension */,
+				359504853FDBC222B9B7CAFF /* AIKeyboardUITests */,
 				D056F422ED1965AA30DF3166 /* Deps */,
 				A025D70F84EA449CF53388EB /* Sources */,
 				4E40D292DFA9BCA23F4E6C83 /* Frameworks */,
@@ -230,6 +250,24 @@
 			productReference = 527298A157732B71CE3CCA24 /* AIKeyboardiOS.app */;
 			productType = "com.apple.product-type.application";
 		};
+		49C36D2EB8E9992894DDB7DA /* AIKeyboardUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2A79AF9E864782E2A9A5768A /* Build configuration list for PBXNativeTarget "AIKeyboardUITests" */;
+			buildPhases = (
+				DEF57E2E0805031781097022 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1BB851772AA2D93F94528491 /* PBXTargetDependency */,
+			);
+			name = AIKeyboardUITests;
+			packageProductDependencies = (
+			);
+			productName = AIKeyboardUITests;
+			productReference = 5832674D8C1239BA1B879213 /* AIKeyboardUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		DEBBB9D1EB3ADDBDE850A412 /* AIKeyboardExtension */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8F5E8C3E50FDCFB45D751C79 /* Build configuration list for PBXNativeTarget "AIKeyboardExtension" */;
@@ -279,6 +317,10 @@
 					1FEC516D277AD0B99EF7725B = {
 						DevelopmentTeam = A6P8B9V3F4;
 					};
+					49C36D2EB8E9992894DDB7DA = {
+						DevelopmentTeam = A6P8B9V3F4;
+						TestTargetID = 1FEC516D277AD0B99EF7725B;
+					};
 					DEBBB9D1EB3ADDBDE850A412 = {
 						DevelopmentTeam = A6P8B9V3F4;
 					};
@@ -304,6 +346,7 @@
 				1FEC516D277AD0B99EF7725B /* AIKeyboardiOS */,
 				DEBBB9D1EB3ADDBDE850A412 /* AIKeyboardExtension */,
 				ED9278B5BD3EC7FECEF8B29A /* AIKeyboardShareExtension */,
+				49C36D2EB8E9992894DDB7DA /* AIKeyboardUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -337,6 +380,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DEF57E2E0805031781097022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				899526A4E3BBEA8830752B71 /* KBTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F48CC363BD936C861F4AE8F0 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -359,6 +410,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		1BB851772AA2D93F94528491 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1FEC516D277AD0B99EF7725B /* AIKeyboardiOS */;
+			targetProxy = BF69B52E37C1288EE7B8ABB7 /* PBXContainerItemProxy */;
+		};
 		42155131E86CB603CBF9ECD6 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = DEBBB9D1EB3ADDBDE850A412 /* AIKeyboardExtension */;
@@ -429,6 +485,23 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.inputmethod.AIKeyboardiOS.Share;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2CDBDF7FFA0F282FA277DCDE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.local.inputmethod.AIKeyboardUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = AIKeyboardiOS;
 			};
 			name = Debug;
 		};
@@ -619,9 +692,35 @@
 			};
 			name = Release;
 		};
+		F9D092D5D6315A9D7228C4AA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.local.inputmethod.AIKeyboardUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = AIKeyboardiOS;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		2A79AF9E864782E2A9A5768A /* Build configuration list for PBXNativeTarget "AIKeyboardUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CDBDF7FFA0F282FA277DCDE /* Debug */,
+				F9D092D5D6315A9D7228C4AA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		6C0DB9CC4A052D1EA05A9306 /* Build configuration list for PBXNativeTarget "AIKeyboardShareExtension" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

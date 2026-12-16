@@ -72,3 +72,24 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardiOS.Share
         INFOPLIST_FILE: AIKeyboardShareExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+  AIKeyboardUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: AIKeyboardUITests
+    dependencies:
+      - target: AIKeyboardiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: AIKeyboardiOS
+schemes:
+  UT:
+    build:
+      targets:
+        AIKeyboardiOS: all
+        AIKeyboardUITests: all
+    test:
+      targets:
+        - AIKeyboardUITests

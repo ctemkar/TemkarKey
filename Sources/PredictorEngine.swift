@@ -242,7 +242,28 @@ final class PredictorEngine: @unchecked Sendable {
             if !isKnown, primaryWords.count < 3, prefix.count >= 3 {
                 primaryWords = self.deduplicate(primaryWords + PersonalHistoryStore.uncensoredPrefixMatches(prefix: prefix, limit: 3))
             }
+            // 1.5: nearby-key slips. With no exact-prefix completion, the neighbour correction leads; otherwise it
+            // follows the exact completions (exact-prefix matches are never dropped).
+            var neighborHits: [String] = []
+            if !prefix.isEmpty, prefix.count >= 2, !self.store.isKnownWord(prefix) || prefix.count == 2 {
+                neighborHits = self.store.neighborTypoMatches(typed: prefix, previousWord: effectivePrevWord, limit: 3)
+                if !neighborHits.isEmpty {
+                    let lpN = prefix.lowercased()
+                    // Only common words or his own count as real completions; names he never typed ("oswald") do not.
+                    let hasExact = primaryWords.contains { $0.lowercased().hasPrefix(lpN) && $0.lowercased() != lpN && self.store.isShowablePill($0, typedPrefix: "") && self.store.isStrongWord($0) }
+                    // 2 letters that start common words ("bi" -> big, bill, bit): no correction at all.
+                    if hasExact && prefix.count == 2 { neighborHits = [] }
+                }
+                if !neighborHits.isEmpty {
+                    let lpN = prefix.lowercased()
+                    let hasExact = primaryWords.contains { $0.lowercased().hasPrefix(lpN) && $0.lowercased() != lpN && self.store.isShowablePill($0, typedPrefix: "") && self.store.isStrongWord($0) }
+                    var seenN = Set<String>()
+                    primaryWords = hasExact ? self.deduplicate(primaryWords + neighborHits)
+                                            : (neighborHits + primaryWords).filter { seenN.insert($0.lowercased()).inserted }
+                }
+            }
             var wordMatches = self.rankWordsForSentence(primaryWords, sentence: ctxSentence, prefix: prefix)
+
             // Round 10: what he usually writes after these words (his sentences, 3/2/1 words of context) goes first.
             do {
                 let lp = prefix.lowercased()
@@ -278,7 +299,7 @@ final class PredictorEngine: @unchecked Sendable {
             }
             // 1.3: no slip he typed once or twice ("coing", "convertign").
             if !prefix.isEmpty { wordMatches = wordMatches.filter { !self.store.isLearnedSlip($0) } }
-            wordMatches = PersonalHistoryStore.numberAgree(wordMatches, context: ctxSentence, prefix: prefix)
+            wordMatches = self.store.numberAgreeHis(wordMatches, context: ctxSentence, prefix: prefix)
             // Phrases must fit the sentence: none while a word is half typed (no "The pills still
             // don't show up..." after "th"), and after a space only short ones led by a top word.
             let prevTokenForPhrases = ctxSentence.split(separator: " ").last.map(String.init) ?? ""
@@ -297,7 +318,15 @@ final class PredictorEngine: @unchecked Sendable {
             // No words shorter than what he already typed that don't continue it ("be" for "beca").
             let wordPills0 = self.store.guessWords(prefix: prefix, previousWord: guessPrev, atStart: atStartNow, have: Array(wordMatches.prefix(6)), count: 6)
                 .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count }
-            let wordPills = self.store.preferExtensionOverEcho(wordPills0, prefix: prefix, previousWord: guessPrev)
+            var wordPills = self.store.preferExtensionOverEcho(wordPills0, prefix: prefix, previousWord: guessPrev)
+            // 1.5: place the neighbour-key correction last, after every reranking: first when nothing completes the
+            // typed letters exactly, otherwise third (exact-prefix matches keep their place).
+            if let top = neighborHits.first {
+                let hasExact = wordPills.contains { $0.lowercased().hasPrefix(lpx) && $0.lowercased() != lpx && self.store.isStrongWord($0) }
+                wordPills.removeAll { $0.caseInsensitiveCompare(top) == .orderedSame }
+                // Exact completions exist ("cont" -> continuing): the correction goes after the top 3, never displacing them.
+                if hasExact { wordPills.insert(top, at: min(3, wordPills.count)) } else { wordPills.insert(top, at: 0) }
+            }
             // Round 9: phrases built from the top word pills (his own sentences stay first).
             let recalledNow = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
             do {
@@ -330,19 +359,31 @@ final class PredictorEngine: @unchecked Sendable {
             let dangling: Set<String> = ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its", "where", "when", "which", "who", "what", "not", "than", "will", "would", "can", "could", "should", "must", "i", "we", "they", "he", "she"]
             phraseCands = phraseCands.filter { p in
                 guard let lc = p.last, lc.isLetter || lc.isNumber, let l = p.split(separator: " ").last else { return true }
+                let toks = p.split(separator: " ").map { $0.lowercased() }
+                // 1.5: "because I" / "so we" read naturally (same as iPhone and Android).
+                if toks.count == 2, ["because", "so", "if", "when", "but", "and"].contains(toks[0]), ["i", "we", "they", "he", "she"].contains(toks[1]) { return true }
                 return !dangling.contains(l.lowercased())
             }
             do { var seenN = Set<String>(); phraseCands = phraseCands.filter { seenN.insert(normP($0)).inserted } }
             phraseCands = phraseCands.filter { p in !phraseCands.contains { q in normP(q).count > normP(p).count && normP(q).hasPrefix(normP(p) + " ") } }
             do { let fctx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count)); phraseCands = phraseCands.filter { self.store.ownFragmentOK(context: fctx, phrase: $0) } }
-            let phraseList: [String] = Array(phraseCands.prefix(3))
+            var phraseList: [String] = Array(phraseCands.prefix(3))
             // Keep the bar full: a 4th word when there are fewer than 2 phrases.
             if phraseList.count < 3, wordPills.count > wordsFinal.count {
-                var seenW = Set<String>(); wordsFinal = Array(wordPills.prefix(max(3, 6 - phraseList.count))).enumerated().filter { $0.offset < 3 || lpx.isEmpty || $0.element.lowercased().hasPrefix(lpx) }.map { $0.element }.filter { seenW.insert($0.lowercased()).inserted }
+                var seenW = Set<String>(); wordsFinal = Array(wordPills.prefix(max(3, 6 - phraseList.count))).enumerated().filter { $0.offset < 3 || lpx.isEmpty || $0.element.lowercased().hasPrefix(lpx) || (neighborHits.first?.caseInsensitiveCompare($0.element) == .orderedSame) }.map { $0.element }.filter { seenW.insert($0.lowercased()).inserted }
             }
+            do {
+                let actx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
+                let al = self.store.alignPhrases(words: wordsFinal, phrases: phraseList, prefix: prefix, context: actx, recalled: recalled)
+                wordsFinal = al.words; phraseList = Array(al.phrases.prefix(3))
+            }
+            // 1.5: mid-word the Mac bar is one row of 6; keep room for the phrases that extend the top words
+            // (words came first and filled all 6 slots, so the phrases never showed).
+            let midWords: [String] = phraseList.isEmpty ? wordsFinal
+                : Array(wordsFinal.prefix(max(3, 6 - recalled.count - min(2, phraseList.count))))
             let immediateList = recalled + (prefix.isEmpty
                 ? (phraseList + wordsFinal)
-                : (wordsFinal + phraseList))
+                : (midWords + phraseList + Array(wordsFinal.dropFirst(midWords.count))))
             let immediate = self.showable(immediateList, recalled: recalled, prefix: prefix)
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
@@ -393,13 +434,9 @@ final class PredictorEngine: @unchecked Sendable {
                     llmCompletions, sentence: sentence, hasTrailingSpace: sentence.hasSuffix(" "),
                     prefix: prefix, previousWord: prevTokenForPhrases, topWords: Array(wordMatches.prefix(6)),
                     hasConversation: hasConvSignal, maxWords: 5, limit: 2, contextText: convContext)
-                let combined: [String]
-                if gatedLLM.isEmpty {
-                    combined = wordSuggestions + phraseList
-                } else {
-                    combined = wordSuggestions + phraseList + gatedLLM
-                }
-                let final = self.showable(recalled + combined, recalled: recalled, prefix: prefix)
+                // 1.5: same layout as the immediate bar (words first used to push the phrases out of the 6 slots).
+                _ = wordSuggestions
+                let final = self.showable(immediateList + gatedLLM, recalled: recalled, prefix: prefix)
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
                     completion(final)

@@ -810,6 +810,21 @@ class PersonalHistoryStore private constructor(context: Context) :
         return -1
     }
 
+    /** 1.5: a word worth keeping ahead of a nearby-key correction: common English, his own, or a frequent dictionary word. */
+    fun isStrongWord(w: String): Boolean {
+        val lw = w.lowercase()
+        return commonEnglishWordSet.contains(lw) || userWordCount(lw) >= 1 || typoCorrector.isCommonWord(lw, 5000)
+    }
+
+    /** 1.5: a 3+ word phrase that is part of one of his last 200 sentences ("the internal test"). */
+    fun ownRecentFragment(p: String): Boolean {
+        val f = p.trim()
+        if (f.split(Regex("\\s+")).size < 3) return false
+        return readableDatabase.rawQuery(
+            "SELECT 1 FROM (SELECT sentence FROM style_sentences ORDER BY rowid DESC LIMIT 200) WHERE instr(lower(sentence), lower(?)) > 0 LIMIT 1;",
+            arrayOf(f)).use { it.moveToFirst() }
+    }
+
     fun ownSentenceExists(s: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM style_sentences WHERE lower(sentence) = lower(?) LIMIT 1;", arrayOf(s))
             .use { it.moveToFirst() }
@@ -1530,6 +1545,183 @@ class PersonalHistoryStore private constructor(context: Context) :
     }
 
     /** v1.2 (parity with Swift recentTopic): uncommon words he typed in the last 3 days, weighted by recency, that complete the prefix. */
+    private fun nbSub(a: Char, b: Char): Double {
+        if (a == b) return 0.0
+        val c1 = qwertyCoords[a] ?: return 1.2
+        val c2 = qwertyCoords[b] ?: return 1.2
+        return if (kotlin.math.hypot(c1.first - c2.first, c1.second - c2.second) <= 1.5) 0.4 else 1.2
+    }
+
+    /** 1.5 (parity with Swift): nearby-key slips ("gjr" -> "the"), real words only, weighted by frequency, his use and context. */
+    fun neighborTypoMatches(typed: String, previousWord: String?, limit: Int = 3): List<String> {
+        val t = typed.lowercase()
+        if (t.length < 2 || t.length > 14 || !t.all { it in 'a'..'z' }) return emptyList()
+        var shortKnown = false
+        if (commonEnglishWordSet.contains(t) || typoCorrector.rank(t) != null) {
+            if (t.length != 2) return emptyList()
+            shortKnown = true
+        }
+        val n = t.length
+        fun cost(w: String): Double {
+            var best = Double.MAX_VALUE
+            for (len in listOf(n, n - 1, n + 1)) {
+                if (len < 1 || len > w.length) continue
+                val c = w.substring(0, len)
+                val dp = Array(n + 1) { DoubleArray(len + 1) { 9.0 } }
+                dp[0][0] = 0.0
+                for (i in 0..n) for (j in 0..len) {
+                    val cur = dp[i][j]; if (cur >= 9.0) continue
+                    if (i < n && j < len) dp[i + 1][j + 1] = minOf(dp[i + 1][j + 1], cur + nbSub(t[i], c[j]))
+                    if (i < n) dp[i + 1][j] = minOf(dp[i + 1][j], cur + 1.0)
+                    if (j < len) dp[i][j + 1] = minOf(dp[i][j + 1], cur + 1.0)
+                }
+                best = minOf(best, dp[n][len] + (if (len == n) 0.0 else 0.3))
+            }
+            return best
+        }
+        val budget = if (n <= 3) 1.45 else 0.45 * n * 0.75 + 0.3
+        val pool = HashMap<String, Pair<Int, Int>>()
+        commonEnglishWords.forEachIndexed { i, w -> pool[w.lowercase()] = Pair(i, 0) }
+        readableDatabase.rawQuery("SELECT lower, count FROM user_vocab ORDER BY count DESC LIMIT 3000;", null).use { c ->
+            while (c.moveToNext()) {
+                val w = c.getString(0).lowercase(); val k = c.getInt(1)
+                val e = pool[w]
+                if (e != null) pool[w] = Pair(e.first, k) else if (k >= 2 || typoCorrector.rank(w) != null) pool[w] = Pair(4000, k)
+            }
+        }
+        val prev = previousWord.orEmpty().lowercase().trim { !it.isLetter() && it != '\'' }
+        val ctxNext = if (prev.isEmpty()) emptySet() else contextNextWordsScored(prev + " ").take(8).map { it.word.lowercase() }.toSet()
+        val scored = ArrayList<Triple<String, Double, Boolean>>()
+        for ((w, info) in pool) {
+            if (w.length < n - 1 || !w.all { it.isLetter() }) continue
+            if (w.startsWith(t) || w == t) continue
+            if (nbSub(t[0], w[0]) > 0.4) continue
+            val c = cost(w)
+            if (c > budget || c <= 0.0) continue
+            var sc = c + 0.12 * kotlin.math.ln(1.0 + info.first) - minOf(0.5, 0.12 * info.second)
+            if (w in ctxNext) sc -= 0.6
+            if (w.length == n) sc -= 0.15
+            val okShort = !shortKnown || (w.length == 2 && (typoCorrector.rank(w) ?: Int.MAX_VALUE) < 150 && t.indices.all { nbSub(t[it], w[it]) <= 0.4 })
+            if (okShort) scored.add(Triple(w, sc, true))
+        }
+        return scored.sortedBy { it.second }.take(limit).map { it.first }
+    }
+
+    private fun pKey(x: String) = x.lowercase().replace('’', '\'').trim { it.isWhitespace() || (it in "!?.,;:\"()[]" ) }
+    private fun pFirst(p: String) = pKey(p.trim().split(Regex("\\s+")).firstOrNull().orEmpty())
+    private val alignFunc = setOf("the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "was", "were", "be", "been", "but", "or", "by", "as", "if", "so", "my", "your", "i", "you", "it", "that", "this", "we", "he", "she", "they", "me", "will", "would", "can", "could", "do", "have", "has", "had")
+
+    /** 1.5 (parity with Swift alignPhrases): phrases extend the words currently suggested. */
+    fun alignPhrases(words: List<String>, phrases: List<String>, prefix: String, context: String, recalled: List<String>): Pair<List<String>, List<String>> {
+        val recSet = recalled.map { pKey(it) }.toSet()
+        var ws = words
+        val lp = prefix.lowercase()
+        var ctxBase = context
+        if (prefix.isNotEmpty() && ctxBase.lowercase().endsWith(lp)) ctxBase = ctxBase.dropLast(prefix.length)
+        fun shownOf(l: List<String>) = l.filter { !it.contains(' ') && !it.startsWith("ⓘ") }
+        if (lp.isEmpty() && ctxBase.isNotBlank()) {
+            val shownKeys = shownOf(ws).take(6).map { pKey(it) }.toMutableList()
+            val extra = ArrayList<String>()
+            val pv = ctxBase.trim().split(Regex("\\s+")).lastOrNull()?.lowercase()?.trim { !it.isLetter() } ?: ""
+            for (p in phrases) {
+                if (pKey(p) in recSet) continue
+                val f = pFirst(p)
+                if (f.isEmpty() || f in shownKeys) continue
+                if (f in alignFunc && pv !in listOf("to", "into", "from", "on", "at", "in")) continue
+                extra.add(p.trim().split(Regex("\\s+")).first().trim { !it.isLetterOrDigit() && it != '\'' })
+                shownKeys.add(f)
+            }
+            if (extra.isNotEmpty()) {
+                val at = minOf(1, ws.size)
+                ws = (ws.take(at) + extra + ws.drop(at)).distinctBy { pKey(it) }
+            }
+        }
+        val shown = shownOf(ws)
+        val top = shown.take(3)
+        val topKeys = top.map { pKey(it) }
+        val shown6 = shown.take(6).map { pKey(it) }
+        val out = ArrayList<String>()
+        val seenP = HashSet<String>()
+        for (p in phrases) {
+            val k = pKey(p)
+            if (!seenP.add(k)) continue
+            if (k in recSet || pFirst(p) in shown6) out.add(p)
+        }
+        for (lead in top) {
+            val lk = pKey(lead)
+            if (out.any { pKey(it) !in recSet && pFirst(it) == lk }) continue
+            val cands = ArrayList<String>()
+            contextPhrase(ctxBase, lead, 4)?.let { cands.add(it) }
+            for (v in 0..1) buildPhrase(lead, v, 4)?.let { cands.add(it) }
+            for (c in cands) {
+                val np = naturalPrefix(c) ?: continue
+                if (np.trim().split(Regex("\\s+")).size < 2 || pFirst(np) != lk || !phraseIsNatural(np)) continue
+                val nk = pKey(np)
+                if (out.any { pKey(it).startsWith(nk + " ") || nk.startsWith(pKey(it) + " ") }) continue
+                if (seenP.add(nk)) { out.add(np); break }
+            }
+        }
+        // 1.5 (parity with Swift): mid-word, extend a shown word with the words HE most often writes after it.
+        if (lp.isNotEmpty()) {
+            val dangling = setOf("and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "is", "are", "was", "my", "your", "will", "can", "i")
+            for (lead in top) {
+                val lk = pKey(lead)
+                if (out.any { pKey(it) !in recSet && pFirst(it) == lk }) continue
+                for (n1 in userWordPicks("", lk, 4)) {
+                    val k1 = n1.lowercase()
+                    if (k1 == lk || k1 in listOf("and", "is", "of") || !isShowablePill(n1, "")) continue
+                    val cands = ArrayList<String>()
+                    for (n2 in userWordPicks("", k1, 3)) if (n2.lowercase() != k1 && isShowablePill(n2, "")) cands.add("$lead $n1 $n2")
+                    cands.add("$lead $n1")
+                    var added = false
+                    for (c in cands) {
+                        val n = naturalPrefix(c) ?: continue
+                        val nt = n.trim().split(Regex("\\s+"))
+                        if (nt.size < 2 || pFirst(n) != lk || !phraseIsNatural(n)) continue
+                        if (nt.last().lowercase() in dangling && n.last().isLetter()) continue
+                        val pvT = ctxBase.trim().split(Regex("\\s+")).lastOrNull()?.lowercase() ?: ""
+                        if (pvT.isNotEmpty() && nt[1].lowercase() == pvT) continue
+                        val nk = pKey(n)
+                        if (out.any { pKey(it).startsWith(nk + " ") || nk.startsWith(pKey(it) + " ") }) continue
+                        if (seenP.add(nk)) { out.add(n); added = true; break }
+                    }
+                    if (added) break
+                }
+            }
+        }
+        val rec = out.filter { pKey(it) in recSet }
+        val rest = out.filter { pKey(it) !in recSet }
+        // 1.5: a phrase from what he just wrote ("the internal test") comes first.
+        val ordered = rest.withIndex().sortedWith(compareBy({ if (ownRecentFragment(it.value)) -1 else { val i = topKeys.indexOf(pFirst(it.value)); if (i < 0) 9 else i } }, { it.index })).map { it.value }
+        return Pair(ws, (rec + ordered).take(4))
+    }
+
+    /** 1.5 (parity with Swift recentTopic): after "to/into/from/on", the noun phrase he wrote most recently after "the" ("the internal test"). */
+    fun recentTopicPhrase(previousWord: String): String? {
+        val pv = previousWord.lowercase().trim { !it.isLetter() }
+        if (pv !in listOf("to", "into", "from", "on")) return null
+        val now = System.currentTimeMillis() / 1000.0
+        val pair = HashMap<String, Pair<String, Double>>()
+        fun content(t: String): Boolean { val l = t.lowercase(); return l.length >= 3 && l !in phraseFunctionWords && l !in functionWordsR8 && l.all { it.isLetter() || it == '\'' } }
+        readableDatabase.rawQuery(
+            "SELECT sentence, last_used FROM style_sentences WHERE last_used > ? ORDER BY last_used DESC LIMIT 400;",
+            arrayOf((now - 3 * 86400).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val hours = maxOf(0.0, (now - c.getDouble(1)) / 3600.0)
+                val w = 1 + 6 * Math.pow(0.5, hours / 12)
+                val toks = ctxTokens(c.getString(0))
+                for (i in 1 until toks.size - 1) {
+                    if (toks[i - 1].lowercase() != "the" || !content(toks[i]) || !content(toks[i + 1])) continue
+                    val k = toks[i].lowercase() + " " + toks[i + 1].lowercase()
+                    val e = pair[k]; pair[k] = Pair(e?.first ?: (toks[i] + " " + toks[i + 1]), (e?.second ?: 0.0) + w)
+                }
+            }
+        }
+        val best = pair.values.filter { it.second >= 5 }.maxByOrNull { it.second } ?: return null
+        return "the " + best.first
+    }
+
     fun recentTopicWords(prefix: String, limit: Int = 1): List<String> {
         val lp = prefix.lowercase()
         if (lp.length < 2) return emptyList()
