@@ -831,10 +831,10 @@ class AIKeyboardService : InputMethodService() {
             val withTopic0 = if (topicPicks.isEmpty()) baseWords else baseWords.take(1) + topicPicks + baseWords.drop(1)
             val ing = store.ingPick(withTopic0.filter { prefix.isEmpty() || it.lowercase().startsWith(prefix.lowercase()) }, prefix, prevWord)
             val withTopic = if (ing == null) withTopic0 else withTopic0.take(2) + matchCase(ing) + withTopic0.drop(2)
-            val uniqueWords = withTopic
+            val uniqueWords = store.numberAgree(withTopic
                 .filter { store.isShowablePill(it, prefix) }
-                .filter { seen.add(it.lowercase()) }
-                .take(12)
+                .filter { seen.add(it.lowercase().replace('’', '\'')) }
+                .take(12), ctxSentence, prefix)
                 .ifEmpty { listOf("the", "a", "to") }
             val recalled = if (isSecureField()) null else store.recalledSentence(sentence)
             currentRecalled = recalled

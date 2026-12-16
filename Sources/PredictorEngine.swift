@@ -272,7 +272,7 @@ final class PredictorEngine: @unchecked Sendable {
                 }
                 let derived = wordMatches.prefix(8).lazy.compactMap { ingForm($0) }.first
                 if let ing = derived ?? TypoCorrector.shared.topCompletions(lp, limit: 40).first(where: { $0.hasSuffix("ing") && $0.count >= lp.count + 3 }) {
-                    let at = min(2, wordMatches.count)
+                    let at = PersonalHistoryStore.ingSlot(wordMatches)
                     wordMatches = self.deduplicate(Array(wordMatches.prefix(at)) + [ing] + Array(wordMatches.dropFirst(at)))
                 }
             }
@@ -334,6 +334,7 @@ final class PredictorEngine: @unchecked Sendable {
             }
             do { var seenN = Set<String>(); phraseCands = phraseCands.filter { seenN.insert(normP($0)).inserted } }
             phraseCands = phraseCands.filter { p in !phraseCands.contains { q in normP(q).count > normP(p).count && normP(q).hasPrefix(normP(p) + " ") } }
+            do { let fctx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count)); phraseCands = phraseCands.filter { self.store.ownFragmentOK(context: fctx, phrase: $0) } }
             let phraseList: [String] = Array(phraseCands.prefix(3))
             // Keep the bar full: a 4th word when there are fewer than 2 phrases.
             if phraseList.count < 3, wordPills.count > wordsFinal.count {

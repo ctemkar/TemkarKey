@@ -1474,6 +1474,34 @@ class PersonalHistoryStore private constructor(context: Context) :
             ?: typoCorrector.topCompletions(lp, 40).firstOrNull { it.endsWith("ing") && it.length >= lp.length + 3 }
     }
 
+    /** 1.4 (parity with Swift 1.3): singular vs plural from the nearest determiner ("every 5 minutes", "these choices", "a sentence"). */
+    fun numberAgree(words: List<String>, context: String, prefix: String): List<String> {
+        if (words.size < 2 || prefix.isEmpty()) return words
+        val lw = words.take(3).map { it.lowercase() }
+        var j = -1
+        for (i in 1 until lw.size) {
+            val a = lw[0]; val b = lw[i]
+            if (minOf(a.length, b.length) < 3) continue
+            if (b == a + "s" || a == b + "s" || b == a + "es" || a == b + "es") { j = i; break }
+        }
+        if (j < 0) return words
+        val toks = ctxTokens(context).map { it.lowercase() }.toMutableList()
+        if (context.isNotEmpty() && !context.last().isWhitespace() && toks.isNotEmpty()) toks.removeAt(toks.size - 1)
+        val sing = setOf("a", "an", "this", "each", "every", "one", "another", "single")
+        val plur = setOf("these", "those", "many", "several", "few", "both", "all", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "multiple", "various", "more", "most", "other", "some")
+        var want: Boolean? = null
+        for (t in toks.reversed().take(3)) {
+            if (t.all { it.isDigit() }) { want = t != "1"; break }
+            if (t in plur) { want = true; break }
+            if (t in sing) { want = false; break }
+        }
+        val plural = want ?: return words
+        val firstIsPlural = lw[0].length > lw[j].length
+        if (firstIsPlural == plural) return words
+        val w = words.toMutableList(); val tmp = w[0]; w[0] = w[j]; w[j] = tmp
+        return w
+    }
+
     fun userWordPicks(prefix: String, previousWord: String?, limit: Int = 3): List<String> {
         val prev = cleanToken(previousWord.orEmpty())?.lowercase().orEmpty()
         val rows = ArrayList<String>()
@@ -1842,7 +1870,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                 val seenC = HashSet<String>()
                 // Words he has typed after this word come before generic guesses ("zorbex" -> "cat").
                 val own = userWordPicks("", previousWord, 3)
-                return (own + cf + have).filter { seenC.add(it.lowercase()) }.take(maxOf(count, have.size))
+                return (own + have + cf).filter { seenC.add(it.lowercase()) }.take(maxOf(count, have.size))
             }
         }
         val out = ArrayList<String>()

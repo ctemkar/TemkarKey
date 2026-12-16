@@ -1948,8 +1948,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func isLearnedSlip(_ word: String) -> Bool {
         let l = word.lowercased()
         guard l.count >= 4, l.allSatisfy({ $0.isASCII && $0.isLetter }), TypoCorrector.shared.rank(of: l) == nil,
+              !TypoCorrector.shared.contains(l), !Self.commonEnglishWordSet.contains(l),
+              !(l.first.flatMap { Self.uncensoredByFirstChar[$0] }?.contains(l) ?? false),   // a real word ("customize")
               Self.protectedWords.contains(l) == false else { return false }
-        guard let b = TypoCorrector.shared.bestCorrection(for: l), b.confident, b.word != l else { return false }
         let n: Int = queue.sync {
             guard let db else { return 0 }
             var stmt: OpaquePointer?
@@ -1958,7 +1959,51 @@ final class PersonalHistoryStore: @unchecked Sendable {
             sqlite3_bind_text(stmt, 1, l, -1, SQLITE_TRANSIENT)
             return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
         }
-        return n < 3 && userWordCount(l) < 3
+        let g = userWordCount(l)
+        // 1.4: never accepted as his word (not in his vocabulary) and seen fewer than 3 times: a slip ("coing").
+        if n == 0 && g < 3, let b = TypoCorrector.shared.bestCorrection(for: l), b.word != l, b.distance <= 1.0 { return true }
+        guard n < 3, g < 3, let b = TypoCorrector.shared.bestCorrection(for: l), b.confident, b.word != l else { return false }
+        return true
+    }
+
+    /// 1.4: where the -ing pick goes: third, unless the third word is a common word ("really"), then fourth.
+    static func ingSlot(_ words: [String]) -> Int {
+        guard words.count >= 3 else { return words.count }
+        let w3 = words[2].lowercased()
+        return (commonEnglishWordSet.contains(w3) || (TypoCorrector.shared.rank(of: w3) ?? Int.max) < 1500) ? 3 : 2
+    }
+
+    /// 1.4: a phrase that is only a piece of ONE of his sentences (typed once) is offered only when the 3 words before it
+    /// match that sentence too ("instead of above the typing spot" -> not after "Put it above the").
+    func ownFragmentOK(context: String, phrase: String) -> Bool {
+        let p = Self.ctxTokens(phrase).map { $0.lowercased() }
+        guard p.count >= 2 else { return true }
+        var c = Self.ctxTokens(context).map { $0.lowercased() }
+        if !(context.last?.isWhitespace ?? true), !c.isEmpty { c.removeLast() }
+        if c.isEmpty { return true }
+        if p.count >= c.count, Array(p.prefix(c.count)) == c { return true }   // whole-sentence recall that repeats what he typed
+        let needle = "%" + phrase.lowercased().replacingOccurrences(of: "%", with: "").replacingOccurrences(of: "_", with: "") + "%"
+        let rows: [(String, Int)] = queue.sync {
+            guard let db else { return [] }
+            var st: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT sentence, count FROM style_sentences WHERE lower(sentence) LIKE ? LIMIT 6;", -1, &st, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(st) }
+            sqlite3_bind_text(st, 1, needle, -1, SQLITE_TRANSIENT)
+            var out: [(String, Int)] = []
+            while sqlite3_step(st) == SQLITE_ROW { if let t = sqlite3_column_text(st, 0) { out.append((String(cString: t), Int(sqlite3_column_int(st, 1)))) } }
+            return out
+        }
+        guard rows.count == 1, rows[0].1 < 2 else { return true }   // not his, or a phrase he uses more than once
+        if Self.extraTrigrams.contains(p.prefix(3).joined(separator: " ")) { return true }
+        let s = Self.ctxTokens(rows[0].0).map { $0.lowercased() }
+        let need = min(3, c.count)
+        let tail = Array(c.suffix(need))
+        guard s.count >= p.count else { return true }
+        for i in 0...(s.count - p.count) where Array(s[i..<(i + p.count)]) == p {
+            if i >= need, Array(s[(i - need)..<i]) == tail { return true }
+            if i < need, i == c.count, Array(s[0..<i]) == tail { return true }
+        }
+        return false
     }
 
     func userVocabHas(_ lower: String) -> Bool {
@@ -2088,6 +2133,14 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     // MARK: - Never empty (round 7c: "something is better than nothing", "at least guess")
 
+    /// 1.4: words that are only the generic next word after a little word ("the" -> same/best, "was" -> just/going).
+    static let genericNextWords: Set<String> = {
+        var g = Set(defaultNextWord.values.map { $0.lowercased() })
+        for f in ["the", "a", "an", "was", "is", "it", "to", "of", "and", "i", "you", "in", "on", "for", "my", "we", "be", "are", "that", "this"] {
+            for w in commonNextWordBigrams[f] ?? [] { g.insert(w.lowercased()) }
+        }
+        return g
+    }()
     static let starterWords = ["I", "Hi", "The", "Thanks", "Yes", "Hey", "Can", "Sure"]
     private static let fillerWords = ["the", "a", "to", "I", "you", "and", "it", "is", "that", "of"]
     private static let defaultNextWord = ["the": "same", "a": "lot", "to": "be", "you": "can", "i": "think", "and": "then", "it": "is", "that": "is", "of": "the", "is": "it", "in": "the", "my": "own"]
@@ -2591,7 +2644,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
             var seenC = Set<String>()
             // Words he has typed after this word come before generic guesses ("zorbex" -> "cat").
             let own = userWordPicks(prefix: "", previousWord: previousWord, limit: 3)
-            let merged = (own + cf + have).filter { seenC.insert($0.lowercased()).inserted }
+            // 1.4: his real candidates go before the generic guess, but not the stale "same / best" that belong to an earlier "the".
+            let haveStrong = have.filter { !Self.genericNextWords.contains($0.lowercased()) }
+            let merged = (own + haveStrong + cf + have).filter { seenC.insert($0.lowercased()).inserted }
             return Array(merged.prefix(max(count, have.count)))
         }
         var out: [String] = []

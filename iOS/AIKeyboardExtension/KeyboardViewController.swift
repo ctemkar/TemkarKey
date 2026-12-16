@@ -1115,7 +1115,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
             if let ing = PersonalHistoryStore.ingPick(words: primaryPool, prefix: prefix, previousWord: prevWord) {
                 var iSeen = Set<String>()
-                let at = min(2, primaryPool.count)
+                let at = PersonalHistoryStore.ingSlot(primaryPool)
                 primaryPool = (Array(primaryPool.prefix(at)) + [matchCase(ing)] + Array(primaryPool.dropFirst(at))).filter { iSeen.insert($0.lowercased()).inserted }
             }
             if !prefix.isEmpty { primaryPool = primaryPool.filter { !store.isLearnedSlip($0) } }
@@ -1181,13 +1181,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 func pkey(_ x: String) -> String { x.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) }
                 var merged = (recalled + topic.phrases + historyOwn + extPhrases + rest).filter { seenP.insert(pkey($0)).inserted }
                 merged = merged.filter { p in !merged.contains { q in q.count > p.count && q.lowercased().hasPrefix(p.lowercased() + " ") } }
+                do { let fctx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count)); merged = merged.filter { recalled.contains($0) || store.ownFragmentOK(context: fctx, phrase: $0) } }
                 uniquePhrases = merged
             }
             let shownPhrases = uniquePhrases
             if Task.isCancelled { return }
             await MainActor.run {
                 // v1.2: drop a stale result (the text changed while this one was computed).
-                guard let me = self, me.lastSentenceContext == sentence, me.lastWordPrefix == prefix else { return }
+                guard let me = self, me.viewIfLoaded?.window != nil, me.lastSentenceContext == sentence, me.lastWordPrefix == prefix else { return }   // 1.4: keyboard already gone -> touching the text proxy crashes
                 me.updateCandidateBar(words: uniqueWords, phrases: shownPhrases)
             }
 
@@ -1223,7 +1224,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                             .filter { store.isShowablePill($0, typedPrefix: prefix) && $0.split(separator: " ").count >= 2 }
                         if gatedPhrases.isEmpty { return }
                         await MainActor.run { [weak self] in
-                            guard let self, !Task.isCancelled else { return }
+                            guard let self, !Task.isCancelled, self.viewIfLoaded?.window != nil else { return }
                             var updatedWords = uniqueWords
                             if hasTrailingSpace, updatedWords.count < 3, let firstWord = gatedPhrases.first?.split(separator: " ").first.map(String.init) {
                                 // Only fill an empty slot; never push the word model's top picks aside.

@@ -118,3 +118,13 @@ Debug logs: Android/iOS no longer log suggestion contents (counts only). Android
 - iOS sim: test_e2e 39/39 PASS (simfull29); test_search incl. his-latest PASS (search8). iPhone: 1.3 installed 05:11 (devicectl).
 - Android 1.3: search e2e fails=0, r8 fails=0, "TemkarKey v1.3".
 - Mac: 1.3 candidate staged (replaces 1.2); watcher installs it after unlock + idle + Mac e2e pass. IME still 1915.
+
+
+## R16 — v1.4 (stamp 202612160710), Dec 16 2026 08:40 (UTC+7)
+- Bench (apostrophe-folded scoring, same-time baseline 1.3): top1 55.1 -> 55.5, top3 71.0 -> 71.7, keys-saved 57.7 -> 58.3.
+- his-latest replay: 94 -> 95/135. "coing" no longer offered; "above the typing spot" only when the 3 words before match his sentence; "the colour " -> and/is/of, "it was quiet " -> and/enough/for.
+- iOS sim: test_e2e 39/39 PASS (simfull33); search incl. his-latest PASS (search12). A 1.4 pre-build (simfull32) failed the nextword checks -> fixed with genericNextWords. Fixed an iOS crash (text proxy touched after keyboard closed).
+- iPhone: 1.4 202612160710 installed 08:11.
+- Android 1.4: search e2e fails=0; r8 fails=0 after fixing the harness (2nd scroll + focused-field read; failures were the test field off-screen, not the app). Emulator rebooted once.
+- Mac: 1.4 candidate staged; watcher v6 runs until 23:00 Dec 16 (unlock + idle 60 s + Mac e2e). IME still 1915.
+- Killed a stray 4 h recursive grep of mine that kept load at ~30.

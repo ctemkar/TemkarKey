@@ -3,7 +3,17 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
-## Unreleased (next = 1.4)
+## Unreleased (next = 1.5)
+
+## 1.4 (stamp 202612160710)
+- His real next-word candidates come before the generic "and / is / of" guesses after an unfamiliar word, but stale generic words ("the" -> same/best) do not (bench top-1 55.1 -> 55.5, top-3 71.0 -> 71.7, keys 57.7 -> 58.3).
+- Slips that were never accepted as his words ("coing") are not offered; real dictionary words ("customize") stay.
+- His own phrase that comes from a single sentence (e.g. "above the typing spot") is offered only when the 3 words before it match that sentence.
+- -ing pick goes 4th when the 3rd word is common ("is real" keeps "really").
+- iPhone: fixed a crash when a suggestion result arrived after the keyboard closed.
+- Android: singular/plural agreement; same candidate order fix.
+- Mac watcher extended to 23:00 Dec 16.
+- Tests: Android e2e harness scrolls twice and reads the focused field (was flaky when the keyboard was already up).
 
 ## 1.3 (stamp 202612160433)
 - Singular/plural from the nearest determiner ("every 5 minutes", "these choices", "a sentence").
