@@ -11,6 +11,9 @@ import kotlin.math.min
  * Mirrors TypoCorrector in Sources/PersonalHistoryStore.swift. Capitalised entries are names
  * (Danny, London): valid words, but never used as correction targets.
  */
+/** 1.6: vulgar or offensive words are never offered or corrected to unless he typed them himself. */
+val VULGAR_WORDS: Set<String> = setOf("bitch", "bitches", "bitchy", "bitching", "fuck", "fucks", "fucking", "fucked", "fucker", "fuckers", "motherfucker", "shit", "shits", "shitty", "bullshit", "cunt", "cunts", "dick", "dicks", "dickhead", "cock", "cocks", "pussy", "pussies", "asshole", "assholes", "arse", "arsehole", "bastard", "bastards", "slut", "sluts", "slutty", "whore", "whores", "nigger", "niggers", "nigga", "niggas", "fag", "fags", "faggot", "faggots", "retard", "retarded", "retards", "twat", "wanker", "wank", "bollocks", "tits", "titties", "boobs", "porn", "porno", "horny", "dildo", "jizz", "cum", "blowjob", "handjob", "skank", "douche", "douchebag", "prick", "piss", "pissed", "crap", "damn", "goddamn", "spic", "chink", "kike", "tranny", "hoe", "hoes")
+
 class TypoCorrector(wordList: List<String>) {
     data class Candidate(val word: String, val distance: Double, val rank: Int, val score: Double)
     data class Best(val word: String, val confident: Boolean, val distance: Double, val rank: Int, val margin: Double)
@@ -33,7 +36,7 @@ class TypoCorrector(wordList: List<String>) {
             if (w.isEmpty() || w.length >= 32 || ranks.containsKey(w) || !w.all { it in 'a'..'z' }) continue
             ranks[w] = ws.size
             ws.add(w)
-            tg.add(!trimmed.first().isUpperCase())
+            tg.add(!trimmed.first().isUpperCase() && w !in VULGAR_WORDS)
         }
         words = ws.toTypedArray()
         targetable = tg.toBooleanArray()

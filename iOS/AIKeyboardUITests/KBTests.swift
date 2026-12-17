@@ -378,6 +378,8 @@ import XCTest
         clear(); typeStr("bi"); usleep(2_500_000); r = rows()
         let wl = r.words.map { $0.lowercased() }
         check("nb-keeps-common-completions-bi", !wl.isEmpty && wl.prefix(3).allSatisfy { $0.hasPrefix("bi") }, "words=\(r.words)")
+        // 1.6: no vulgar dictionary words he never typed
+        check("no-vulgar-bi", !wl.contains { ["bitch", "bitches", "bitchy"].contains($0) } && !r.phrases.contains { $0.lowercased().contains("bitch") }, "words=\(r.words)")
       }
       clear(); typeStr("to do it cont"); usleep(2_500_000); r = rows()
       check("nb-keeps-exact-prefix-cont", r.words.prefix(3).contains { $0.lowercased().hasPrefix("cont") }, "words=\(r.words)")

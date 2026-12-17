@@ -3,7 +3,12 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
-## Unreleased (next = 1.6)
+## Unreleased (next = 1.7)
+
+## 1.6 (stamp 202612161851)
+- Never suggest vulgar or offensive dictionary words (bitch, etc.) unless he typed them himself.
+- "to do it qui" after he wrote "quiet": Mac and Android both put "quiet" first and Tab accepts it. With no recent "quiet", Mac still leads with "quite" and Android with "quiet" (left for 1.7).
+- Tests: no-vulgar [bi]; qui follows his usage + Tab accepts that word.
 
 ## 1.5 (stamp 202612161714)
 - Nearby-key typo guessing: slips such as "gjr" -> "the", "cakk" -> "call" (exact-prefix completions keep their place).

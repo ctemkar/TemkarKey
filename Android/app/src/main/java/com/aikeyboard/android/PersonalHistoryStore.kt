@@ -2131,6 +2131,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         val lw = word.lowercase()
         if (lw.isEmpty()) return false
         if (userVocabHas(lw)) return true
+        if (lw in VULGAR_WORDS) return false   // 1.6: only when he typed it himself
         return typoCorrection(lw) == null && (isKnownWord(lw) || lw.length <= 2)
     }
 

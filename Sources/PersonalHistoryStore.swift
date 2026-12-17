@@ -2883,6 +2883,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let lw = word.lowercased()
         guard !lw.isEmpty else { return false }
         if userVocabHas(lw) { return true }
+        if TypoCorrector.vulgarWords.contains(lw) { return false }   // 1.6: only when he typed it himself
         return typoCorrection(for: lw) == nil && (isKnownWord(lw) || lw.count <= 2)
     }
 
@@ -3320,6 +3321,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
 /// ~44k words) searched with a weighted Damerau-Levenshtein distance. Used for autocorrect on
 /// commit and for typo-aware predictions. The hand-written typo map stays as an override.
 final class TypoCorrector: @unchecked Sendable {
+    /// 1.6: vulgar or offensive words are never offered or corrected to unless he typed them himself.
+    static let vulgarWords: Set<String> = ["bitch", "bitches", "bitchy", "bitching", "fuck", "fucks", "fucking", "fucked", "fucker", "fuckers", "motherfucker", "shit", "shits", "shitty", "bullshit", "cunt", "cunts", "dick", "dicks", "dickhead", "cock", "cocks", "pussy", "pussies", "asshole", "assholes", "arse", "arsehole", "bastard", "bastards", "slut", "sluts", "slutty", "whore", "whores", "nigger", "niggers", "nigga", "niggas", "fag", "fags", "faggot", "faggots", "retard", "retarded", "retards", "twat", "wanker", "wank", "bollocks", "tits", "titties", "boobs", "porn", "porno", "horny", "dildo", "jizz", "cum", "blowjob", "handjob", "skank", "douche", "douchebag", "prick", "piss", "pissed", "crap", "damn", "goddamn", "spic", "chink", "kike", "tranny", "hoe", "hoes"]
     static let shared = TypoCorrector()
 
     struct Candidate {
@@ -3351,7 +3354,7 @@ final class TypoCorrector: @unchecked Sendable {
                   w.utf8.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
             ranks[w] = strings.count
             strings.append(w)
-            canTarget.append(trimmed.first?.isUppercase != true)
+            canTarget.append(trimmed.first?.isUppercase != true && !TypoCorrector.vulgarWords.contains(w))
         }
         targetable = canTarget
         wordStrings = strings

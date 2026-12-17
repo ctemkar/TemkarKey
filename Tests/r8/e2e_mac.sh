@@ -227,6 +227,28 @@ whole=[p for p in ph if len(p.split(' '))>=5]
 print(("PASS" if ph and (linked or whole) else "FAIL")+" v15-phrase-extends-words ["+sys.argv[2]+"] :: "+str(pills))
 PY
 done
+# ---- 1.6: no vulgar dictionary words; "qui" follows what he typed (same as Android) ----
+clear_doc; rmdump; send_text "bi"; P=$(pills); echo "V16[bi] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+bad=[p for p in pills if any(w.strip('.,!?').lower() in ('bitch','bitches','bitchy','fuck','shit','cunt','dick','cock','pussy','asshole','bastard','slut','whore') for w in p.split())]
+print(("PASS" if pills and not bad else "FAIL")+" v16-no-vulgar [bi] :: "+str(pills))
+PY
+clear_doc; send_text "It was quiet. So quiet. "; sleep 2
+clear_doc; rmdump; send_text "to do it qui"; P=$(pills); echo "V16[to do it qui after quiet] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition('|'); pills=[p for p in pl.split('||') if p]
+words=[p.lower() for p in pills if ' ' not in p]
+print(("PASS" if words[:1]==['quiet'] else "FAIL")+" v16-qui-follows-his-usage :: "+str(pills))
+PY
+rmdump; send_key 48; sleep 1.5; T="$(doc)"; echo "V16 TAB doc=[$T]" >> $OUT
+python3 - "$T" >> $OUT <<'PY'
+import sys
+t=sys.argv[1]
+print(("PASS" if t=="To do it quiet " else "FAIL")+" v16-tab-accepts-his-word :: ["+t+"]")
+PY
 # Spotlight runs last: a stray Cmd+Space must not disturb the other checks.
 # ---- 1.2: Spotlight suggests apps ranked by use (not English words). Types ONLY while Spotlight is frontmost and the user is idle.
 SPQ=""; SPTOP=""
