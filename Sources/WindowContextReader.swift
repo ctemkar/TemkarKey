@@ -74,12 +74,37 @@ final class WindowContextReader: @unchecked Sendable {
             }
         }
 
+        // 1.7: a notification banner from this same app ("Anna: Are you free at 5?") is the newest incoming message.
+        if AXIsProcessTrusted(), let appName = frontApp.localizedName, let banner = latestBanner(forAppNamed: appName) {
+            if !parts.contains(where: { $0.hasPrefix("Visible: ") }) { parts.append("Visible: " + banner) } else { parts.append(banner) }
+        }
         let summary = parts.joined(separator: " | ")
         lock.lock()
         lastFetchTime = now
         cachedContext = summary
         lock.unlock()
         return summary
+    }
+
+    /// Text of the newest Notification Center banner, only when it belongs to the frontmost app. Never stored or logged.
+    private func latestBanner(forAppNamed appName: String) -> String? {
+        guard let nc = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first else { return nil }
+        let el = AXUIElementCreateApplication(nc.processIdentifier)
+        AXUIElementSetMessagingTimeout(el, 0.25)
+        var winsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXWindowsAttribute as CFString, &winsRef) == .success,
+              let wins = winsRef as? [AXUIElement], !wins.isEmpty else { return nil }
+        var texts: [String] = []
+        for w in wins.prefix(3) { collectVisibleText(from: w, depth: 0, maxDepth: 12, skip: nil, into: &texts) }
+        guard texts.count >= 2 else { return nil }
+        let low = appName.lowercased()
+        // Banner text order: app name, sender/title, body (optionally a time). Require the app to match.
+        guard let ai = texts.lastIndex(where: { $0.lowercased() == low || $0.lowercased().hasPrefix(low + ",") }) else { return nil }
+        let rest = texts[(ai + 1)...].filter { $0.count >= 2 && !["now", "just now"].contains($0.lowercased()) }
+        guard let body = rest.last else { return nil }
+        let sender = rest.count >= 2 ? rest[rest.count - 2] : ""
+        let msg = sender.isEmpty ? body : sender + ": " + body
+        return String(msg.prefix(300))
     }
 
     private func stringAttribute(_ attr: String, on element: AXUIElement) -> String? {

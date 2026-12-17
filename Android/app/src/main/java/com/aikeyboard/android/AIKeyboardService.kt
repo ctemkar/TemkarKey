@@ -844,7 +844,9 @@ class AIKeyboardService : InputMethodService() {
                 .ifEmpty { listOf("the", "a", "to") }
             // 1.5: nearby-key slips ("gjr" -> "the").
             val nbWords = if (prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
-            val uniqueWordsNb = if (nbWords.isEmpty()) uniqueWords else run {
+            val wordsForNb = store.preferCommonPrefixOrder(uniqueWords, prefix)
+            val uniqueWordsNb = if (nbWords.isEmpty()) wordsForNb else run {
+                val uniqueWords = wordsForNb
                 val top = matchCase(nbWords[0]); val lpN = prefix.lowercase()
                 // 1.5: only common words or his own count as real completions ("oswald" does not);
                 // 2 letters that start common words ("bi" -> big, bill) get no correction.
@@ -890,7 +892,25 @@ class AIKeyboardService : InputMethodService() {
             // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
             if (ctxSentence.isBlank()) uniquePhrases = uniquePhrases.take(2) + ("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
 
-            val aligned = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(uniqueWordsNb, uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
+            val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(uniqueWordsNb, uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
+            // 1.7: after align (which keeps phrases that extend word pills), put reply-to-message phrases first.
+            var aligned = aligned0
+            if (!isSecureField()) {
+                val incoming = ReplyComposer.latestIncomingMessage(
+                    listOf(screenContext, afterCursor, pastedContext, notifContext).filter { it.isNotBlank() }.joinToString("\n"),
+                    ownRecent = ownRecent, typed = ctxSentence)
+                if (incoming != null) {
+                    val replies = ReplyComposer.replySuggestions(store, incoming)
+                    val replyNow = if (ctxSentence.isBlank()) replies
+                        else if (prefix.isEmpty()) replies.mapNotNull { ReplyComposer.replyContinuation(it, ctxSentence) }
+                        else emptyList()
+                    if (replyNow.isNotEmpty()) {
+                        val seen = HashSet<String>()
+                        val ph = (replyNow + aligned.second.filter { !it.startsWith("ⓘ") }).filter { seen.add(it.lowercase()) }.take(3)
+                        aligned = Pair(aligned.first, ph)
+                    }
+                }
+            }
             updateCandidateBar(aligned.first, aligned.second.take(3).ifEmpty { aligned.second })
         }
         debounceRunnable = runnable

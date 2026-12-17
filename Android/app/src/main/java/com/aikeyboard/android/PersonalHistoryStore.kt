@@ -2371,4 +2371,26 @@ class PersonalHistoryStore private constructor(context: Context) :
         }
         return dp[a.length][b.length]
     }
+    fun userVocabCount(lower: String): Int =
+        readableDatabase.rawQuery("SELECT count FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(lower)).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** 1.7: his usage decides between near-ties (more-typed first); if he typed neither, dictionary frequency ("qui" -> quite). */
+    fun preferCommonPrefixOrder(words: List<String>, prefix: String): List<String> {
+        if (prefix.length < 3) return words
+        val out = words.toMutableList()
+        for ((a, b) in listOf("quite" to "quiet")) {
+            val ia = out.indexOfFirst { it.lowercase() == a }; val ib = out.indexOfFirst { it.lowercase() == b }
+            if (ia < 0 || ib < 0) continue
+            val ca = userVocabCount(a); val cb = userVocabCount(b)
+            val aFirst: Boolean? = when {
+                ca != cb -> ca > cb
+                ca == 0 -> { val ra = typoCorrector.rank(a) ?: Int.MAX_VALUE; val rb = typoCorrector.rank(b) ?: Int.MAX_VALUE; if (ra != rb) ra < rb else null }
+                else -> null
+            }
+            if (aFirst != null && aFirst != (ia < ib)) { val t = out[ia]; out[ia] = out[ib]; out[ib] = t }
+        }
+        return out
+    }
+
+
 }

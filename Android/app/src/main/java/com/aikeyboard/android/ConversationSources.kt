@@ -40,6 +40,8 @@ object ConversationMemory {
  */
 object NotificationContext {
     private data class Msg(val sender: String, val text: String, val at: Long)
+    /** 1.7: incoming messages are reply context only for a short while. */
+    const val TTL_MS = 15 * 60_000L
     private val byApp = HashMap<String, ArrayDeque<Msg>>()
 
     @Synchronized
@@ -47,7 +49,10 @@ object NotificationContext {
         val clean = text.trim().replace('\n', ' ')
         if (clean.isEmpty() || clean.length > 500) return
         val q = byApp.getOrPut(pkg) { ArrayDeque() }
-        if (q.any { it.text == clean && it.sender == sender }) return
+        // Re-posted message: it is the newest again.
+        q.removeAll { it.text == clean && it.sender == sender.trim().take(40) }
+        // 1.7: last message per conversation (sender) wins; older ones from the same sender drop out after 3.
+        if (q.count { it.sender == sender.trim().take(40) } >= 3) q.remove(q.first { it.sender == sender.trim().take(40) })
         q.addLast(Msg(sender.trim().take(40), clean, SystemClock.uptimeMillis()))
         while (q.size > 6) q.removeFirst()
     }
@@ -55,11 +60,11 @@ object NotificationContext {
     @Synchronized
     fun clear() = byApp.clear()
 
-    /** "Sender: text" lines for this app from the last hour, oldest first. */
+    /** "Sender: text" lines for this app from the last 15 minutes, oldest first (newest last). */
     @Synchronized
     fun forApp(pkg: String?, includeShellTestPosts: Boolean = false): String {
         if (pkg.isNullOrEmpty()) return ""
-        val cutoff = SystemClock.uptimeMillis() - 60 * 60_000L
+        val cutoff = SystemClock.uptimeMillis() - TTL_MS
         val msgs = (byApp[pkg].orEmpty() + if (includeShellTestPosts) byApp["com.android.shell"].orEmpty() else emptyList())
             .filter { it.at >= cutoff }.sortedBy { it.at }.takeLast(6)
         return msgs.joinToString("\n") { if (it.sender.isNotEmpty()) "${it.sender}: ${it.text}" else it.text }
@@ -106,7 +111,8 @@ class MessageNotificationService : NotificationListenerService() {
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
             NotificationContext.add(sbn.packageName, title, text)
         }
-        if (isDebug) android.util.Log.d("TemkarKey", "NOTIF pkg=${sbn.packageName} ctx=" + NotificationContext.forApp(sbn.packageName).replace('\n', '|').takeLast(160))
+        // Never log message text (counts only).
+        if (isDebug) android.util.Log.d("TemkarKey", "NOTIF pkg=${sbn.packageName} chars=" + NotificationContext.forApp(sbn.packageName).length)
     }
 
     override fun onListenerDisconnected() {

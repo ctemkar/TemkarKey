@@ -3,7 +3,15 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
-## Unreleased (next = 1.7)
+## Unreleased (next = 1.8)
+
+## 1.7 (stamp 202612171459)
+- Reply phrases answer the other person's latest message (questions, requests, thanks) when the keyboard can see it.
+- Mac: Accessibility window text; Android: screen text + notifications + paste; iPhone: paste/share only (extension cannot read the chat UI).
+- On Mac with llama, an empty-field reply can be refined by the on-device model when latency allows; rule-based replies always show first.
+- "qui": without his own usage, quite ranks before quiet on all platforms (dictionary frequency).
+- Incoming-message notifications as reply context: Android NotificationListener (MessagingStyle/EXTRA_TEXT, in memory only, 15 min, never logged or learned; needs Notification access once); Mac reads a Notification Center banner from the frontmost app via Accessibility; iPhone cannot read notifications (copied text only).
+- Tests: Mac/Android e2e with sample chat messages (Android also via a posted test notification); learning rules unchanged (no learning of generated/accepted phrases).
 
 ## 1.6 (stamp 202612161851)
 - Never suggest vulgar or offensive dictionary words (bitch, etc.) unless he typed them himself.
@@ -55,3 +63,4 @@ N goes up by one for each build that passes e2e and is installed. Each release i
 - App-name suggestions in search boxes (Spotlight, Raycast, Alfred, Launchpad, iPhone search fields, Android launcher / search fields), ranked by use; picks and searches are learned separately from normal text.
 - Collocations: "by the way", "and it worked", "I hope you are".
 - Cleaner phrases: no dangling "much and"; relaxed-trigram join check; clause-aware n-grams.
+- Status: Android e2e passed (paste and notification replies answer the sample messages); iOS sim e2e 51 PASS / 0 FAIL; installed on the iPhone 16e and the Android emulator. Mac e2e still pending (the watcher installs it once the Mac is idle); llama reply latency not measured yet.

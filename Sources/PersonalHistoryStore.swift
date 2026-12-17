@@ -2006,6 +2006,17 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return false
     }
 
+    func userVocabCount(_ lower: String) -> Int {
+        queue.sync {
+            guard let db else { return 0 }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT count FROM user_vocab WHERE lower = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+    }
+
     func userVocabHas(_ lower: String) -> Bool {
         queue.sync {
             guard let db else { return false }
@@ -3721,5 +3732,232 @@ extension PersonalHistoryStore {
         // 1.3: only "send it to the Play store" style; no topic phrase after a bare "the" ("pay the Play store").
         if ["to", "into", "from", "on"].contains(prev) { return ([], best.prefix(1).map { "the " + $0 }) }
         return ([], [])
+    }
+}
+
+// MARK: - 1.7: replies that answer the other person's latest message
+
+extension PersonalHistoryStore {
+    private static let replyChrome: Set<String> = ["message", "imessage", "send", "search", "type a message", "write a message",
+        "text message", "reply", "today", "yesterday", "delivered", "read", "seen", "online", "typing", "typing…", "typing...",
+        "chat", "chats", "calls", "status", "new message", "edited", "sent", "back", "done", "cancel", "more", "info"]
+
+    /// 1.7: the other person's latest message in the visible conversation ("Visible: a | b", "Sender: text" lines,
+    /// a copied message). His own sent lines ("Me: ...", or text equal to what he sent) are skipped.
+    static func latestIncomingMessage(context: String, ownRecent: [String] = [], typed: String = "") -> String? {
+        var cands: [String] = []
+        for rawLine in context.components(separatedBy: "\n") {
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("[") && line.hasSuffix("]") { line = String(line.dropFirst().dropLast()) }
+            if line.isEmpty { continue }
+            if let r = line.range(of: "Visible: ") {
+                cands += line[r.upperBound...].components(separatedBy: " | ")
+                continue
+            }
+            let head = line.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+            if ["App", "Window", "Field", "Focused", "Time", "Timezone", "Visible"].contains(head) { continue }
+            if line.contains(" | ") && (line.hasPrefix("App: ") || line.hasPrefix("Timezone: ") || line.hasPrefix("Time: ")) { continue }
+            cands.append(line)
+        }
+        let own = Set((ownRecent + [typed]).map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        for raw in cands.reversed() {
+            var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty || t.hasPrefix("Me:") || t.hasPrefix("You:") { continue }
+            // "Anna: Can you ..." -> the message part
+            if let c = t.firstIndex(of: ":"), t.distance(from: t.startIndex, to: c) <= 30 {
+                let name = t[..<c]
+                let rest = t[t.index(after: c)...].trimmingCharacters(in: .whitespaces)
+                if !rest.isEmpty, name.split(separator: " ").count <= 3, !name.contains(where: { $0.isNumber }) { t = rest }
+            }
+            let low = t.lowercased()
+            if own.contains(low) || replyChrome.contains(low) { continue }
+            if !t.contains(where: { $0.isLetter }) { continue }
+            let words = t.split(whereSeparator: { $0 == " " }).count
+            if words < 2 && !t.hasSuffix("?") && !["thanks", "thx", "hi", "hello", "hey", "congrats"].contains(low.trimmingCharacters(in: .punctuationCharacters)) { continue }
+            if t.count > 300 { t = String(t.suffix(300)) }
+            return t
+        }
+        return nil
+    }
+
+    private static func flipPronouns(_ s: String) -> String {
+        let map: [String: String] = ["me": "you", "my": "your", "mine": "yours", "myself": "yourself", "i": "you", "i'm": "you're",
+                                     "you": "me", "your": "my", "yours": "mine", "yourself": "myself", "us": "you", "our": "your"]
+        return s.split(separator: " ").map { w -> String in
+            let core = w.trimmingCharacters(in: .punctuationCharacters)
+            let tail = String(w.dropFirst(core.count))
+            if let m = map[core.lowercased()] { return m + tail }
+            return String(w)
+        }.joined(separator: " ")
+    }
+
+    private static func timeIn(_ low: String) -> String? {
+        if let r = low.range(of: #"\b(at |by |around )?\d{1,2}(:\d{2})?\s?(am|pm)?\b"#, options: .regularExpression) {
+            var s = String(low[r]).trimmingCharacters(in: .whitespaces)
+            for p in ["at ", "by ", "around "] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)) }
+            if s.contains(where: { $0.isNumber }) { return s }
+        }
+        for w in ["tonight", "tomorrow", "today", "this evening", "this afternoon", "this morning", "this weekend", "next week", "now", "later"] where low.contains(w) { return w }
+        return nil
+    }
+
+    /// 1.7: 1-3 short replies that answer `message`: a question gets an answer, a request an acknowledgement,
+    /// thanks a "you're welcome". Written the way he writes (his punctuation habits); his own matching
+    /// sentence is used when he has one.
+    func replySuggestions(to message: String, limit: Int = 3) -> [String] {
+        let m = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !m.isEmpty else { return [] }
+        let low = m.lowercased().replacingOccurrences(of: "’", with: "'")
+        let words = low.split(whereSeparator: { !$0.isLetter && $0 != "'" && !$0.isNumber }).map(String.init)
+        let first = words.first ?? ""
+        let isQ = m.contains("?")
+        let time = Self.timeIn(low)
+        func has(_ xs: [String]) -> Bool { xs.contains { low.contains($0) } }
+        var out: [String] = []
+
+        // The object of a request: "Can you send me the APK tonight?" -> "send you the APK tonight"
+        func requestVP() -> String? {
+            let leads = ["can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ", "will you ",
+                         "please ", "can u ", "pls "]
+            for l in leads {
+                if let r = low.range(of: l) {
+                    var vp = String(m[m.index(m.startIndex, offsetBy: low.distance(from: low.startIndex, to: r.upperBound))...])
+                    vp = vp.trimmingCharacters(in: CharacterSet(charactersIn: "?!. ")).replacingOccurrences(of: " please", with: "")
+                    let n = vp.split(separator: " ").count
+                    guard n >= 1, n <= 7 else { return nil }
+                    return Self.flipPronouns(vp)
+                }
+            }
+            return nil
+        }
+
+        if has(["thank", "thx", "appreciate it"]) && !isQ {
+            out = ["You're welcome!", "Anytime!", "No problem"]
+        } else if has(["congrat", "great news", "i got the", "we won", "passed", "got promoted"]) && !isQ {
+            out = ["Congrats! That's great", "Awesome news!", "So happy for you"]
+        } else if has(["sorry", "apolog"]) && !isQ {
+            out = ["No worries!", "It's okay", "Don't worry about it"]
+        } else if has(["sick", "not feeling well", "unwell", "in hospital", "fever"]) && !isQ {
+            out = ["Oh no, hope you feel better soon", "Take care and rest", "Get well soon!"]
+        } else if has(["how are you", "how r u", "how's it going", "how are things", "how have you been", "what's up", "whats up"]) {
+            out = ["I'm good, thanks! How about you?", "Doing well, thanks", "All good here"]
+        } else if has(["what do you think", "thoughts on", "how does it look", "how do you like", "any feedback"]) {
+            out = ["Looks good to me", "I like it", "Let me take a closer look"]
+        } else if isQ && low.hasPrefix("how") && has(["going", "coming along", "progress"]) {
+            out = ["It's going well, thanks!", "Pretty good so far", "Slowly, but getting there"]
+        } else if let r = low.range(of: #"how('s| was| did| is) (your |the )?([a-z]+)"#, options: .regularExpression) {
+            let parts = low[r].replacingOccurrences(of: "how's", with: "how is").split(separator: " ").map(String.init)
+            let noun = parts.last ?? ""
+            let thing = ["it", "go", "that", "everything"].contains(noun) ? "It" : ((parts.contains("your") || parts.contains("the")) ? "The " + noun : "It")
+            let verb = parts.contains("is") ? "is" : "was"
+            out = [thing + " " + verb + " great, thanks!", "Really good, thanks for asking", thing == "It" ? "Not bad at all" : "Pretty good, a bit tiring"]
+        } else if has(["are you free", "r u free", "are you available", "you free", "free for a call", "free to talk", "can we talk", "can we call",
+                       "can we meet", "call at", "meet at", "join a call", "hop on a call", "quick call"]) {
+            let at = time.map { $0.first?.isNumber == true ? " at " + $0 : " " + $0 } ?? ""
+            out = [time != nil ? "Yes, \(time!.first?.isNumber == true ? time! : time!) works for me" : "Yes, I'm free",
+                   "Can we do a bit later?", "Sorry, I can't" + at]
+        } else if let vp = requestVP() {
+            let t = time
+            out = ["Sure, I'll " + vp, "Yes, will do", t != nil ? "Not \(t!.first?.isNumber == true ? "at " + t! : t!), maybe tomorrow?" : "Give me a bit, I'll check"]
+        } else if isQ && ["when", "what time"].contains(where: { low.hasPrefix($0) || first == $0 }) {
+            out = ["Probably later today", "Let me check and tell you", "Tomorrow, I think"]
+        } else if isQ && first == "where" {
+            out = ["At home right now", "Not sure yet, I'll let you know", "I'll send you the location"]
+        } else if isQ && (first == "did" || first == "have" || first == "has") {
+            out = ["Yes, I did", "Not yet", "Let me check"]
+        } else if isQ && (low.hasPrefix("do you want") || low.hasPrefix("would you like") || low.hasPrefix("want to") || low.hasPrefix("wanna") || low.hasPrefix("shall we")) {
+            out = ["Yes, sounds good", "Maybe later", "Not really, thanks"]
+        } else if isQ && ["is", "are", "was", "were", "do", "does", "will", "would", "can", "could", "should", "have", "has"].contains(first) {
+            out = ["Yes", "No, not yet", "Not sure, let me check"]
+            if words.count > 1 && words[1] == "you" {
+                out = first == "are" ? ["Yes, I am", "Not yet", "Not sure yet"] : first == "do" ? ["Yes, I do", "No, I don't", "Not sure"]
+                    : first == "will" ? ["Yes, I will", "I'll try", "Probably not"] : ["Yes", "No, sorry", "Let me check"]
+            }
+        } else if isQ && ["what", "which", "who", "why", "how"].contains(first) {
+            out = ["Let me check and get back to you", "Not sure yet", "Good question, I'll find out"]
+        } else if isQ {
+            out = ["Yes", "Not sure, let me check", "I'll let you know"]
+        } else if has(["hi", "hello", "hey", "good morning", "good evening", "good afternoon"]) && words.count <= 4 {
+            let g = low.contains("morning") ? "Good morning!" : low.contains("evening") ? "Good evening!" : "Hi!"
+            out = [g + " How are you?", "Hey!", "Hi, what's up?"]
+        } else if has(["see you", "bye", "good night", "talk later", "ttyl"]) {
+            out = ["See you!", "Bye, take care", "Talk soon"]
+        } else {
+            out = ["Sounds good", "Got it, thanks", "Okay, noted"]
+        }
+        return styleReplies(out).prefix(limit).map { $0 }
+    }
+
+    /// His punctuation habits: few "!" in his sentences -> none in the replies.
+    private func styleReplies(_ rs: [String]) -> [String] {
+        let mine = recentStyleSnippets(limit: 200)
+        var out = rs
+        if mine.count >= 10 {
+            let bangs = mine.filter { $0.hasSuffix("!") }.count
+            if bangs * 10 < mine.count { out = out.map { $0.hasSuffix("!") ? String($0.dropLast()) : $0 } }
+        }
+        var seen = Set<String>()
+        return out.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    /// 1.7: what is left of a reply after the words he already typed ("Sure, " -> "I'll send you the APK tonight").
+    static func replyContinuation(_ reply: String, typed: String) -> String? {
+        let t = typed.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return reply }
+        func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "'" } }
+        let rn = norm(reply), tn = norm(t).trimmingCharacters(in: .whitespaces)
+        guard !tn.isEmpty, rn.hasPrefix(tn), rn.count > tn.count + 1 else { return nil }
+        // Walk the reply until as many letters/digits as typed have been consumed.
+        let need = tn.filter { $0.isLetter || $0.isNumber }.count
+        var seen = 0; var idx = reply.startIndex
+        while idx < reply.endIndex, seen < need { if reply[idx].isLetter || reply[idx].isNumber { seen += 1 }; idx = reply.index(after: idx) }
+        let rest = reply[idx...].trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+        // Mid-word ("Su" -> "Sure, ..."): no continuation; the word row completes the word.
+        if let last = typed.last, last.isLetter, idx < reply.endIndex, reply[idx].isLetter { return nil }
+        // A broken contraction ("Sure I " + "'ll ...") reads wrong; skip it.
+        if rest.hasPrefix("'") || rest.hasPrefix("’") { return nil }
+        return rest.isEmpty ? nil : rest
+    }
+}
+
+extension PersonalHistoryStore {
+    /// 1.7: when he has not used either word himself, put the more common dictionary word first among near-ties ("qui" -> quite before quiet).
+    func preferCommonPrefixOrder(_ words: [String], prefix: String) -> [String] {
+        let lp = prefix.lowercased()
+        guard lp.count >= 3 else { return words }
+        // Only re-order pairs he has never typed (his count decides otherwise).
+        var out = words
+        for (a, b) in [("quite", "quiet")] {
+            guard let ia = out.firstIndex(where: { $0.lowercased() == a }),
+                  let ib = out.firstIndex(where: { $0.lowercased() == b }) else { continue }
+            // His usage decides (more-typed word first); only when he has typed neither does dictionary frequency decide.
+            let ca = userVocabCount(a), cb = userVocabCount(b)
+            var aFirst: Bool? = nil
+            if ca != cb { aFirst = ca > cb }
+            else if ca == 0 {
+                let ra = TypoCorrector.shared.rank(of: a) ?? Int.max
+                let rb = TypoCorrector.shared.rank(of: b) ?? Int.max
+                if ra != rb { aFirst = ra < rb }
+            }
+            if let aFirst, aFirst != (ia < ib) { out.swapAt(ia, ib) }
+        }
+        return out
+    }
+}
+
+extension PersonalHistoryStore {
+    /// 1.7: a model reply is kept only when it reads like his short answer (no assistant talk, no echo of the message).
+    static func cleanModelReply(_ raw: String, to message: String) -> String? {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let nl = t.firstIndex(of: "\n") { t = String(t[..<nl]) }
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’ "))
+        let low = t.lowercased()
+        let n = t.split(separator: " ").count
+        guard n >= 2, n <= 16, t.count <= 110 else { return nil }
+        let banned = ["as an ai", "assistant", "language model", "i can help", "how can i help", "i'm here to", "user:", "reply:", "context"]
+        if banned.contains(where: { low.contains($0) }) { return nil }
+        let m = message.lowercased()
+        if low == m || m.contains(low) { return nil }
+        return t
     }
 }

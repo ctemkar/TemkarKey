@@ -249,6 +249,36 @@ import sys
 t=sys.argv[1]
 print(("PASS" if t=="To do it quiet " else "FAIL")+" v16-tab-accepts-his-word :: ["+t+"]")
 PY
+# ---- 1.7: reply phrases answer the other persons latest message (sandbox e2e_incoming.txt) ----
+SB="$HOME/Library/Application Support/AIKeyboard"
+printf "%s\n" "Can you send me the APK tonight?" > "$SB/e2e_incoming.txt"
+clear_doc; rmdump; sleep 0.8; send_key 48; P=$(pills); echo "V17REPLY[apk] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition("|"); pills=[p for p in pl.split("||") if p]
+ph=[p.lower() for p in pills]
+ok=any(("apk" in p and "send" in p) for p in ph)
+print(("PASS" if ok else "FAIL")+" v17-reply-apk :: "+str(pills))
+PY
+printf "%s\n" "How was your trip?" > "$SB/e2e_incoming.txt"
+clear_doc; rmdump; sleep 0.8; send_key 48; P=$(pills); echo "V17REPLY[trip] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition("|"); pills=[p for p in pl.split("||") if p]
+ph=" ".join(p.lower() for p in pills)
+ok=("trip" in ph and ("great" in ph or "good" in ph or "thanks" in ph)) or "really good" in ph
+print(("PASS" if ok else "FAIL")+" v17-reply-trip :: "+str(pills))
+PY
+printf "%s\n" "Are you free for a call at 5?" > "$SB/e2e_incoming.txt"
+clear_doc; rmdump; sleep 0.8; send_key 48; P=$(pills); echo "V17REPLY[call5] pills=$P" >> $OUT
+python3 - "$P" >> $OUT <<'PY'
+import sys
+b,_,pl=sys.argv[1].partition("|"); pills=[p for p in pl.split("||") if p]
+ph=" ".join(p.lower() for p in pills)
+ok=("5" in ph and ("works" in ph or "free" in ph or "cant" in ph.replace(chr(39),"") or "later" in ph))
+print(("PASS" if ok else "FAIL")+" v17-reply-call5 :: "+str(pills))
+PY
+rm -f "$SB/e2e_incoming.txt"
 # Spotlight runs last: a stray Cmd+Space must not disturb the other checks.
 # ---- 1.2: Spotlight suggests apps ranked by use (not English words). Types ONLY while Spotlight is frontmost and the user is idle.
 SPQ=""; SPTOP=""

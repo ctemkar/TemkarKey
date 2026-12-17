@@ -159,7 +159,8 @@ final class PredictorEngine: @unchecked Sendable {
 
         let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         let allowEmptyContext = trimmed.isEmpty && !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard allowEmptyContext || (previousWord != nil && sentence.hasSuffix(" ")) || trimmed.count >= 5 || prefix.count >= 2 else {
+        // 1.7: an empty field goes on to the work item, which answers the other person's latest message when there is one.
+        guard allowEmptyContext || trimmed.isEmpty || (previousWord != nil && sentence.hasSuffix(" ")) || trimmed.count >= 5 || prefix.count >= 2 else {
             let g = store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: trimmed.isEmpty, have: [], count: 3)
             DispatchQueue.main.async { completion(g) }
             return
@@ -197,7 +198,22 @@ final class PredictorEngine: @unchecked Sendable {
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, !token.isCancelled else { return }
 
-            let convContext = [previousContext, self.buildEnvironmentContext() ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+            let envContext = self.buildEnvironmentContext() ?? ""
+            let convContext = [previousContext, envContext].filter { !$0.isEmpty }.joined(separator: "\n")
+            // 1.7: the other person's latest message (window text; his own lines above in this field are not it).
+            let incoming: String? = PersonalHistoryStore.latestIncomingMessage(
+                context: envContext + "\n" + self.e2eIncomingHook(),
+                ownRecent: previousContext.components(separatedBy: "\n"), typed: sentence)
+            let replies: [String] = incoming.map { self.store.replySuggestions(to: $0) } ?? []
+            if trimmed.isEmpty && !allowEmptyContext && replies.isEmpty {
+                // No conversation to answer: same as before (starter words only).
+                let g = self.store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: true, have: [], count: 3)
+                DispatchQueue.main.async { guard !token.isCancelled else { return }; completion(g) }
+                return
+            }
+            // Replies he has started typing ("Sure, " -> "I'll send you the APK tonight").
+            let replyNow: [String] = trimmed.isEmpty ? replies
+                : (prefix.isEmpty ? replies.compactMap { PersonalHistoryStore.replyContinuation($0, typed: sentence) } : [])
             // Use the words the user meant (autocorrected) as context, not the raw typos.
             let ctxSentence = self.store.correctedContext(sentence)
             let effectivePrevWord: String? = {
@@ -319,6 +335,7 @@ final class PredictorEngine: @unchecked Sendable {
             let wordPills0 = self.store.guessWords(prefix: prefix, previousWord: guessPrev, atStart: atStartNow, have: Array(wordMatches.prefix(6)), count: 6)
                 .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count }
             var wordPills = self.store.preferExtensionOverEcho(wordPills0, prefix: prefix, previousWord: guessPrev)
+            wordPills = self.store.preferCommonPrefixOrder(wordPills, prefix: prefix)
             // 1.5: place the neighbour-key correction last, after every reranking: first when nothing completes the
             // typed letters exactly, otherwise third (exact-prefix matches keep their place).
             if let top = neighborHits.first {
@@ -377,6 +394,10 @@ final class PredictorEngine: @unchecked Sendable {
                 let al = self.store.alignPhrases(words: wordsFinal, phrases: phraseList, prefix: prefix, context: actx, recalled: recalled)
                 wordsFinal = al.words; phraseList = Array(al.phrases.prefix(3))
             }
+            if !replyNow.isEmpty {
+                var seenR = Set<String>()
+                phraseList = Array((replyNow + phraseList).filter { seenR.insert($0.lowercased()).inserted }.prefix(3))
+            }
             // 1.5: mid-word the Mac bar is one row of 6; keep room for the phrases that extend the top words
             // (words came first and filled all 6 slots, so the phrases never showed).
             let midWords: [String] = phraseList.isEmpty ? wordsFinal
@@ -384,7 +405,7 @@ final class PredictorEngine: @unchecked Sendable {
             let immediateList = recalled + (prefix.isEmpty
                 ? (phraseList + wordsFinal)
                 : (midWords + phraseList + Array(wordsFinal.dropFirst(midWords.count))))
-            let immediate = self.showable(immediateList, recalled: recalled, prefix: prefix)
+            let immediate = self.showable(immediateList, recalled: recalled + replyNow, prefix: prefix)
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
@@ -394,10 +415,11 @@ final class PredictorEngine: @unchecked Sendable {
 
             #if canImport(llama) && !targetEnvironment(simulator)
             let hasConversationSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || convContext.contains("Visible:")
-            guard trimmed.count >= 4 || (trimmed.isEmpty && hasConversationSignal) else { return }
+            guard trimmed.count >= 4 || (trimmed.isEmpty && (hasConversationSignal || incoming != nil)) else { return }
+            let llmStart = Date()
             let continuations = self.generateContinuations(
                 for: ctxSentence,
-                previousContext: previousContext,
+                previousContext: incoming.map { [previousContext, "Latest message from the other person: " + $0].filter { !$0.isEmpty }.joined(separator: "\n") } ?? previousContext,
                 count: 2,
                 isCancelled: { token.isCancelled }
             )
@@ -436,7 +458,19 @@ final class PredictorEngine: @unchecked Sendable {
                     hasConversation: hasConvSignal, maxWords: 5, limit: 2, contextText: convContext)
                 // 1.5: same layout as the immediate bar (words first used to push the phrases out of the 6 slots).
                 _ = wordSuggestions
-                let final = self.showable(immediateList + gatedLLM, recalled: recalled, prefix: prefix)
+                // 1.7: on an empty field the model's reply to the latest message leads, when it reads like a real reply.
+                var llmReplies: [String] = []
+                if trimmed.isEmpty, let msg = incoming {
+                    llmReplies = continuations.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
+                    engineLogger.info("REPLY llm ms=\(Int(Date().timeIntervalSince(llmStart) * 1000), privacy: .public) n=\(continuations.count, privacy: .public) ok=\(llmReplies.count, privacy: .public)")
+                }
+                var finalList = immediateList + gatedLLM
+                if let lr = llmReplies.first {
+                    var seenF = Set<String>()
+                    let ph = Array(([lr] + phraseList).filter { seenF.insert($0.lowercased()).inserted }.prefix(3))
+                    finalList = recalled + ph + wordsFinal + gatedLLM
+                }
+                let final = self.showable(finalList, recalled: recalled + replyNow + llmReplies.prefix(1), prefix: prefix)
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
                     completion(final)
@@ -678,6 +712,17 @@ final class PredictorEngine: @unchecked Sendable {
         return String(decoding: buffer.prefix(Int(len)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
     #endif
+
+    /// 1.7 e2e only: while the test sandbox flag exists, a sample incoming chat message from e2e_incoming.txt.
+    private func e2eIncomingHook() -> String {
+        if let v = ProcessInfo.processInfo.environment["AIKEYBOARD_TEST_INCOMING"], !v.isEmpty { return "Visible: " + v }   // offline replay only
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "" }
+        let dir = appSupport.appendingPathComponent("AIKeyboard")
+        guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("e2e_sandbox.on").path),
+              let t = try? String(contentsOf: dir.appendingPathComponent("e2e_incoming.txt"), encoding: .utf8) else { return "" }
+        let m = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        return m.isEmpty ? "" : "Visible: " + m
+    }
 
     private func buildEnvironmentContext() -> String? {
         var parts: [String] = []

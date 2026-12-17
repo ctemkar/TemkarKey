@@ -81,6 +81,26 @@ case1 "send%sthe%sapp%sto%s"
 case1 "my%scolleague%shas%sthe%sA"
 case1 "beca"
 echo "--- v16 ---" >> $OUT
+echo "--- v17 reply ---" >> $OUT
+$A shell run-as $P mkdir -p files
+$A shell run-as $P touch files/test_suggest_log
+$A shell "run-as $P sh -c \"printf \\\"Can you send me the APK tonight?\\\\n\\\" > files/context.txt\""
+clear; $A logcat -c; $A shell input text a; $A shell input keyevent KEYCODE_DEL; sleep 1.5; echo "CASE[reply-apk-empty] {$(sug)}" >> $OUT
+$A shell "run-as $P sh -c \"printf \\\"How was your trip?\\\\n\\\" > files/context.txt\""
+clear; $A logcat -c; $A shell input text a; $A shell input keyevent KEYCODE_DEL; sleep 1.5; echo "CASE[reply-trip-empty] {$(sug)}" >> $OUT
+$A shell "run-as $P sh -c \"printf \\\"Are you free for a call at 5?\\\\n\\\" > files/context.txt\""
+clear; $A logcat -c; $A shell input text a; $A shell input keyevent KEYCODE_DEL; sleep 1.5; echo "CASE[reply-call5-empty] {$(sug)}" >> $OUT
+$A shell run-as $P rm -f files/context.txt
+echo "--- v17 notification reply ---" >> $OUT
+$A shell cmd notification allow_listener com.aikeyboard.android/com.aikeyboard.android.MessageNotificationService
+sleep 1
+$A shell "cmd notification post -S messaging --conversation Anna --message 'Anna:Are you free for a call at 5?' tk_reply_test x" >/dev/null
+sleep 1
+clear; $A logcat -c; $A shell input text a; $A shell input keyevent KEYCODE_DEL; sleep 1.5; echo "CASE[reply-notif-call5] {$(sug)}" >> $OUT
+$A shell "cmd notification post -S messaging --conversation Ben --message 'Ben:Can you send me the APK tonight?' tk_reply_test2 x" >/dev/null
+sleep 1
+clear; $A logcat -c; $A shell input text a; $A shell input keyevent KEYCODE_DEL; sleep 1.5; echo "CASE[reply-notif-apk] {$(sug)}" >> $OUT
+$A shell "cmd notification cancel tk_reply_test; cmd notification cancel tk_reply_test2" >/dev/null 2>&1
 case1 "bi"
 clear; $A shell "input text \"It%swas%squiet.%sSo%squiet.%s\""; sleep 1.5
 case1 "to%sdo%sit%squi"

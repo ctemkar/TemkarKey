@@ -1154,6 +1154,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 }
             }
             if uniqueWords.isEmpty { uniqueWords = ["the", "a", "to"] }
+            uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix)
             // Empty field: lead with starters (I / Hi / Thanks ...), not words learned mid-sentence.
             if trimmedNow.isEmpty {
                 var seenS = Set<String>()
@@ -1202,6 +1203,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 let al = store.alignPhrases(words: uniqueWords, phrases: uniquePhrases, prefix: prefix, context: actx, recalled: recalled)
                 uniqueWords = al.words
                 uniquePhrases = Array(al.phrases.prefix(3))
+            }
+            // 1.7: answer the other person's latest message (copied / share-extension context). The extension can't read the chat UI.
+            if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: sqliteResults.6, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
+                let replies = store.replySuggestions(to: incoming)
+                let replyNow: [String] = trimmedNow.isEmpty ? replies
+                    : (prefix.isEmpty ? replies.compactMap { PersonalHistoryStore.replyContinuation($0, typed: sentence) } : [])
+                if !replyNow.isEmpty {
+                    var seenR = Set<String>()
+                    uniquePhrases = Array((replyNow + uniquePhrases).filter { seenR.insert($0.lowercased()).inserted }.prefix(3))
+                }
             }
             let shownPhrases = uniquePhrases
             if Task.isCancelled { return }
