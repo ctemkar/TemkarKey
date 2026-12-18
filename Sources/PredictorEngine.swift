@@ -416,7 +416,8 @@ final class PredictorEngine: @unchecked Sendable {
             wordsFinal = self.store.withLiteralAndPossessives(wordsFinal, prefix: prefix)   // keep literal/'s after align
             if !prefix.isEmpty { wordsFinal = self.store.moreCompletions(wordsFinal, prefix: prefix) }
             if !prefix.isEmpty { wordsFinal = self.store.preferCommonPrefixOrder(wordsFinal, prefix: prefix) }
-            let confNow: [String] = prefix.isEmpty ? PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence) : []
+            let endsPunct = ctxSentence.last.map { ",.;:!?".contains($0) } ?? false
+            let confNow: [String] = (prefix.isEmpty || endsPunct) ? PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence) : []
             if !confNow.isEmpty {
                 var seenC = Set<String>()
                 phraseList = Array((confNow + phraseList).filter { seenC.insert($0.lowercased()).inserted }.prefix(3))
@@ -469,9 +470,17 @@ final class PredictorEngine: @unchecked Sendable {
                     let ok = (gated.isEmpty ? llm : gated).filter { self.store.isShowablePill($0, typedPrefix: "") }
                     guard !ok.isEmpty else { return }
                     var seenL = Set<String>()
-                    let lead = trimmed.isEmpty ? Array(ok.prefix(2)) : Array(ok.prefix(1))
-                    let ph = Array((lead + basePhrases + ok.dropFirst(lead.count)).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
-                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(ok.prefix(3)), prefix: "")
+                    // v1.12: keep every rule phrase; add one model phrase only in a free slot (or replace the last
+                    // rule phrase only when the rule bar has 3 and the model phrase is new), so the model never
+                    // pushes the rule replies out.
+                    let lead = Array(ok.prefix(1))
+                    var ph: [String]
+                    if trimmed.isEmpty, basePhrases.filter({ $0.contains(" ") }).count >= 3 {
+                        ph = Array((Array(basePhrases.prefix(2)) + lead + Array(basePhrases.dropFirst(2))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    } else {
+                        ph = Array((basePhrases + lead).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    }
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(ok.prefix(3)), prefix: prefix)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
                         completion(final)
@@ -486,9 +495,17 @@ final class PredictorEngine: @unchecked Sendable {
                     let ok = llm.filter { self.store.isShowablePill($0, typedPrefix: "") }
                     guard !ok.isEmpty else { return }
                     var seenL = Set<String>()
-                    let lead = trimmed.isEmpty ? Array(ok.prefix(2)) : Array(ok.prefix(1))
-                    let ph = Array((lead + basePhrases + ok.dropFirst(lead.count)).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
-                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: "")
+                    // v1.12: keep every rule phrase; add one model phrase only in a free slot (or replace the last
+                    // rule phrase only when the rule bar has 3 and the model phrase is new), so the model never
+                    // pushes the rule replies out.
+                    let lead = Array(ok.prefix(1))
+                    var ph: [String]
+                    if trimmed.isEmpty, basePhrases.filter({ $0.contains(" ") }).count >= 3 {
+                        ph = Array((Array(basePhrases.prefix(2)) + lead + Array(basePhrases.dropFirst(2))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    } else {
+                        ph = Array((basePhrases + lead).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    }
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: prefix)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
                         completion(final)
@@ -840,8 +857,17 @@ final class PredictorEngine: @unchecked Sendable {
     /// Final pass: complete words only (no fragments or misspellings), one pill per word, his exact
     /// casing, recalled sentences untouched. Never empty.
     private func showable(_ items: [String], recalled: [String], prefix: String) -> [String] {
-        let kept = items.filter { recalled.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix) }
-        var out = Array(self.deduplicate(kept.map { recalled.contains($0) || (!prefix.isEmpty && $0 == prefix) ? $0 : self.ownCase($0) }).prefix(6))
+        // v1.12: recalled sentences bypassed the word filter; drop them too when they carry junk/typos.
+        let kept = items.filter { (recalled.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix)) && !self.store.pillHasJunk($0, typedPrefix: prefix) }
+        var deduped = self.deduplicate(kept.map { recalled.contains($0) || (!prefix.isEmpty && $0 == prefix) ? $0 : self.ownCase($0) }).map { self.store.tidyCasing($0) }
+        #if os(macOS)
+        // v1.12: Mac shows only real completed words, no literal-typed first slot (iOS/Android keep it).
+        if !prefix.isEmpty {
+            _ = self.store.isRealCompletedWord(prefix)
+            deduped.removeAll { !$0.contains(" ") && $0.caseInsensitiveCompare(prefix) == .orderedSame }
+        }
+        #endif
+        var out = Array(deduped.prefix(6))
         if out.isEmpty { out = self.store.guessWords(prefix: prefix, previousWord: "", atStart: prefix.isEmpty, have: [], count: 3).filter { self.store.isShowablePill($0, typedPrefix: prefix) } }
         if out.isEmpty { out = ["the", "a", "to"] }
         return out

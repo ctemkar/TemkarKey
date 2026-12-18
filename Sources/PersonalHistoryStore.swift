@@ -2127,6 +2127,20 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }()
 
     /// Display form for a single word: his own mixed-case form, else brand casing, else his form (nil if none).
+    /// v1.12: stray mid-word capitals he typed by accident ("YOu", "BahT", "readY") are shown in normal case.
+    func tidyCasing(_ item: String) -> String {
+        func fix(_ tok: String) -> String {
+            let lw = tok.lowercased()
+            if Self.brandCasing[lw] != nil || tok == tok.uppercased() { return tok }
+            let rest = tok.dropFirst()
+            guard rest.contains(where: { $0.isUppercase }) else { return tok }
+            // Camel-case brand-like words he uses consistently (iPhone) keep their form.
+            if tok.first?.isLowercase == true && rest.filter({ $0.isUppercase }).count == 1 && tok.last?.isLowercase == true { return tok }
+            return tok.first?.isUppercase == true ? lw.prefix(1).uppercased() + lw.dropFirst() : lw
+        }
+        return item.split(separator: " ", omittingEmptySubsequences: false).map { fix(String($0)) }.joined(separator: " ")
+    }
+
     func casedDisplay(_ word: String) -> String? {
         let lower = word.lowercased()
         let own = userDisplay(lower)
@@ -2963,6 +2977,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             // v1.11: outside the literal slot, never show a partial of what he is typing ("sugges" while
             // typing "suggesti") or a learned fragment/misspelling, even if it slipped into his history.
             if !typed.isEmpty && lw.count < typed.count && typed.hasPrefix(lw) { return false }
+            if lw.contains(",") || lw.contains(";") { return false }
             if isLearnedFragmentOrTypo(lw) { return false }
             if userVocabHas(lw) { return true }
             if lw.contains(where: { $0.isNumber }) { return false }
@@ -2973,6 +2988,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
             let lw = tok.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
             if lw.isEmpty || lw.contains(where: { $0.isNumber }) || lw.contains("'") || lw.contains("’") || lw.contains("@") { continue }
             if lw.count == 1 { if lw == "a" || lw == "i" { continue } else { return false } }
+            // v1.12: a learned misspelling ("stil") inside a phrase is still junk.
+            if isLearnedFragmentOrTypo(lw) { return false }
             if userVocabHas(lw) { continue }
             if !isPresentableWord(lw) { return false }
         }
@@ -2984,10 +3001,74 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func isLearnedFragmentOrTypo(_ word: String) -> Bool {
         let lw = word.lowercased()
         guard lw.count >= 3, lw.allSatisfy({ $0.isLetter }) else { return false }
-        if Self.commonEnglishWordSet.contains(lw) || Self.protectedWords.contains(lw) || TypoCorrector.shared.contains(lw) { return false }
+        // v1.12: the frequency list itself contains missing-apostrophe spellings ("havent"), so check first.
+        let missingApos0: Set<String> = ["havent", "dont", "cant", "wont", "didnt", "isnt", "arent", "wasnt", "doesnt", "couldnt", "shouldnt", "wouldnt", "hasnt", "hadnt", "aint", "thats", "whats", "youre", "theyre", "lets"]
+        if missingApos0.contains(lw) { return true }
+        // A known word with one stray letter stuck on the end ("Yesm"), unless it is itself a real word.
+        if lw.count >= 4, !Self.commonEnglishWordSet.contains(lw), !Self.protectedWords.contains(lw), (TypoCorrector.shared.rank(of: lw) ?? 99999) > 5000 {
+            let stem = String(lw.dropLast())
+            if Self.commonEnglishWordSet.contains(stem) || (TypoCorrector.shared.rank(of: stem) ?? 99999) < 500 { return true }
+        }
+        if Self.commonEnglishWordSet.contains(lw) || Self.protectedWords.contains(lw) { return false }
+        // A rare list entry that is one slip away from a very common word ("stil" -> "still").
+        if let rk = TypoCorrector.shared.rank(of: lw), rk > 20000,
+           let b = TypoCorrector.shared.bestCorrection(for: lw), b.confident, b.rank < 1000, b.distance <= 1.0 { return true }
+        if TypoCorrector.shared.contains(lw) { return false }
         if Self.brandCasing[lw] != nil { return false }
         if typoCorrection(for: lw) != nil { return true }
         if let longer = TypoCorrector.shared.bestCompletionRank(lw), longer < 5000 { return true }
+        // v1.12: learned junk the checks above miss: a missing apostrophe, a held key, or no vowel at all.
+        let chars = Array(lw)
+        let missingApos: Set<String> = ["havent", "dont", "cant", "wont", "didnt", "isnt", "arent", "wasnt", "doesnt", "couldnt", "shouldnt", "wouldnt", "hasnt", "hadnt", "aint", "thats", "whats", "youre", "theyre", "im", "ive", "lets"]
+        if missingApos.contains(lw) { return true }
+        for i in 1..<chars.count {
+            let joined = String(chars[..<i]) + String(Character(UnicodeScalar(39))) + String(chars[i...])
+            if Self.commonEnglishWordSet.contains(joined) || TypoCorrector.shared.contains(joined) { return true }
+        }
+        var run = 1
+        for i in 1..<chars.count {
+            run = chars[i] == chars[i - 1] ? run + 1 : 1
+            if run >= 3 { return true }
+        }
+        if !lw.contains(where: { "aeiouy".contains($0) }) { return true }
+        return false
+    }
+
+    /// v1.12: a real completed word (dictionary, brand, or a word he typed as a full word), not a fragment.
+    func isRealCompletedWord(_ w: String) -> Bool {
+        let lw = w.lowercased()
+        guard !lw.isEmpty else { return false }
+        if pillHasJunk(w, typedPrefix: "") { return false }
+        if lw.count <= 2 { return Self.validTwoLetterWords.contains(lw) }
+        // The big list also holds fragments ("ye", "tha", "bac"): only reasonably common entries count.
+        if Self.commonEnglishWordSet.contains(lw) || Self.protectedWords.contains(lw) { return true }
+        if let r = TypoCorrector.shared.rank(of: lw), r < 3000 { return true }
+        if Self.brandCasing[lw] != nil { return true }
+        if userVocabHas(lw) && !isLearnedFragmentOrTypo(lw) { return true }
+        // Longer dictionary words outside the small common list ("backend").
+        return typoCorrection(for: lw) == nil && isKnownWord(lw) && !isLearnedFragmentOrTypo(lw)
+    }
+
+    /// v1.12: a pill (word or phrase) that carries junk: stray punctuation inside a word, a learned
+    /// misspelling/fragment, or a long non-word. The literal typed slot is exempt.
+    func pillHasJunk(_ item: String, typedPrefix: String) -> Bool {
+        let typed = typedPrefix.lowercased()
+        for tok in item.split(separator: " ") {
+            let raw = String(tok).lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+            if raw.isEmpty { continue }
+            if !typed.isEmpty && raw == typed {
+                #if os(macOS)
+                // Mac has no literal slot: a typed fragment inside a recalled phrase ("th going") is still junk.
+                if item.contains(" ") && !isRealCompletedWord(raw) { return true }
+                #endif
+                continue
+            }
+            if raw.contains(",") || raw.contains(";") || raw.contains("/") { return true }
+            let letters = raw.filter { $0.isLetter }
+        // A short fragment standing alone inside a phrase ("th going").
+        if raw.count <= 2 && raw.count == letters.count && !raw.contains(" ") && !["a","i","am","an","as","at","be","by","do","go","he","hi","if","in","is","it","me","my","no","of","oh","ok","on","or","so","to","up","us","we","ya","pm","am"].contains(raw) { return true }
+            if letters.count >= 3 && !raw.contains("\u{27}") && !raw.contains("’") && isLearnedFragmentOrTypo(String(letters)) { return true }  // "that's" is not "thats"
+        }
         return false
     }
 

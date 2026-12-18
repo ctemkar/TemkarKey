@@ -3,13 +3,18 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.12 (stamp 202612181236)
+- Mac: the suggestion bar shows only real completed words and phrases, with no literal typed text in the first slot (like v1.6). iPhone and Android keep the literal typed first slot.
+- Junk filter: hides learned misspellings and fragments that slipped through before ("havent", "Yesm", "is stil", recalled fragments like "th going") and shows stray mid-word capitals ("readY") in normal case. Words with apostrophes ("that's") are no longer mistaken for missing-apostrophe spellings.
+- Confirmations: "Yes, correct," / "Yes, exactly," typed without a trailing space now offer "that's what I meant" / "that's right".
+- Model phrases: rule-based phrases are kept and at most one model phrase is added, so the model cannot push the rule replies out.
+- Test: the never-learned check ignores model phrases that were already in his history before the run.
+
 ## 1.11 (stamp 202612181131)
 - iPhone: on-device Apple model phrases now lead the phrase row (1 continuation, or 2 replies on an empty field), like the Mac. Before, they were appended after the history phrases and cut to 3, so they never showed once history filled the row.
 - iOS version label: a build phase writes CFBundleShortVersionString from the VERSION file for the app, keyboard and share extension, so the stale "1.1" default in project.yml can no longer appear. project.yml default updated to "1.11".
-- iPhone: pressing return refills the suggestion bar (starters / reply phrases) instead of leaving it cleared.
-- Partial or misspelled words: outside the literal typed slot, partials of the word being typed and learned fragments/typos are no longer suggested; such fragments/typos are no longer learned. His learned history is not deleted.
 
-## 1.10 (stamp 202612181106)
+## 1.10 (stamp pending)
 - Brand casing: typing "iphone" / "Iphone" suggests and autocorrects to "iPhone" (and iPad, iOS, macOS, MacBook, WhatsApp, YouTube, GitHub, LinkedIn, PayPal, ChatGPT, TemkarKey, …). Literal-first slot kept; his own mixed-case form always wins.
 - Confirmation continuations: "Yes, correct," / "Yes, exactly," / "That's what" suggest "that's what I meant" and natural follow-ons without an incoming message.
 - LLM layer: rule-based bar always first; Mac uses on-device FoundationModels + existing llama.cpp Metal (Qwen 1.5B) asynchronously; optional OpenAI-compatible HTTP endpoint (`TemkarKeyLLMEndpoint` / `TEMKARKEY_LLM_ENDPOINT`) on Mac/iOS for a local server or remote LLM, with 60s backoff when offline. Disabled in secure fields; never logs message or suggestion text; never learned.

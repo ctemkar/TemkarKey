@@ -1385,7 +1385,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if !typedPrefix.isEmpty { words = sharedStore.preferCommonPrefixOrder(words, prefix: typedPrefix) }
         var phrases = phrasesIn
         // 1.10: "Yes, correct," -> "that's what I meant" even without a copied message.
-        if typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true {
+        let confEndsPunct = (textDocumentProxy.documentContextBeforeInput ?? "").last.map { ",.;:!?".contains($0) } ?? false
+        if typedPrefix.isEmpty || confEndsPunct, textDocumentProxy.isSecureTextEntry != true {
             let conf = PersonalHistoryStore.confirmationContinuations(sentence: readContext().currentSentence + " ")
             if !conf.isEmpty { var sc = Set<String>(); phrases = Array((conf + phrases).filter { sc.insert($0.lowercased()).inserted }.prefix(3)) }
         }
