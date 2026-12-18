@@ -3,6 +3,13 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.18
+- iPhone text size ("The text isn't big like the other keyboards"): letter keys 18/23/27 -> 23/25/27 pt (standard/large/extra large); 123, space and return 14 -> 16 pt on standard; shift/delete/globe icons scaled up with them.
+- iPhone word row: suggestion text 15 -> 17.5/18/19 pt; row height 34/40/46 -> 42/44/48 pt; chevron slightly larger.
+- iPhone phrase row: 14.5 -> 16.5/17/17.5 pt, row height 32 -> 38 pt. Phrase list mode: 15.5 -> 17/17.5/18 pt, list height 96 -> 108 pt.
+- iPhone toolbar: Auto 11.5 -> 13.5 pt (button widened 30 -> 36 pt), size letter 13 -> 14 pt, list and paste icons 13 -> 15 pt. Buttons stay visible on the right of the word row.
+- Suggestion, phrase, grammar, learning, auto-capitalization and trailing-space behavior unchanged from v1.17.
+
 ## 1.17 (stamp 202612190103)
 - iPhone native look: the phrase row (kept above the word row) and the word row now show plain-text suggestions separated by thin vertical hairline dividers, instead of blue phrase pills and boxed grey/white word chips. Both rows show a subtle highlight while pressed.
 - iPhone word row: the literal typed first slot keeps a soft native rounded highlight; the more-words control is a compact chevron.right (chevron.left when expanded). Words spread evenly across the row when they fit.

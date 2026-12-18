@@ -62,25 +62,44 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         var candidateHeight: CGFloat {
             switch self {
-            case .standard: return 34
-            case .large: return 40
-            case .extraLarge: return 46
+            // v1.18: taller rows so the larger suggestion text has breathing room.
+            case .standard: return 42
+            case .large: return 44
+            case .extraLarge: return 48
             }
         }
 
         var letterFontSize: CGFloat {
             switch self {
-            case .standard: return 18
-            case .large: return 23
+            // v1.18: native-size letters ("The text isn't big like the other keyboards").
+            case .standard: return 23
+            case .large: return 25
             case .extraLarge: return 27
             }
         }
 
         var specialFontSize: CGFloat {
             switch self {
-            case .standard: return 14
+            case .standard: return 16
             case .large: return 17
             case .extraLarge: return 19
+            }
+        }
+
+        /// v1.18: suggestion text scales gently with keyboard size.
+        var suggestionFontSize: CGFloat {
+            switch self {
+            case .standard: return 17.5
+            case .large: return 18
+            case .extraLarge: return 19
+            }
+        }
+
+        var phraseFontSize: CGFloat {
+            switch self {
+            case .standard: return 16.5
+            case .large: return 17
+            case .extraLarge: return 17.5
             }
         }
     }
@@ -146,7 +165,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if latestSize != keyboardSize {
             applyKeyboardSize(latestSize)
         } else {
-            let phraseExtra: CGFloat = isPhraseListMode ? 100 : 36
+            let phraseExtra: CGFloat = isPhraseListMode ? 112 : 42
             let total = latestSize.candidateHeight + latestSize.keyboardHeight + 18 + phraseExtra
             preferredContentSize = CGSize(width: 0, height: total)
         }
@@ -252,7 +271,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private func applyKeyboardSize(_ newSize: KeyboardSize) {
         inputView?.allowsSelfSizing = true
         keyboardSize = newSize
-        let phraseExtra: CGFloat = isPhraseListMode ? 100 : 36
+        let phraseExtra: CGFloat = isPhraseListMode ? 112 : 42
         let total = newSize.candidateHeight + newSize.keyboardHeight + 18 + phraseExtra
         candidateHeightConstraint?.constant = newSize.candidateHeight
         keyboardHeightConstraint?.isActive = false
@@ -278,7 +297,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         case .large: label.text = "L"
         case .extraLarge: label.text = "XL"
         }
-        label.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        label.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
         label.textColor = .secondaryLabel
         label.textAlignment = .center
         label.isUserInteractionEnabled = false
@@ -378,7 +397,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func updatePhraseListButtonIcon() {
         let symbolName = isPhraseListMode ? "rectangle.grid.1x2" : "list.bullet"
-        let cfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         phraseListButton.setImage(UIImage(systemName: symbolName, withConfiguration: cfg), for: .normal)
     }
 
@@ -464,7 +483,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         swipePan.delegate = self
         keyboardStack.addGestureRecognizer(swipePan)
 
-        let pasteIcon = UIImage(systemName: "doc.on.clipboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))?.withRenderingMode(.alwaysTemplate)
+        let pasteIcon = UIImage(systemName: "doc.on.clipboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium))?.withRenderingMode(.alwaysTemplate)
         pasteContextButton.setImage(pasteIcon, for: .normal)
         // UI tests + VoiceOver: image-only buttons have no label/id unless set (broke reply-clipboard).
         pasteContextButton.accessibilityIdentifier = "paste-context"
@@ -491,7 +510,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         view.addSubview(candidateScrollView)
         personaButton.backgroundColor = .clear
         personaButton.setTitleColor(.secondaryLabel, for: .normal)
-        personaButton.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
+        personaButton.titleLabel?.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
         personaButton.translatesAutoresizingMaskIntoConstraints = false
         personaButton.addTarget(self, action: #selector(cyclePersona), for: .touchUpInside)
         updatePersonaButtonTitle()
@@ -512,7 +531,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         // devices), the key rows shrink a little instead of the suggestion rows collapsing to 0.
         candHeight.priority = .required
         let pTop = candidateScrollView.topAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 5)
-        let targetPhraseHeight: CGFloat = isPhraseListMode ? 96 : 32
+        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 38
         let pHeight = phraseScrollView.heightAnchor.constraint(equalToConstant: targetPhraseHeight)
         pHeight.priority = .required
         let totalHeight = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 18 + targetPhraseHeight + 4
@@ -539,7 +558,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             personaButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
             personaButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
             personaButton.trailingAnchor.constraint(equalTo: phraseListButton.leadingAnchor, constant: -3),
-            personaButton.widthAnchor.constraint(equalToConstant: 30),
+            personaButton.widthAnchor.constraint(equalToConstant: 36),
             candHeight,
 
             phraseListButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
@@ -1484,7 +1503,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         candidateScrollView.setContentOffset(.zero, animated: false)
         phraseScrollView.setContentOffset(.zero, animated: false)
 
-        let wordFont = UIFont.systemFont(ofSize: 14.0, weight: .medium)
+        let wordFont = UIFont.systemFont(ofSize: keyboardSize.suggestionFontSize, weight: .regular)
         let typedNow: String = {
             let before = (textDocumentProxy.documentContextBeforeInput ?? "")
             if before.hasSuffix(" ") || before.isEmpty { return "" }
@@ -1516,7 +1535,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             let label = UILabel()
             label.text = item
-            label.font = UIFont.systemFont(ofSize: 15.0, weight: isLit ? .medium : .regular)
+            label.font = UIFont.systemFont(ofSize: keyboardSize.suggestionFontSize, weight: isLit ? .medium : .regular)
             label.textColor = .label
             label.textAlignment = .center
             label.adjustsFontSizeToFitWidth = true
@@ -1538,7 +1557,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         if words.count > collapseN {
             let chev = UIButton(type: .system)
-            let chevCfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            let chevCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
             chev.setImage(UIImage(systemName: expandedWordMore ? "chevron.left" : "chevron.right", withConfiguration: chevCfg), for: .normal)
             chev.tintColor = .secondaryLabel
             chev.backgroundColor = .clear
@@ -1570,7 +1589,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             phraseStack.removeFromSuperview()
         }
 
-        let targetPhraseHeight: CGFloat = isPhraseListMode ? 96 : 32
+        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 38
         phraseTopConstraint?.constant = 4
         phraseHeightConstraint?.constant = targetPhraseHeight
         let total = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 18 + targetPhraseHeight + 4
@@ -1595,7 +1614,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 config.titleLineBreakMode = .byWordWrapping
                 config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                     var outgoing = incoming
-                    outgoing.font = UIFont.systemFont(ofSize: 15.5, weight: .medium)
+                    outgoing.font = UIFont.systemFont(ofSize: self.keyboardSize.phraseFontSize + 0.5, weight: .medium)
                     return outgoing
                 }
                 let btn = UIButton(configuration: config)
@@ -1611,7 +1630,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 }
             }
         } else {
-            let phraseFont = UIFont.systemFont(ofSize: 14.5, weight: .medium)
+            let phraseFont = UIFont.systemFont(ofSize: keyboardSize.phraseFontSize, weight: .regular)
             for (idx, phrase) in phrases.enumerated() {
                 let btn = NativeBarButton(frame: .zero)
                 btn.backgroundColor = .clear
@@ -1665,7 +1684,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private func layoutPhraseButtons() {
         guard !isPhraseListMode else { return }
         let height = phraseScrollView.bounds.height > 4 ? phraseScrollView.bounds.height : 32
-        let phraseFont = UIFont.systemFont(ofSize: 14.5, weight: .medium)
+        let phraseFont = UIFont.systemFont(ofSize: keyboardSize.phraseFontSize, weight: .regular)
         let t = hairlineThickness
         let sepH = floor(height * 0.55)
         let sepY = floor((height - sepH) / 2)
@@ -1691,7 +1710,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func layoutCandidateButtons() {
         let height = candidateScrollView.bounds.height > 4 ? candidateScrollView.bounds.height : keyboardSize.candidateHeight
-        let wordFont = UIFont.systemFont(ofSize: 15.0, weight: .regular)
+        let wordFont = UIFont.systemFont(ofSize: keyboardSize.suggestionFontSize, weight: .regular)
         let t = hairlineThickness
         let sepH = floor(height * 0.55)
         let sepY = floor((height - sepH) / 2)
@@ -1778,7 +1797,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         phraseStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         phraseScrollView.isHidden = false
         phraseScrollView.alpha = 0.0
-        let targetPhraseHeight: CGFloat = isPhraseListMode ? 96 : 32
+        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 38
         phraseTopConstraint?.constant = 4
         phraseHeightConstraint?.constant = targetPhraseHeight
         let total = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 18 + targetPhraseHeight + 4
