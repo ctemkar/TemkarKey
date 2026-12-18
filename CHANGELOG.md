@@ -3,6 +3,14 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.20
+- iPhone text size and spacing ("still not as big as the text on the apple keyboard, its got too much space around it"):
+  - Letter keys 23/25/27 -> 25/27/29 pt (standard/large/extra large); 123, space and return 16 -> 17 pt on standard. Row gap between key rows 8 -> 7 pt; key area side margins 4 -> 3 pt, bottom 6 -> 4 pt.
+  - Word row 17.5/18/19 -> 19/20/21 pt, row height 42/44/48 -> 38/40/44 pt; word label side inset 6 -> 3 pt; minimum shrink 0.85 -> 0.95.
+  - Phrase row 16.5/17/17.5 -> 18/19/20 pt, row height 38 -> 34 pt; phrase label side inset 10 -> 6 pt. List mode 17/17.5/18 -> 18.5/19.5/20.5 pt with tighter insets (6/12 -> 4/10).
+  - Gaps: top 6 -> 3 pt, phrase-to-word 4/5 -> 3 pt, word-to-keys 6 -> 4 pt, suggestion side margins 6 -> 3 pt.
+- Phrase row above word row, native plain-text rows with hairlines, literal highlight, chevron, visible Auto/list/paste/size buttons, and no automatic clipboard read are unchanged.
+
 ## 1.19
 - iPhone paste prompt ("why does it ask me permission all the time to allow paste?"): the keyboard no longer reads the clipboard automatically when it opens (viewDidAppear called captureCopiedContextIfNew, which read UIPasteboard.general.string whenever the clipboard had changed). The clipboard is now read only when the paste-context button is tapped. Copied messages can still be used as reply context by tapping that button.
 

@@ -62,25 +62,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         var candidateHeight: CGFloat {
             switch self {
-            // v1.18: taller rows so the larger suggestion text has breathing room.
-            case .standard: return 42
-            case .large: return 44
-            case .extraLarge: return 48
+            // v1.20: slimmer rows so the bigger suggestion text sits tight like Apple's bar.
+            case .standard: return 38
+            case .large: return 40
+            case .extraLarge: return 44
             }
         }
 
         var letterFontSize: CGFloat {
             switch self {
-            // v1.18: native-size letters ("The text isn't big like the other keyboards").
-            case .standard: return 23
-            case .large: return 25
-            case .extraLarge: return 27
+            // v1.20: letters fill the keycap like Apple's keyboard.
+            case .standard: return 25
+            case .large: return 27
+            case .extraLarge: return 29
             }
         }
 
         var specialFontSize: CGFloat {
             switch self {
-            case .standard: return 16
+            case .standard: return 17
             case .large: return 17
             case .extraLarge: return 19
             }
@@ -89,17 +89,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         /// v1.18: suggestion text scales gently with keyboard size.
         var suggestionFontSize: CGFloat {
             switch self {
-            case .standard: return 17.5
-            case .large: return 18
-            case .extraLarge: return 19
+            case .standard: return 19
+            case .large: return 20
+            case .extraLarge: return 21
             }
         }
 
         var phraseFontSize: CGFloat {
             switch self {
-            case .standard: return 16.5
-            case .large: return 17
-            case .extraLarge: return 17.5
+            case .standard: return 18
+            case .large: return 19
+            case .extraLarge: return 20
             }
         }
     }
@@ -165,8 +165,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if latestSize != keyboardSize {
             applyKeyboardSize(latestSize)
         } else {
-            let phraseExtra: CGFloat = isPhraseListMode ? 112 : 42
-            let total = latestSize.candidateHeight + latestSize.keyboardHeight + 18 + phraseExtra
+            let phraseExtra: CGFloat = isPhraseListMode ? 108 : 34
+            let total = latestSize.candidateHeight + latestSize.keyboardHeight + 14 + phraseExtra
             preferredContentSize = CGSize(width: 0, height: total)
         }
         updateAutoShift()
@@ -253,8 +253,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private func applyKeyboardSize(_ newSize: KeyboardSize) {
         inputView?.allowsSelfSizing = true
         keyboardSize = newSize
-        let phraseExtra: CGFloat = isPhraseListMode ? 112 : 42
-        let total = newSize.candidateHeight + newSize.keyboardHeight + 18 + phraseExtra
+        let phraseExtra: CGFloat = isPhraseListMode ? 108 : 34
+        let total = newSize.candidateHeight + newSize.keyboardHeight + 14 + phraseExtra
         candidateHeightConstraint?.constant = newSize.candidateHeight
         keyboardHeightConstraint?.isActive = false
         let hostView: UIView = inputView ?? view
@@ -449,7 +449,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         keyboardStack.axis = .vertical
         keyboardStack.distribution = .fillEqually
-        keyboardStack.spacing = 8
+        keyboardStack.spacing = 7
         keyboardStack.translatesAutoresizingMaskIntoConstraints = false
 
         swipeTrailLayer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.65).cgColor
@@ -512,11 +512,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         // Required, so that when the system gives the keyboard less height than requested (real
         // devices), the key rows shrink a little instead of the suggestion rows collapsing to 0.
         candHeight.priority = .required
-        let pTop = candidateScrollView.topAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 5)
-        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 38
+        let pTop = candidateScrollView.topAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 3)
+        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 34
         let pHeight = phraseScrollView.heightAnchor.constraint(equalToConstant: targetPhraseHeight)
         pHeight.priority = .required
-        let totalHeight = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 18 + targetPhraseHeight + 4
+        let totalHeight = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 14 + targetPhraseHeight
         let hostView: UIView = inputView ?? view
         let hostHeight = hostView.heightAnchor.constraint(equalToConstant: totalHeight)
         hostHeight.priority = UILayoutPriority(999)
@@ -528,13 +528,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         NSLayoutConstraint.activate([
             hostHeight,
-            phraseScrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-            phraseScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
-            phraseScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            phraseScrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: 3),
+            phraseScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
+            phraseScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
             pHeight,
 
             pTop,
-            candidateScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
+            candidateScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
             candidateScrollView.trailingAnchor.constraint(equalTo: personaButton.leadingAnchor, constant: -3),
 
             personaButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
@@ -555,17 +555,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             sizeButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
             sizeButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            sizeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            sizeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
             sizeButton.widthAnchor.constraint(equalToConstant: 26),
 
-            keyboardStack.topAnchor.constraint(equalTo: candidateScrollView.bottomAnchor, constant: 6),
+            keyboardStack.topAnchor.constraint(equalTo: candidateScrollView.bottomAnchor, constant: 4),
             rowDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             rowDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             rowDivider.centerYAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 2.5),
             rowDivider.heightAnchor.constraint(equalToConstant: 1.0 / max(UIScreen.main.scale, 1)),
-            keyboardStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            keyboardStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
-            keyboardStack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6)
+            keyboardStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
+            keyboardStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
+            keyboardStack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4)
         ])
         if isPhraseListMode {
             attachPhraseStackIfNeeded()
@@ -1521,7 +1521,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             label.textColor = .label
             label.textAlignment = .center
             label.adjustsFontSizeToFitWidth = true
-            label.minimumScaleFactor = 0.85
+            label.minimumScaleFactor = 0.95
             label.lineBreakMode = .byTruncatingTail
             label.isUserInteractionEnabled = false
             label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1571,10 +1571,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             phraseStack.removeFromSuperview()
         }
 
-        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 38
-        phraseTopConstraint?.constant = 4
+        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 34
+        phraseTopConstraint?.constant = 3
         phraseHeightConstraint?.constant = targetPhraseHeight
-        let total = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 18 + targetPhraseHeight + 4
+        let total = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 14 + targetPhraseHeight
         let hostView: UIView = inputView ?? view
         if keyboardHeightConstraint?.constant != total {
             keyboardHeightConstraint?.constant = total
@@ -1591,7 +1591,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 config.title = phrase
                 config.baseForegroundColor = .label
                 config.baseBackgroundColor = .clear
-                config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+                config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
                 config.cornerStyle = .fixed
                 config.titleLineBreakMode = .byWordWrapping
                 config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -1677,7 +1677,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let itemWidth = max(56, ceil(textWidth) + 28)
             btn.frame = CGRect(x: x, y: 0, width: itemWidth, height: height)
             if let label = btn.subviews.first(where: { $0 is UILabel }) as? UILabel {
-                label.frame = btn.bounds.insetBy(dx: 10, dy: 0)
+                label.frame = btn.bounds.insetBy(dx: 6, dy: 0)
             }
             x += itemWidth
             if idx < phraseSeparators.count {
@@ -1741,7 +1741,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let w = wIdx < widths.count ? widths[wIdx] : 44
             btn.frame = CGRect(x: x, y: 0, width: w, height: height)
             if let label = btn.subviews.first(where: { $0 is UILabel }) as? UILabel {
-                label.frame = btn.bounds.insetBy(dx: 6, dy: 0)
+                label.frame = btn.bounds.insetBy(dx: 3, dy: 0)
             }
             if let hl = literalHighlightViews[btn.tag] {
                 let lw = ((hl.superview === btn ? (btn.subviews.first(where: { $0 is UILabel }) as? UILabel)?.text : nil) ?? "") as NSString
@@ -1779,10 +1779,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         phraseStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         phraseScrollView.isHidden = false
         phraseScrollView.alpha = 0.0
-        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 38
-        phraseTopConstraint?.constant = 4
+        let targetPhraseHeight: CGFloat = isPhraseListMode ? 108 : 34
+        phraseTopConstraint?.constant = 3
         phraseHeightConstraint?.constant = targetPhraseHeight
-        let total = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 18 + targetPhraseHeight + 4
+        let total = keyboardSize.candidateHeight + keyboardSize.keyboardHeight + 14 + targetPhraseHeight
         if keyboardHeightConstraint?.constant != total {
             keyboardHeightConstraint?.constant = total
             preferredContentSize = CGSize(width: 0, height: total)
