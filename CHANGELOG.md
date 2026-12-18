@@ -3,6 +3,12 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.14
+- On-device LLM continuation gate (iPhone and Mac): replaced the strict collocation-table gate for Apple FoundationModels lines with llmPhraseIsValid, so natural continuations ("clear enough", "on the screen", "later today", "message now", "if it's ready", "on YouTube") reach the phrase row and lead ahead of filler rules (behind exact recalled sentences and confirmations). Added modern words ("screenshot", "thumbnail", etc.) to protected vocabulary.
+- Mid-word LLM prompt & cleanup: fixed typed-text stripping so mid-word prefix is never stripped, stripped markdown/bullets/echoes/refusals, re-attached prefix on suffix-only returns, and added concrete examples to the prompt.
+- iPhone LLM cancellation & status: stopped cancelling an in-flight model call when the query key is unchanged, ignored CancellationError in status reporting, and logged "ok raw=N kept=M ms=T".
+- Filler & mash cleanup: stopped offering "The same" on empty fields and after held-key mash, and filtered repeated-letter mash inside neighborTypoMatches plus re-applied isShowablePill so previously learned mash ("wwmmmmmm") cannot leak into the word row.
+
 ## 1.13
 - Phrase row (iPhone and Mac): a phrase has to continue the words already typed. A remembered phrase that only shares its first word no longer leads ("good morning" after "aren't", "my other girlfriend" after "on m", "of course" after "video", "coconut oil" on an empty field). The continuation uses the preceding words (his own sentences when those same words match, otherwise a normal English continuation such as "aren't good" → "enough").
 - On-device model: asked while a word is partly typed as well as after a space. A model line is shown only when it continues the typed words, behind the rule phrases that do the same. A line that starts over is dropped. Nothing is sent to a cloud model.

@@ -275,7 +275,7 @@ final class PredictorEngine: @unchecked Sendable {
             // follows the exact completions (exact-prefix matches are never dropped).
             var neighborHits: [String] = []
             if !prefix.isEmpty, prefix.count >= 2, !self.store.isKnownWord(prefix) || prefix.count == 2 {
-                neighborHits = self.store.neighborTypoMatches(typed: prefix, previousWord: effectivePrevWord, limit: 3)
+                neighborHits = self.store.neighborTypoMatches(typed: prefix, previousWord: effectivePrevWord, limit: 3).filter { self.store.isShowablePill($0, typedPrefix: prefix) }
                 if !neighborHits.isEmpty {
                     let lpN = prefix.lowercased()
                     // Only common words or his own count as real completions; names he never typed ("oswald") do not.
@@ -467,25 +467,26 @@ final class PredictorEngine: @unchecked Sendable {
                     if trimmed.isEmpty, let msg = incoming {
                         llm = llm.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
                     }
-                    // Keep a model line only when it continues the words already typed. A reply that
-                    // starts over ("Are you sure" after "aren't good") is dropped, and the rule phrases
-                    // that do continue stay in front.
-                    let modelOK = llm.filter {
-                        self.store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: false)
-                            && self.store.isShowablePill($0, typedPrefix: snapPrefix)
-                            && $0.split(separator: " ").count >= 2
+                    // v1.14: validate on-device model continuations with llmPhraseIsValid (no tiny collocation table gate)
+                    // and lead the phrase row with 1-2 valid model continuations behind recalled/reply/confirmations.
+                    let expandedLLM: [String] = llm.compactMap { line in
+                        if self.store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: snapPrefix) { return line }
+                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix) { return exp }
+                        return nil
                     }
                     let conf = PersonalHistoryStore.confirmationContinuations(sentence: snap.hasSuffix(" ") ? snap : snap + " ")
-                    let rulesOK = basePhrases.filter { p in
+                    let priorityRules = basePhrases.filter { p in
                         conf.contains { $0.caseInsensitiveCompare(p) == .orderedSame }
                             || baseRecalled.contains(p) || baseReply.contains(p)
-                            || self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
                     }
-                    guard !modelOK.isEmpty || rulesOK.count != basePhrases.count else { return }
+                    let otherRules = basePhrases.filter { p in
+                        !priorityRules.contains(p) && self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
+                    }
+                    guard !expandedLLM.isEmpty || (priorityRules.count + otherRules.count) != basePhrases.count else { return }
                     var seenL = Set<String>()
-                    let ph = Array((rulesOK + Array(modelOK.prefix(1))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    let ph = Array((priorityRules + Array(expandedLLM.prefix(2)) + otherRules).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
                     guard !ph.isEmpty else { return }
-                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(modelOK.prefix(3)), prefix: snapPrefix)
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(expandedLLM.prefix(3)), prefix: snapPrefix)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
                         completion(final)
@@ -894,7 +895,6 @@ private static func foundationContinuations(sentence: String, incoming: String?,
     let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("yes correct") || low.hasPrefix("yes exactly")
         || low.hasPrefix("that's what") || low.hasPrefix("thats what") || low.hasPrefix("yes,")
     let tail = clean.split(separator: " ").suffix(8).joined(separator: " ")
-    let prefixNote = prefix.isEmpty ? "" : " The next word starts with \"\(prefix)\"."
     let instructions: String
     let prompt: String
     if clean.isEmpty {
@@ -903,14 +903,20 @@ private static func foundationContinuations(sentence: String, incoming: String?,
     } else if isConfirm {
         instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (2-6), one option per line, do not repeat what he already typed."
         prompt = "Text so far: \(clean)\nContinue:"
+    } else if prefix.isEmpty {
+        instructions = "Continue the user's English sentence with the next 2 to 5 words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations, no repeating the given text. " + style + " Do not repeat any words from the prompt."
+        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Continue: \"\(tail) \""
     } else {
-        instructions = "You are a keyboard autocomplete. Continue the unfinished message with the next few words only. The continuation must grammatically follow the last words. Do not reply, do not start a new sentence, do not repeat the typed text. " + style + " Output ONLY the remaining words (2-6), one option per line."
-        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "The text ends with: \(tail)\nWrite only the words that come next.\(prefixNote)"
+        let beforePrefix = tail.lowercased().hasSuffix(prefix.lowercased())
+            ? String(tail.dropLast(prefix.count)).trimmingCharacters(in: .whitespaces)
+            : tail
+        instructions = "Finish the last unfinished word starting with '\(prefix)' and add 1 to 4 more words to continue the sentence. Each line must start with the completed word beginning with '\(prefix)'. Output 1 to 3 options, one per line. No quotes, no numbering, no markdown, no explanations. " + style + " Do not add labels or commentary."
+        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Sentence before unfinished word: \"\(beforePrefix)\"\nUnfinished word starts with: \"\(prefix)\"\nCompletions:"
     }
     do {
         let session = LanguageModelSession(instructions: instructions)
-        let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.25, maximumResponseTokens: 36))
-        var lines = RemoteLLM.cleanLines(response.content, sentence: sentence)
+        let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.25, maximumResponseTokens: 48))
+        var lines = PersonalHistoryStore.cleanLLMLines(response.content, sentence: sentence, prefix: prefix)
         if clean.isEmpty, let msg = incoming, !msg.isEmpty {
             let cleaned = lines.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
             lines = cleaned.isEmpty ? lines.filter { $0.split(separator: " ").count >= 2 } : cleaned

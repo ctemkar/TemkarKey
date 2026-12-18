@@ -1705,6 +1705,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "ya", "yea", "nah", "haha", "hahaha", "hehe", "hmm", "umm", "gonna", "wanna", "gotta", "kinda", "sorta",
         "dunno", "yep", "nope", "bro", "sis", "wifi", "app", "apps", "emoji", "ios", "android", "mac", "macbook",
         "iphone", "ipad", "google", "gmail", "whatsapp", "zoom", "uber", "grab", "ai", "api", "url", "http",
+        "screenshot", "screenshots", "thumbnail", "thumbnails", "autocomplete", "autocorrect", "voicemail", "bluetooth", "podcast", "playlist", "emojis", "selfie", "livestream", "offline", "online", "chatbot", "keyboard", "keyboards", "temkarkey", "youtube", "macos", "paypal", "linkedin", "instagram", "telegram", "spotify", "netflix", "amazon", "airbnb", "agoda",
         "https", "www", "com", "github", "xcode", "gradle", "kotlin", "adb", "apk", "danang", "pattaya", "jomtien", "gemini", "chatgpt", "claude", "grok", "binance", "crypto",
         "kya", "hai", "hain", "nahi", "nahin", "haan", "acha", "accha", "achha", "theek", "thik", "kaise",
         "kaisa", "kaha", "kahan", "kab", "kyun", "kyu", "kuch", "bhi", "aur", "mein", "tum", "aap", "hum",
@@ -2877,8 +2878,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
         guard p.count >= 2, !p.contains(where: { Self.isRepeatedLetterMash($0) }) else { return false }
         let c = Self.phraseContextWords(context)
         if c.isEmpty {
-            // An empty field gets a short opener, not a remembered sentence that happens to start with "The".
+            // An empty field gets a short opener, not a remembered sentence that happens to start with "The"
+            // and never generic filler like "The same".
             guard p.count <= 3, let f = p.first, Self.phraseOpeners.contains(f) else { return false }
+            if p == ["the", "same"] { return false }
         }
         var grown = c
         for (i, w) in p.enumerated() {
@@ -2891,6 +2894,196 @@ final class PersonalHistoryStore: @unchecked Sendable {
             grown.append(w)
         }
         return phraseIsNatural(phrase)
+    }
+
+    // MARK: - v1.14: on-device LLM cleanup & continuation validation
+
+    private static let llmEchoOrRefusalFragments: [String] = [
+        "here are", "the text ends with", "unfinished word", "write only", "output only",
+        "sentence before", "completions:", "options:", "suggestions:", "sorry,",
+        "i can't", "i cannot", "as an ai", "sure, here", "got it.", "i'm sorry",
+        "type a new message", "type your password", "sentence 1:", "sentence 2:", "sentence 3:", "option 1:", "option 2:"
+    ]
+
+    private static let llmRestartOpeners: Set<String> = [
+        "i'll", "i'm", "maybe", "sure", "sorry", "yes", "no", "thanks", "thank", "hi", "hello", "hey"
+    ]
+
+    private static let llmClauseIntroducers: Set<String> = [
+        "and", "but", "so", "then", "or", "because", "if", "when", "also", "that",
+        "know", "think", "hope", "guess", "said", "told", "ask", "asked", "wonder", "see", "hear", "mean", "means"
+    ]
+
+    /// Cleans raw lines returned by Apple's on-device FoundationModels (both iPhone and Mac).
+    /// Strips markdown/bullets/quotes, drops prompt echoes/refusals, strips only the context *before*
+    /// prefix when mid-word (never stripping prefix itself), and re-attaches prefix if the model
+    /// returned only the suffix of the unfinished word (e.g. "uided" for "g" -> "guided").
+    static func cleanLLMLines(_ raw: String, sentence: String, prefix: String) -> [String] {
+        let cleanSentence = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lp = prefix.lowercased()
+        let beforePrefix: String = {
+            guard !lp.isEmpty else { return cleanSentence }
+            if cleanSentence.lowercased().hasSuffix(lp) {
+                return String(cleanSentence.dropLast(prefix.count)).trimmingCharacters(in: .whitespaces)
+            }
+            return cleanSentence
+        }()
+        let tailWords = cleanSentence.split(separator: " ").map(String.init)
+        var results: [String] = []
+        var seen = Set<String>()
+        for rawLine in raw.split(whereSeparator: { $0 == "\n" }) {
+            var line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            // Strip markdown bold/italic/backticks
+            line = line.replacingOccurrences(of: "**", with: "")
+            line = line.replacingOccurrences(of: "__", with: "")
+            line = line.replacingOccurrences(of: "\u{60}", with: "")
+            // Strip numbering / bullets / quotes
+            line = line.replacingOccurrences(of: "^[0-9]+[\\.\\)]\\s*", with: "", options: .regularExpression)
+            line = line.replacingOccurrences(of: "^[-•*]\\s*", with: "", options: .regularExpression)
+            while let f = line.first, "\"'“”".contains(f) { line.removeFirst() }
+            while let l = line.last, "\"'“”".contains(l) { line.removeLast() }
+            line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+
+            let low0 = line.lowercased()
+            if llmEchoOrRefusalFragments.contains(where: { low0.contains($0) }) { continue }
+
+            if !lp.isEmpty {
+                // Mid-word: strip only the context *before* prefix, never prefix itself.
+                if !beforePrefix.isEmpty && line.lowercased().hasPrefix(beforePrefix.lowercased()) {
+                    let rest = String(line.dropFirst(beforePrefix.count)).trimmingCharacters(in: .whitespaces)
+                    if !rest.isEmpty { line = rest }
+                } else {
+                    let bpWords = beforePrefix.split(separator: " ").map(String.init)
+                    if bpWords.count >= 2 {
+                        for k in stride(from: min(6, bpWords.count), through: 2, by: -1) {
+                            let sub = bpWords.suffix(k).joined(separator: " ")
+                            if line.lowercased().hasPrefix(sub.lowercased() + " ") {
+                                let rest = String(line.dropFirst(sub.count)).trimmingCharacters(in: .whitespaces)
+                                if !rest.isEmpty { line = rest; break }
+                            }
+                        }
+                    }
+                }
+                // Drop degenerate "s sure..." where the model echoed the 1-letter prefix + space
+                if line.lowercased().hasPrefix(lp + " ") && lp.count == 1 && lp != "a" && lp != "i" { continue }
+                // Re-attach prefix if model returned only the suffix ("uided" for "g" -> "guided")
+                if !line.lowercased().hasPrefix(lp) {
+                    let firstTok = line.split(separator: " ").first.map(String.init) ?? ""
+                    let cleanFirst = firstTok.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                    let combined = lp + cleanFirst
+                    if !cleanFirst.isEmpty,
+                       (commonEnglishWordSet.contains(combined) || TypoCorrector.shared.contains(combined) || protectedWords.contains(combined)) {
+                        line = prefix + line
+                    }
+                }
+            } else if !cleanSentence.isEmpty {
+                if line.lowercased().hasPrefix(cleanSentence.lowercased()) {
+                    let rest = String(line.dropFirst(cleanSentence.count)).trimmingCharacters(in: .whitespaces)
+                    if !rest.isEmpty { line = rest }
+                } else if tailWords.count >= 2 {
+                    for k in stride(from: min(8, tailWords.count), through: 2, by: -1) {
+                        let sub = tailWords.suffix(k).joined(separator: " ")
+                        if line.lowercased().hasPrefix(sub.lowercased() + " ") {
+                            let rest = String(line.dropFirst(sub.count)).trimmingCharacters(in: .whitespaces)
+                            if !rest.isEmpty { line = rest; break }
+                        }
+                    }
+                }
+            }
+
+            // Strip stray leading punctuation
+            while let f = line.first, ",:;-–—".contains(f) { line.removeFirst(); line = line.trimmingCharacters(in: .whitespaces) }
+            guard !line.isEmpty, line.count <= 60 else { continue }
+            let lowFinal = line.lowercased()
+            if llmEchoOrRefusalFragments.contains(where: { lowFinal.contains($0) }) { continue }
+            if seen.insert(lowFinal).inserted {
+                results.append(line)
+                if results.count >= 3 { break }
+            }
+        }
+        return results
+    }
+
+    /// True when a word inside an on-device LLM continuation is a clean, real English/brand/learned word.
+    private func llmWordOK(_ rawToken: String) -> Bool {
+        let lw = rawToken.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+        if lw.isEmpty { return true }
+        if Self.isRepeatedLetterMash(lw) { return false }
+        if lw.contains("@") || lw.contains(where: { $0.isNumber }) { return true }
+        if lw.contains("'") || lw.contains("’") {
+            let parts = lw.replacingOccurrences(of: "’", with: "'").split(separator: "'").map(String.init)
+            guard !parts.isEmpty, parts.allSatisfy({ !Self.isRepeatedLetterMash($0) }) else { return false }
+            return true
+        }
+        if lw.count == 1 { return lw == "a" || lw == "i" }
+        if TypoCorrector.vulgarWords.contains(lw) { return userVocabHas(lw) }
+        if Self.brandCasing[lw] != nil || Self.protectedWords.contains(lw) || userVocabHas(lw) { return true }
+        if isLearnedFragmentOrTypo(lw) { return false }
+        if isKnownWord(lw) { return true }
+        if lw.count >= 4, lw.allSatisfy({ $0.isLetter }), lw.contains(where: { "aeiouy".contains($0) }),
+           typoCorrection(for: lw) == nil { return true }
+        return false
+    }
+
+    /// Validates an on-device FoundationModels continuation without requiring every word pair to be
+    /// in the small collocation tables. Rejects junk, mash, prompt echoes, clear restarts, and
+    /// unrelated clause idioms ("aren't" + "good morning", "video" + "of course").
+    func llmPhraseIsValid(context: String, phrase: String, prefix: String) -> Bool {
+        let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 60 else { return false }
+        let low = trimmed.lowercased()
+        if Self.llmEchoOrRefusalFragments.contains(where: { low.contains($0) }) { return false }
+        let rawTokens = trimmed.split(separator: " ").map(String.init)
+        guard rawTokens.count >= 2 && rawTokens.count <= 6 else { return false }
+        for tok in rawTokens {
+            guard llmWordOK(tok) else { return false }
+        }
+        let p = rawTokens.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols)) }.filter { !$0.isEmpty }
+        guard p.count >= 2 else { return false }
+        let first = p[0]
+        let lp = prefix.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !lp.isEmpty {
+            guard !Self.isRepeatedLetterMash(lp) else { return false }
+            guard first.hasPrefix(lp) else { return false }
+            if first == lp && !isKnownWord(lp) { return false }
+        }
+        let c = Self.phraseContextWords(context)
+        if let lastCtx = c.last {
+            if first == lastCtx { return false }
+            if Self.determinerWords.contains(lastCtx), (Self.determinerWords.contains(first) || Self.prepositionWords.contains(first)) { return false }
+            if Self.prepositionWords.contains(lastCtx), Self.prepositionWords.contains(first) { return false }
+            if Self.llmRestartOpeners.contains(first), !Self.llmClauseIntroducers.contains(lastCtx) {
+                return false
+            }
+            let firstTwo = p[0] + " " + p[1]
+            if Self.clauseIdioms.contains(firstTwo) {
+                if Self.negationWords.contains(lastCtx) { return false }
+                if firstTwo == "of course", !Self.looseLinkers.contains(lastCtx) { return false }
+                if !(wordFollowsContext(c, p[0]) && wordFollowsContext(c + [p[0]], p[1])) { return false }
+            }
+        } else {
+            if p == ["the", "same"] { return false }
+        }
+        return true
+    }
+
+    /// If the model returned a single completed word mid-word (e.g. "See" for "As you can s"),
+    /// try extending it with contextPhrase into a 2-3 word continuation.
+    func expandSingleWordLLM(_ line: String, context: String, prefix: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let toks = trimmed.split(separator: " ").map(String.init)
+        guard toks.count == 1, !prefix.isEmpty else { return nil }
+        let w = toks[0].trimmingCharacters(in: .punctuationCharacters)
+        let lw = w.lowercased()
+        let lp = prefix.lowercased()
+        guard lw.hasPrefix(lp), lw.count > lp.count, llmWordOK(w) else { return nil }
+        if let ext = contextPhrase(context: context, lead: w, maxWords: 3),
+           llmPhraseIsValid(context: context, phrase: ext, prefix: prefix) {
+            return ext
+        }
+        return nil
     }
 
     // MARK: - Round 9: phrases built from the word pills ("quickly" -> "quickly as possible")
@@ -3014,6 +3207,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         var shown = ws.filter { !$0.contains(" ") && !$0.hasPrefix("ⓘ") }
         var shownKeys = shown.prefix(6).map { key($0) }
         let lp = prefix.lowercased()
+        if !lp.isEmpty && Self.isRepeatedLetterMash(lp) { return (words, []) }
         var ctxBase = context
         if !prefix.isEmpty, ctxBase.lowercased().hasSuffix(lp) { ctxBase = String(ctxBase.dropLast(prefix.count)) }
         let junctionCtx = (ctxBase.isEmpty || ctxBase.hasSuffix(" ")) ? ctxBase : ctxBase + " "
@@ -3132,6 +3326,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// 2-4 word phrases that extend the top word pills (all complete real or learned words), his own
     /// sentences first, then n-grams, then common continuations. Never repeats a word pill or an excluded phrase.
     func extendWordsToPhrases(words: [String], prefix: String, exclude: [String], limit: Int = 3, maxWords: Int = 4, context: String = "") -> [String] {
+        if !prefix.isEmpty && Self.isRepeatedLetterMash(prefix) { return [] }
         var seen = Set<String>()
         for e in exclude + words { seen.insert(e.lowercased().trimmingCharacters(in: .whitespaces)) }
         let leads = words.map { $0.trimmingCharacters(in: .whitespaces) }
@@ -3356,6 +3551,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                      previousWord: String, topWords: [String], maxWords: Int = 7) -> String? {
         let atStart = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let typed = prefix.lowercased()
+        if !typed.isEmpty && Self.isRepeatedLetterMash(typed) { return nil }
         let prev = previousWord.lowercased()
         for raw in candidates {
             let phrase = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3471,6 +3667,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let t = Array(typed.lowercased())
         guard t.count >= 2, t.count <= 14, t.allSatisfy({ $0.isLetter && $0.isASCII }) else { return [] }
         let joined = String(t)
+        if Self.isRepeatedLetterMash(joined) { return [] }
         var shortKnown = false
         // A real word is left alone, except a 2-letter slip of a very common word ("os" -> "is", "rhe" -> "the").
         if Self.commonEnglishWordSet.contains(joined) || TypoCorrector.shared.rank(of: joined) != nil {
@@ -3513,6 +3710,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             return o
         }
         for (w, n) in own {
+            if Self.isRepeatedLetterMash(w) { continue }
             if let e = pool[w] { pool[w] = (e.rank, n) } else if n >= 2 || TypoCorrector.shared.rank(of: w) != nil { pool[w] = (4000, n) }
         }
         let prev = (previousWord ?? "").lowercased().trimmingCharacters(in: .punctuationCharacters)

@@ -155,5 +155,31 @@ struct PhraseRowTests {
 
         let plan = CandidateAcceptance.plan(selected: "good enough", sentence: "aren't goo", wordPrefix: "goo", nextIsSpace: false)
         check("accept-one-space", plan.insert == "d enough " && plan.replaceUTF16 == 0, "insert [\(plan.insert)]")
+
+        // v1.14 checks: no "The same" on empty field, no mash neighbor/phrase leaks, LLM validator & cleanup
+        check("empty-no-the-same", !empty.contains(where: { $0.lowercased() == "the same" }), "\(empty)")
+        check("mash-no-neighbor", store.neighborTypoMatches(typed: "smmmmmm", previousWord: nil, limit: 3).isEmpty, "neighbor for smmmmmm")
+        let mashPhrases = phrases(store, sentence: "smmmmmm", words: ["the", "a", "to"])
+        check("mash-no-phrases", mashPhrases.isEmpty, "\(mashPhrases)")
+
+        check("llm-allows-clear-enough", store.llmPhraseIsValid(context: "The suggestions on my iPhone aren't ", phrase: "clear enough.", prefix: ""), "")
+        check("llm-allows-on-screen", store.llmPhraseIsValid(context: "As you can see ", phrase: "on the screen", prefix: ""), "")
+        check("llm-allows-screenshot", store.llmPhraseIsValid(context: "As you can see from ", phrase: "the screenshot", prefix: ""), "")
+        check("llm-allows-later-today", store.llmPhraseIsValid(context: "I will call you ", phrase: "later today", prefix: ""), "")
+        check("llm-allows-message-now", store.llmPhraseIsValid(context: "Can you send me the ", phrase: "message now", prefix: ""), "")
+        check("llm-allows-if-ready", store.llmPhraseIsValid(context: "Let me know ", phrase: "if it's ready", prefix: ""), "")
+        check("llm-allows-on-youtube", store.llmPhraseIsValid(context: "As you can see from this video ", phrase: "on YouTube", prefix: ""), "")
+        check("llm-blocks-restart", !store.llmPhraseIsValid(context: "The suggestions on my iPhone aren't good ", phrase: "I'll check later.", prefix: ""), "")
+        check("llm-blocks-double-det", !store.llmPhraseIsValid(context: "As you can see from this ", phrase: "the screenshot", prefix: ""), "")
+        check("llm-blocks-neg-idiom", !store.llmPhraseIsValid(context: "aren't ", phrase: "good morning", prefix: ""), "")
+        check("llm-blocks-of-course", !store.llmPhraseIsValid(context: "this video ", phrase: "of course", prefix: ""), "")
+        check("llm-blocks-prompt-echo", !store.llmPhraseIsValid(context: "As you can see from this ", phrase: "The text ends with: As you can see", prefix: "v"), "")
+
+        let c1 = PersonalHistoryStore.cleanLLMLines("The suggestions on my iPhone aren't good enough.", sentence: "The suggestions on my iPhone aren't g", prefix: "g")
+        check("llm-clean-keeps-prefix", c1.first == "good enough.", "\(c1)")
+        let c2 = PersonalHistoryStore.cleanLLMLines("**g**uided tour", sentence: "aren't g", prefix: "g")
+        check("llm-clean-markdown", c2.first == "guided tour", "\(c2)")
+        let c3 = PersonalHistoryStore.cleanLLMLines("uided tour", sentence: "aren't g", prefix: "g")
+        check("llm-clean-reattach-prefix", c3.first == "guided tour", "\(c3)")
     }
 }

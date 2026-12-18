@@ -78,6 +78,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var swipedKeys: [String] = []
     private var debounceTask: Task<Void, Never>?
     private var llmTask: Task<Void, Never>?
+    private var lastLLMQueryKey: String = ""
     private var backspaceRepeatTask: Task<Void, Never>?
     private var isBackspaceHeld: Bool = false
     private var keyboardSize: KeyboardSize = KeyboardViewController.loadKeyboardSize()
@@ -936,7 +937,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func schedulePredictions() {
         debounceTask?.cancel()
-        llmTask?.cancel()
         let rawBefore = ctxBefore()
         if isSearchField, textDocumentProxy.isSecureTextEntry != true, rawBefore.count <= 40, !rawBefore.contains("\n") {
             let hits = AppSuggester.shared.suggest(query: rawBefore, limit: 6)
@@ -957,6 +957,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         lastSentenceContext = sentence
         lastWordPrefix = prefix
+        let llmQueryKey = "\(sentence)|\(prefix)|\(hasTrailingSpace)"
+        if llmQueryKey != lastLLMQueryKey {
+            llmTask?.cancel()
+            llmTask = nil
+            lastLLMQueryKey = ""
+        }
 
         let kbType = textDocumentProxy.keyboardType
         let retType = textDocumentProxy.returnKeyType
@@ -1158,7 +1164,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             uniqueWords = uniqueWords.filter { store.isShowablePill($0, typedPrefix: prefix) }
             // 1.5: nearby-key slips ("gjr" -> "the"). First when nothing completes the letters exactly; otherwise after the top 3.
             if prefix.count >= 2, !store.isKnownWord(prefix) || prefix.count == 2,
-               let nb = store.neighborTypoMatches(typed: prefix, previousWord: prevWord, limit: 1).first {
+               let nb = store.neighborTypoMatches(typed: prefix, previousWord: prevWord, limit: 1).first,
+               store.isShowablePill(nb, typedPrefix: prefix) {
                 let lpN = prefix.lowercased()
                 // Only common words or his own count as real completions ("oswald" does not); 2 letters that
                 // start common words ("bi" -> big, bill) get no correction.
@@ -1248,44 +1255,50 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 let convCtx = sqliteResults.6
                 let hasPasted = !sqliteResults.7.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let shouldQueryLLM = (hasTrailingSpace && !sentence.isEmpty) || sentence.count >= 4 || (sentence.isEmpty && (hasPasted || !prevSentences.isEmpty))
-                if shouldQueryLLM {
+                let alreadyRunningSame = await MainActor.run { () -> Bool in
+                    guard let me = self else { return true }
+                    if me.lastLLMQueryKey == llmQueryKey && me.llmTask != nil { return true }
+                    me.lastLLMQueryKey = llmQueryKey
+                    return false
+                }
+                if shouldQueryLLM && !alreadyRunningSame {
                     self?.llmTask = Task.detached(priority: .userInitiated) { [weak self] in
                         try? await Task.sleep(nanoseconds: 140_000_000)
                         if Task.isCancelled { return }
+                        let t0 = Date()
                         let llmPhrases = await Self.generateAppleModelCompletions(
                             sentence: sentence,
                             hasTrailingSpace: hasTrailingSpace,
                             prefix: prefix,
                             conversationContext: convCtx
                         )
-                        if Task.isCancelled || llmPhrases.isEmpty { return }
-                        // v1.13: the old gate kept a model line only when its first word was a top next-word
-                        // or a strong bigram. When that dropped the line, the remembered phrases stayed,
-                        // including ones that ignore the sentence. Keep a model line only when it continues
-                        // the words already typed, and keep the rule phrases that do the same in front.
+                        let elapsedMs = Int(Date().timeIntervalSince(t0) * 1000)
+                        if Task.isCancelled { return }
                         let phraseCtx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
-                        let gatedPhrases = llmPhrases.filter {
-                            store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: false)
-                                && store.isShowablePill($0, typedPrefix: prefix)
-                                && $0.split(separator: " ").count >= 2
+                        let gatedPhrases: [String] = llmPhrases.compactMap { line in
+                            if store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: prefix) { return line }
+                            if let exp = store.expandSingleWordLLM(line, context: phraseCtx, prefix: prefix) { return exp }
+                            return nil
+                        }
+                        if !llmPhrases.isEmpty {
+                            UserDefaults.standard.set("ok raw=\(llmPhrases.count) kept=\(gatedPhrases.count) ms=\(elapsedMs)", forKey: "phraseModelStatus")
                         }
                         if gatedPhrases.isEmpty { return }
                         await MainActor.run { [weak self] in
-                            guard let self, !Task.isCancelled, self.viewIfLoaded?.window != nil else { return }
+                            guard let self, !Task.isCancelled, self.viewIfLoaded?.window != nil, self.lastSentenceContext == sentence, self.lastWordPrefix == prefix else { return }
                             var updatedWords = uniqueWords
                             if hasTrailingSpace, updatedWords.count < 3, let firstWord = gatedPhrases.first?.split(separator: " ").first.map(String.init) {
-                                // Only fill an empty slot; never push the word model's top picks aside.
                                 let cleanWord = firstWord.trimmingCharacters(in: .punctuationCharacters)
                                 if !cleanWord.isEmpty && store.isShowablePill(cleanWord, typedPrefix: prefix) && !updatedWords.contains(where: { $0.caseInsensitiveCompare(cleanWord) == .orderedSame }) {
                                     updatedWords.append(cleanWord)
                                 }
                             }
+                            let priority = uniquePhrases.filter { recalled.contains($0) || $0.hasPrefix("ⓘ") }
                             let rulesOK = uniquePhrases.filter {
-                                store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: true) || $0.hasPrefix("ⓘ")
+                                !priority.contains($0) && store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: true)
                             }
                             var seenPhrases = Set<String>()
-                            let leadCount = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 2 : 1
-                            let mergedPhrases = (rulesOK + Array(gatedPhrases.prefix(leadCount))).filter { seenPhrases.insert($0.lowercased()).inserted }
+                            let mergedPhrases = (priority + Array(gatedPhrases.prefix(2)) + rulesOK).filter { seenPhrases.insert($0.lowercased()).inserted }
                             self.updateCandidateBar(words: Array(updatedWords.prefix(12)), phrases: Array(mergedPhrases.prefix(3)))
                         }
                     }
@@ -1330,40 +1343,31 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (2-6), one per line, do not repeat typed text."
             prompt = "Text so far: \(cleanSentence)\nContinue:"
         } else if hasTrailingSpace {
-            instructions = "You are a keyboard autocomplete. Continue the unfinished message with the next few words only. They must grammatically follow the last words. Do not reply, do not start a new sentence, do not repeat the typed text. " + style + " Output ONLY the remaining words (2-6), one per line."
-            prompt = "The text ends with: \(tail)\nWrite only the words that come next."
+            instructions = "Continue the user's English sentence with the next 2 to 5 words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations, no repeating the given text. " + style + " Do not repeat any words from the prompt."
+            prompt = "Continue: \"\(tail) \""
         } else {
-            instructions = "You are a keyboard autocomplete. Complete the unfinished word that starts with '\(prefix)' and add the next few words. They must grammatically follow the words already typed. Do not reply and do not start a new sentence. " + style + " Output ONLY the completion, one per line, each starting with '\(prefix)'."
-            prompt = "The text ends with: \(tail)\nThe unfinished word starts with: \(prefix)"
+            let beforePrefix = tail.lowercased().hasSuffix(prefix.lowercased())
+                ? String(tail.dropLast(prefix.count)).trimmingCharacters(in: .whitespaces)
+                : tail
+            instructions = "Finish the last unfinished word starting with '\(prefix)' and add 1 to 4 more words to continue the sentence. Each line must start with the completed word beginning with '\(prefix)'. Output 1 to 3 options, one per line. No quotes, no numbering, no markdown, no explanations. " + style + " Do not add labels or commentary."
+            prompt = "Sentence before unfinished word: \"\(beforePrefix)\"\nUnfinished word starts with: \"\(prefix)\"\nCompletions:"
         }
         do {
             let session = LanguageModelSession(instructions: instructions)
-            let options = GenerationOptions(temperature: 0.35, maximumResponseTokens: 48)
+            let options = GenerationOptions(temperature: 0.3, maximumResponseTokens: 48)
             let response = try await session.respond(to: prompt, options: options)
-            let rawLines = response.content.split(separator: "\n").map(String.init)
-            var results: [String] = []
-            var seen = Set<String>()
-            for raw in rawLines {
-                var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                line = line.replacingOccurrences(of: "^[0-9]+[\\.\\)]\\s*", with: "", options: .regularExpression)
-                line = line.replacingOccurrences(of: "^[-•*]\\s*", with: "", options: .regularExpression)
-                if line.hasPrefix("\"") && line.hasSuffix("\"") && line.count >= 2 {
-                    line = String(line.dropFirst().dropLast())
-                }
-                if !cleanSentence.isEmpty && line.lowercased().hasPrefix(cleanSentence.lowercased()) {
-                    let tail = String(line.dropFirst(cleanSentence.count)).trimmingCharacters(in: .whitespaces)
-                    if !tail.isEmpty { line = tail }
-                }
-                guard !line.isEmpty, line.count <= 60 else { continue }
-                if seen.insert(line.lowercased()).inserted {
-                    results.append(line)
-                    if results.count >= 3 { break }
-                }
+            if Task.isCancelled { return [] }
+            let results = PersonalHistoryStore.cleanLLMLines(response.content, sentence: sentence, prefix: hasTrailingSpace ? "" : prefix)
+            if results.isEmpty {
+                UserDefaults.standard.set("ok raw=0 kept=0 ms=0", forKey: "phraseModelStatus")
             }
-            UserDefaults.standard.set("ok raw=\(results.count)", forKey: "phraseModelStatus")
             return results
+        } catch is CancellationError {
+            return []
         } catch {
-            UserDefaults.standard.set("error: \(error.localizedDescription)", forKey: "phraseModelStatus")
+            if !Task.isCancelled {
+                UserDefaults.standard.set("error: \(error.localizedDescription)", forKey: "phraseModelStatus")
+            }
             return []
         }
     }
