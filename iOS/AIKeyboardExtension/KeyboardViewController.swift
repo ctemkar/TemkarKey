@@ -3,6 +3,34 @@ import UIKit
 import FoundationModels
 #endif
 
+/// v1.17: plain-text native suggestion item with a subtle native press highlight.
+private final class NativeBarButton: UIButton {
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            highlightView.isHidden = !isHighlighted
+        }
+    }
+    private let highlightView = UIView()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        highlightView.isUserInteractionEnabled = false
+        highlightView.isHidden = true
+        highlightView.backgroundColor = UIColor { t in
+            t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.08)
+        }
+        highlightView.layer.cornerRadius = 6
+        highlightView.layer.cornerCurve = .continuous
+        insertSubview(highlightView, at: 0)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        highlightView.frame = bounds.insetBy(dx: 3, dy: 3)
+        sendSubviewToBack(highlightView)
+    }
+}
+
 final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDelegate {
     private var currentCandidates: [String] = []
     private var currentPhrases: [String] = []
@@ -69,6 +97,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private let pasteContextButton = UIButton(type: .custom)
     private let sizeButton = UIButton(type: .custom)
     private var isPhraseListMode: Bool = UserDefaults.standard.bool(forKey: "AIKeyboardPhraseListMode")
+    // v1.17 native look: hairline separators between plain-text suggestions.
+    private let rowDivider = UIView()
+    private var phraseSeparators: [UIView] = []
+    private var wordSeparators: [UIView] = []
+    private var literalHighlightViews: [Int: UIView] = [:]
+
+    private static func makeHairline(vertical: Bool) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .separator
+        v.isUserInteractionEnabled = false
+        return v
+    }
+    private var hairlineThickness: CGFloat { 1.0 / max(traitCollection.displayScale, 1) }
     private var phraseStackHeightConstraint: NSLayoutConstraint?
     private var phraseStackWidthConstraint: NSLayoutConstraint?
     private let keyboardStack = UIStackView()
@@ -238,7 +279,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         case .extraLarge: label.text = "XL"
         }
         label.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .label
+        label.textColor = .secondaryLabel
         label.textAlignment = .center
         label.isUserInteractionEnabled = false
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -429,23 +470,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         pasteContextButton.accessibilityIdentifier = "paste-context"
         pasteContextButton.accessibilityLabel = "paste"
         let hasPastedContext = ((try? String(contentsOf: Self.localContextURL(), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        pasteContextButton.tintColor = hasPastedContext ? .systemBlue : .label
-        pasteContextButton.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor(white: 0.25, alpha: 1) : UIColor(white: 0.96, alpha: 1)
-        }
-        pasteContextButton.layer.cornerRadius = 6
+        pasteContextButton.tintColor = hasPastedContext ? .systemBlue : .secondaryLabel
+        pasteContextButton.backgroundColor = .clear
         pasteContextButton.translatesAutoresizingMaskIntoConstraints = false
         pasteContextButton.addTarget(self, action: #selector(pasteContextFromClipboard), for: .touchUpInside)
 
-        sizeButton.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor(white: 0.25, alpha: 1) : UIColor(white: 0.96, alpha: 1)
-        }
-        sizeButton.layer.cornerRadius = 6
-        phraseListButton.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor(white: 0.28, alpha: 1) : .white
-        }
-        phraseListButton.tintColor = .label
-        phraseListButton.layer.cornerRadius = 7
+        sizeButton.backgroundColor = .clear
+        phraseListButton.backgroundColor = .clear
+        phraseListButton.tintColor = .secondaryLabel
+        phraseListButton.accessibilityIdentifier = "phrase-list-toggle"
         phraseListButton.translatesAutoresizingMaskIntoConstraints = false
         phraseListButton.addTarget(self, action: #selector(togglePhraseListMode), for: .touchUpInside)
         updatePhraseListButtonIcon()
@@ -456,12 +489,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         view.addSubview(phraseScrollView)
         view.addSubview(candidateScrollView)
-        personaButton.backgroundColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark ? UIColor(white: 0.28, alpha: 1) : .white
-        }
-        personaButton.setTitleColor(.label, for: .normal)
+        personaButton.backgroundColor = .clear
+        personaButton.setTitleColor(.secondaryLabel, for: .normal)
         personaButton.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
-        personaButton.layer.cornerRadius = 7
         personaButton.translatesAutoresizingMaskIntoConstraints = false
         personaButton.addTarget(self, action: #selector(cyclePersona), for: .touchUpInside)
         updatePersonaButtonTitle()
@@ -470,13 +500,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         view.addSubview(phraseListButton)
         view.addSubview(pasteContextButton)
         view.addSubview(sizeButton)
+        rowDivider.backgroundColor = .separator
+        rowDivider.isUserInteractionEnabled = false
+        rowDivider.translatesAutoresizingMaskIntoConstraints = false
+        rowDivider.isHidden = true
+        view.addSubview(rowDivider)
         view.addSubview(keyboardStack)
 
         let candHeight = candidateScrollView.heightAnchor.constraint(equalToConstant: keyboardSize.candidateHeight)
         // Required, so that when the system gives the keyboard less height than requested (real
         // devices), the key rows shrink a little instead of the suggestion rows collapsing to 0.
         candHeight.priority = .required
-        let pTop = candidateScrollView.topAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 4)
+        let pTop = candidateScrollView.topAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 5)
         let targetPhraseHeight: CGFloat = isPhraseListMode ? 96 : 32
         let pHeight = phraseScrollView.heightAnchor.constraint(equalToConstant: targetPhraseHeight)
         pHeight.priority = .required
@@ -523,6 +558,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             sizeButton.widthAnchor.constraint(equalToConstant: 26),
 
             keyboardStack.topAnchor.constraint(equalTo: candidateScrollView.bottomAnchor, constant: 6),
+            rowDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            rowDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            rowDivider.centerYAnchor.constraint(equalTo: phraseScrollView.bottomAnchor, constant: 2.5),
+            rowDivider.heightAnchor.constraint(equalToConstant: 1.0 / max(UIScreen.main.scale, 1)),
             keyboardStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             keyboardStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
             keyboardStack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6)
@@ -1451,14 +1490,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             if before.hasSuffix(" ") || before.isEmpty { return "" }
             return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
         }()
+        wordSeparators.forEach { $0.removeFromSuperview() }
+        wordSeparators.removeAll()
+        literalHighlightViews.removeAll()
         for (idx, item) in collapsed.enumerated() {
-            let btn = UIButton(type: .custom)
+            let btn = NativeBarButton(frame: .zero)
             let isLit = !typedNow.isEmpty && item == typedNow
-            btn.backgroundColor = isLit
-                ? UIColor.systemBlue.withAlphaComponent(0.35)
-                : UIColor { trait in trait.userInterfaceStyle == .dark ? UIColor(white: 0.28, alpha: 1) : .white }
-            btn.layer.cornerRadius = 7
-            btn.clipsToBounds = true
+            btn.backgroundColor = .clear
+            if isLit {
+                // Mobile literal-typed first slot: soft native rounded highlight (like iOS "Yest").
+                let hl = UIView()
+                hl.isUserInteractionEnabled = false
+                hl.backgroundColor = UIColor { trait in
+                    trait.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 1, alpha: 0.92)
+                }
+                hl.layer.cornerRadius = 6
+                hl.layer.cornerCurve = .continuous
+                btn.insertSubview(hl, at: 0)
+                literalHighlightViews[idx] = hl
+            }
             btn.tag = idx
             btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
             btn.accessibilityLabel = item  // VoiceOver (and UI tests) read the suggestion
@@ -1466,7 +1516,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             let label = UILabel()
             label.text = item
-            label.font = wordFont
+            label.font = UIFont.systemFont(ofSize: 15.0, weight: isLit ? .medium : .regular)
             label.textColor = .label
             label.textAlignment = .center
             label.adjustsFontSizeToFitWidth = true
@@ -1479,9 +1529,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             candidateScrollView.addSubview(btn)
             candidateButtons.append(btn)
         }
+        if collapsed.count > 1 || words.count > collapseN {
+            for _ in 0..<max(0, collapsed.count - 1) + (words.count > collapseN ? 1 : 0) {
+                let sep = Self.makeHairline(vertical: true)
+                candidateScrollView.addSubview(sep)
+                wordSeparators.append(sep)
+            }
+        }
         if words.count > collapseN {
             let chev = UIButton(type: .system)
-            chev.setTitle(expandedWordMore ? "⌃" : "⌄", for: .normal)
+            let chevCfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            chev.setImage(UIImage(systemName: expandedWordMore ? "chevron.left" : "chevron.right", withConfiguration: chevCfg), for: .normal)
+            chev.tintColor = .secondaryLabel
+            chev.backgroundColor = .clear
             chev.accessibilityLabel = expandedWordMore ? "collapse-words" : "expand-words"
             chev.accessibilityIdentifier = "word-chevron"
             chev.tag = 9001
@@ -1501,7 +1561,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             attachPhraseStackIfNeeded()
             phraseStack.isHidden = false
             phraseStack.axis = .vertical
-            phraseStack.spacing = 5
+            phraseStack.spacing = 2
             phraseStackHeightConstraint?.isActive = false
             phraseStackWidthConstraint?.isActive = true
         } else {
@@ -1522,18 +1582,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             hostView.setNeedsUpdateConstraints()
         }
 
+        phraseSeparators.forEach { $0.removeFromSuperview() }
+        phraseSeparators.removeAll()
         if isPhraseListMode {
             for (idx, phrase) in phrases.enumerated() {
-                var config = UIButton.Configuration.filled()
+                var config = UIButton.Configuration.plain()
                 config.title = phrase
                 config.baseForegroundColor = .label
-                config.baseBackgroundColor = UIColor { trait in
-                    trait.userInterfaceStyle == .dark
-                        ? UIColor.systemBlue.withAlphaComponent(0.28)
-                        : UIColor.systemBlue.withAlphaComponent(0.14)
-                }
+                config.baseBackgroundColor = .clear
                 config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-                config.cornerStyle = .medium
+                config.cornerStyle = .fixed
                 config.titleLineBreakMode = .byWordWrapping
                 config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                     var outgoing = incoming
@@ -1546,18 +1604,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 btn.addTarget(self, action: #selector(phraseTapped(_:)), for: .touchUpInside)
                 btn.accessibilityLabel = phrase
                 phraseStack.addArrangedSubview(btn)
+                if idx < phrases.count - 1 {
+                    let sep = Self.makeHairline(vertical: false)
+                    sep.heightAnchor.constraint(equalToConstant: hairlineThickness).isActive = true
+                    phraseStack.addArrangedSubview(sep)
+                }
             }
         } else {
             let phraseFont = UIFont.systemFont(ofSize: 14.5, weight: .medium)
             for (idx, phrase) in phrases.enumerated() {
-                let btn = UIButton(type: .custom)
-                btn.backgroundColor = UIColor { trait in
-                    trait.userInterfaceStyle == .dark
-                        ? UIColor(red: 0.16, green: 0.29, blue: 0.49, alpha: 1)
-                        : UIColor(red: 0.86, green: 0.92, blue: 1.0, alpha: 1)
-                }
-                btn.layer.cornerRadius = 8
-                btn.clipsToBounds = true
+                let btn = NativeBarButton(frame: .zero)
+                btn.backgroundColor = .clear
                 btn.tag = idx
                 btn.addTarget(self, action: #selector(phraseTapped(_:)), for: .touchUpInside)
                 btn.accessibilityLabel = phrase
@@ -1575,7 +1632,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 phraseScrollView.addSubview(btn)
                 phrasePillButtons.append(btn)
             }
+            for _ in 0..<max(0, phrases.count - 1) {
+                let sep = Self.makeHairline(vertical: true)
+                phraseScrollView.addSubview(sep)
+                phraseSeparators.append(sep)
+            }
         }
+        rowDivider.isHidden = phrases.isEmpty
         hostView.setNeedsLayout()
         hostView.layoutIfNeeded()
         phraseScrollView.setContentOffset(.zero, animated: false)
@@ -1603,35 +1666,98 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         guard !isPhraseListMode else { return }
         let height = phraseScrollView.bounds.height > 4 ? phraseScrollView.bounds.height : 32
         let phraseFont = UIFont.systemFont(ofSize: 14.5, weight: .medium)
+        let t = hairlineThickness
+        let sepH = floor(height * 0.55)
+        let sepY = floor((height - sepH) / 2)
         var x: CGFloat = 0
         for (idx, btn) in phrasePillButtons.enumerated() {
             let phrase = idx < currentPhrases.count ? currentPhrases[idx] : ""
             let textWidth = (phrase as NSString).size(withAttributes: [.font: phraseFont]).width
-            let pillWidth = max(64, ceil(textWidth) + 22)
-            btn.frame = CGRect(x: x, y: 0, width: pillWidth, height: height)
+            let itemWidth = max(56, ceil(textWidth) + 28)
+            btn.frame = CGRect(x: x, y: 0, width: itemWidth, height: height)
             if let label = btn.subviews.first(where: { $0 is UILabel }) as? UILabel {
                 label.frame = btn.bounds.insetBy(dx: 10, dy: 0)
             }
-            x += pillWidth + 6
+            x += itemWidth
+            if idx < phraseSeparators.count {
+                let sep = phraseSeparators[idx]
+                sep.frame = CGRect(x: x, y: sepY, width: t, height: sepH)
+                phraseScrollView.bringSubviewToFront(sep)
+                x += t
+            }
         }
-        phraseScrollView.contentSize = CGSize(width: max(0, x - 6), height: height)
+        phraseScrollView.contentSize = CGSize(width: max(0, x), height: height)
     }
 
     private func layoutCandidateButtons() {
         let height = candidateScrollView.bounds.height > 4 ? candidateScrollView.bounds.height : keyboardSize.candidateHeight
-        let wordFont = UIFont.systemFont(ofSize: 14.0, weight: .medium)
-        var x: CGFloat = 0
-        for (idx, btn) in candidateButtons.enumerated() {
+        let wordFont = UIFont.systemFont(ofSize: 15.0, weight: .regular)
+        let t = hairlineThickness
+        let sepH = floor(height * 0.55)
+        let sepY = floor((height - sepH) / 2)
+        let avail = candidateScrollView.bounds.width
+        let hasChevron = candidateButtons.contains { $0.tag == 9001 }
+        let wordBtns = candidateButtons.filter { $0.tag != 9001 }
+        let chevW: CGFloat = hasChevron ? 34 : 0
+
+        // Natural widths
+        var natural: [CGFloat] = []
+        for (idx, btn) in wordBtns.enumerated() {
             let title = idx < currentCandidates.count ? currentCandidates[idx] : ""
-            let textWidth = (title as NSString).size(withAttributes: [.font: wordFont]).width
-            let pillWidth = max(40, ceil(textWidth) + 12)
-            btn.frame = CGRect(x: x, y: 0, width: pillWidth, height: height)
-            if let label = btn.subviews.first(where: { $0 is UILabel }) as? UILabel {
-                label.frame = btn.bounds.insetBy(dx: 4, dy: 0)
-            }
-            x += pillWidth + 4
+            let f = (btn.subviews.first(where: { $0 is UILabel }) as? UILabel)?.font ?? wordFont
+            let textWidth = (title as NSString).size(withAttributes: [.font: f]).width
+            natural.append(max(44, ceil(textWidth) + 24))
         }
-        candidateScrollView.contentSize = CGSize(width: max(0, x - 4), height: height)
+        let sepsW = CGFloat(wordSeparators.count) * t
+        let naturalTotal = natural.reduce(0, +) + sepsW + chevW
+        var widths = natural
+        // Native bar: spread the items evenly across the row when they fit.
+        if !expandedWordMore, avail > 0, naturalTotal < avail, !wordBtns.isEmpty {
+            let slots = CGFloat(wordBtns.count)
+            let even = (avail - chevW - sepsW) / slots
+            if even >= (natural.max() ?? 0) {
+                widths = Array(repeating: even, count: wordBtns.count)
+            } else {
+                let extra = (avail - naturalTotal) / slots
+                widths = natural.map { $0 + extra }
+            }
+        }
+        var x: CGFloat = 0
+        var sepIdx = 0
+        for (idx, btn) in candidateButtons.enumerated() {
+            if btn.tag == 9001 {
+                if sepIdx < wordSeparators.count {
+                    let sep = wordSeparators[sepIdx]; sepIdx += 1
+                    sep.frame = CGRect(x: x, y: sepY, width: t, height: sepH)
+                    candidateScrollView.bringSubviewToFront(sep)
+                    x += t
+                }
+                btn.frame = CGRect(x: x, y: 0, width: chevW, height: height)
+                x += chevW
+                continue
+            }
+            let wIdx = wordBtns.firstIndex(of: btn) ?? 0
+            let w = wIdx < widths.count ? widths[wIdx] : 44
+            btn.frame = CGRect(x: x, y: 0, width: w, height: height)
+            if let label = btn.subviews.first(where: { $0 is UILabel }) as? UILabel {
+                label.frame = btn.bounds.insetBy(dx: 6, dy: 0)
+            }
+            if let hl = literalHighlightViews[btn.tag] {
+                let lw = ((hl.superview === btn ? (btn.subviews.first(where: { $0 is UILabel }) as? UILabel)?.text : nil) ?? "") as NSString
+                let tw = lw.size(withAttributes: [.font: wordFont]).width
+                let hw = min(w - 6, max(tw + 18, 36))
+                hl.frame = CGRect(x: floor((w - hw) / 2), y: 3, width: hw, height: height - 6)
+            }
+            x += w
+            let isLastWord = wIdx == wordBtns.count - 1
+            if !(isLastWord && !hasChevron), sepIdx < wordSeparators.count {
+                let sep = wordSeparators[sepIdx]; sepIdx += 1
+                sep.frame = CGRect(x: x, y: sepY, width: t, height: sepH)
+                candidateScrollView.bringSubviewToFront(sep)
+                x += t
+            }
+        }
+        candidateScrollView.contentSize = CGSize(width: max(x, 0), height: height)
     }
 
     private func clearCandidates() {
@@ -1641,6 +1767,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         candidateButtons.removeAll()
         phrasePillButtons.forEach { $0.removeFromSuperview() }
         phrasePillButtons.removeAll()
+        wordSeparators.forEach { $0.removeFromSuperview() }
+        wordSeparators.removeAll()
+        phraseSeparators.forEach { $0.removeFromSuperview() }
+        phraseSeparators.removeAll()
+        literalHighlightViews.removeAll()
+        rowDivider.isHidden = true
         candidateScrollView.contentSize = .zero
         phraseScrollView.contentSize = .zero
         phraseStack.arrangedSubviews.forEach { $0.removeFromSuperview() }

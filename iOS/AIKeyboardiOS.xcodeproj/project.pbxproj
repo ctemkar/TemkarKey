@@ -236,7 +236,7 @@
 				7B6223197CA33E635ED744DE /* Frameworks */,
 				051F01533718F143EC08B3D2 /* Embed Foundation Extensions */,
 				0160720E38A19DB630F329EB /* Embed Frameworks */,
-							A11100000000000000000001 /* Version from VERSION */,
+				D9827019A5001B4F7181D7B3 /* Version from VERSION */,
 			);
 			buildRules = (
 			);
@@ -276,7 +276,7 @@
 				F48CC363BD936C861F4AE8F0 /* Sources */,
 				96F613A340A5CC04E885863B /* Resources */,
 				EEB50C45B895A26D956F0B5B /* Frameworks */,
-							A11100000000000000000002 /* Version from VERSION */,
+				68925FA99E042D36EA790729 /* Version from VERSION */,
 			);
 			buildRules = (
 			);
@@ -295,7 +295,7 @@
 			buildPhases = (
 				3DB7E1A2CFA846FC1E51D072 /* Sources */,
 				F02488371D48F2DE43A1A571 /* Frameworks */,
-							A11100000000000000000003 /* Version from VERSION */,
+				DFE3CBA173D2E9A0D5DF225B /* Version from VERSION */,
 			);
 			buildRules = (
 			);
@@ -375,52 +375,64 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		A11100000000000000000001 /* Version from VERSION (AIKeyboardiOS) */ = {
+		68925FA99E042D36EA790729 /* Version from VERSION */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
+			inputFileListPaths = (
+			);
 			inputPaths = (
 				"$(SRCROOT)/../VERSION",
 			);
 			name = "Version from VERSION";
+			outputFileListPaths = (
+			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
+			shellPath = /bin/sh;
 			shellScript = "V=$(tr -d \"[:space:]\" < \"$SRCROOT/../VERSION\")\nP=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nif [ -n \"$V\" ] && [ -f \"$P\" ]; then\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString $V\" \"$P\"\nfi\n";
 		};
-		A11100000000000000000002 /* Version from VERSION (AIKeyboardExtension) */ = {
+		D9827019A5001B4F7181D7B3 /* Version from VERSION */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
+			inputFileListPaths = (
+			);
 			inputPaths = (
 				"$(SRCROOT)/../VERSION",
 			);
 			name = "Version from VERSION";
+			outputFileListPaths = (
+			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
+			shellPath = /bin/sh;
 			shellScript = "V=$(tr -d \"[:space:]\" < \"$SRCROOT/../VERSION\")\nP=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nif [ -n \"$V\" ] && [ -f \"$P\" ]; then\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString $V\" \"$P\"\nfi\n";
 		};
-		A11100000000000000000003 /* Version from VERSION (AIKeyboardShareExtension) */ = {
+		DFE3CBA173D2E9A0D5DF225B /* Version from VERSION */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
+			inputFileListPaths = (
+			);
 			inputPaths = (
 				"$(SRCROOT)/../VERSION",
 			);
 			name = "Version from VERSION";
+			outputFileListPaths = (
+			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
+			shellPath = /bin/sh;
 			shellScript = "V=$(tr -d \"[:space:]\" < \"$SRCROOT/../VERSION\")\nP=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nif [ -n \"$V\" ] && [ -f \"$P\" ]; then\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString $V\" \"$P\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -631,7 +643,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.17;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -718,7 +730,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.17;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

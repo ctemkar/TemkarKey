@@ -3,6 +3,13 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.17 (stamp 202612190103)
+- iPhone native look: the phrase row (kept above the word row) and the word row now show plain-text suggestions separated by thin vertical hairline dividers, instead of blue phrase pills and boxed grey/white word chips. Both rows show a subtle highlight while pressed.
+- iPhone word row: the literal typed first slot keeps a soft native rounded highlight; the more-words control is a compact chevron.right (chevron.left when expanded). Words spread evenly across the row when they fit.
+- iPhone phrase list mode: plain rows with subtle hairline separators instead of blue boxes. A thin horizontal hairline separates the phrase row from the word row while phrases are shown.
+- iPhone toolbar: Auto (persona), list, paste and size stay directly visible on the right of the word row, restyled without boxed backgrounds as compact secondary-colored text/icons. Same actions and accessibility ids.
+- Suggestion, phrase, grammar, learning, auto-capitalization and trailing-space behavior unchanged from v1.16.
+
 ## 1.16
 - Inverted-question modal grammar: allows determiner subjects after inverted-question modals ("When will the new update be released?", "Will the app...") while blocking WH-word restarts ("When will how...") and declarative modal+determiner clashes ("I will the...").
 - Mid-word LLM cleanup & anti-spam: un-stutters hyphenated prefixes ("Ch-check..." -> "check..."), drops echoed incomplete prefix+space ("fr friends"), blocks colon/unbalanced-quote prompt echoes ("sentence: ..."), blocks comma-separated word-list spam and repeated content words, and capitalizes after sentence-ending punctuation ("Sounds good! let's..." -> "Let's...").
