@@ -451,36 +451,41 @@ final class PredictorEngine: @unchecked Sendable {
             let secureNow = RemoteLLM.inSecureField
             #endif
             #if canImport(FoundationModels) && os(macOS)
-            if #available(macOS 26.0, *), !secureNow, prefix.isEmpty, (trimmed.count >= 3 || (trimmed.isEmpty && incoming != nil) || !PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence).isEmpty) {
+            // v1.13: also ask while a word is partly typed. v1.12 skipped the model then, and a full
+            // row of rule phrases hid the one model phrase that did come back.
+            let confirmPending = !PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence).isEmpty
+            let askModel = !secureNow && (prefix.isEmpty || sentence.count >= 4) && (trimmed.count >= 3 || (trimmed.isEmpty && incoming != nil) || confirmPending || (!prefix.isEmpty && sentence.count >= 4))
+            if #available(macOS 26.0, *), askModel {
                 let basePhrases = phraseList, baseWords = wordsFinal, baseRecalled = recalled, baseReply = replyNow
                 let snap = ctxSentence
-                let topW = Array(wordMatches.prefix(6))
-                let prevTok = prevTokenForPhrases
+                let snapPrefix = prefix
+                let phraseCtx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
                 Task.detached(priority: .userInitiated) { [weak self] in
                     guard let self, !token.isCancelled else { return }
-                    var llm = await Self.foundationContinuations(sentence: snap, incoming: incoming)
+                    var llm = await Self.foundationContinuations(sentence: snap, incoming: incoming, prefix: snapPrefix)
                     guard !token.isCancelled, !llm.isEmpty else { return }
                     if trimmed.isEmpty, let msg = incoming {
                         llm = llm.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
                     }
-                    let gated = self.store.relevantPhrases(
-                        llm, sentence: sentence, hasTrailingSpace: true, prefix: "",
-                        previousWord: prevTok, topWords: topW, hasConversation: incoming != nil,
-                        maxWords: 8, limit: 3, contextText: incoming ?? "")
-                    let ok = (gated.isEmpty ? llm : gated).filter { self.store.isShowablePill($0, typedPrefix: "") }
-                    guard !ok.isEmpty else { return }
-                    var seenL = Set<String>()
-                    // v1.12: keep every rule phrase; add one model phrase only in a free slot (or replace the last
-                    // rule phrase only when the rule bar has 3 and the model phrase is new), so the model never
-                    // pushes the rule replies out.
-                    let lead = Array(ok.prefix(1))
-                    var ph: [String]
-                    if trimmed.isEmpty, basePhrases.filter({ $0.contains(" ") }).count >= 3 {
-                        ph = Array((Array(basePhrases.prefix(2)) + lead + Array(basePhrases.dropFirst(2))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
-                    } else {
-                        ph = Array((basePhrases + lead).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    // Keep a model line only when it continues the words already typed. A reply that
+                    // starts over ("Are you sure" after "aren't good") is dropped, and the rule phrases
+                    // that do continue stay in front.
+                    let modelOK = llm.filter {
+                        self.store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: false)
+                            && self.store.isShowablePill($0, typedPrefix: snapPrefix)
+                            && $0.split(separator: " ").count >= 2
                     }
-                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(ok.prefix(3)), prefix: prefix)
+                    let conf = PersonalHistoryStore.confirmationContinuations(sentence: snap.hasSuffix(" ") ? snap : snap + " ")
+                    let rulesOK = basePhrases.filter { p in
+                        conf.contains { $0.caseInsensitiveCompare(p) == .orderedSame }
+                            || baseRecalled.contains(p) || baseReply.contains(p)
+                            || self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
+                    }
+                    guard !modelOK.isEmpty || rulesOK.count != basePhrases.count else { return }
+                    var seenL = Set<String>()
+                    let ph = Array((rulesOK + Array(modelOK.prefix(1))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    guard !ph.isEmpty else { return }
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(modelOK.prefix(3)), prefix: snapPrefix)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
                         completion(final)
@@ -492,19 +497,19 @@ final class PredictorEngine: @unchecked Sendable {
                 let basePhrases = phraseList, baseWords = wordsFinal, baseRecalled = recalled
                 RemoteLLM.shared.suggest(sentence: ctxSentence, incoming: incoming) { [weak self] llm in
                     guard let self, !token.isCancelled, !llm.isEmpty else { return }
-                    let ok = llm.filter { self.store.isShowablePill($0, typedPrefix: "") }
+                    let phraseCtx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
+                    let ok = llm.filter {
+                        self.store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: false)
+                            && self.store.isShowablePill($0, typedPrefix: prefix)
+                    }
                     guard !ok.isEmpty else { return }
                     var seenL = Set<String>()
-                    // v1.12: keep every rule phrase; add one model phrase only in a free slot (or replace the last
-                    // rule phrase only when the rule bar has 3 and the model phrase is new), so the model never
-                    // pushes the rule replies out.
-                    let lead = Array(ok.prefix(1))
-                    var ph: [String]
-                    if trimmed.isEmpty, basePhrases.filter({ $0.contains(" ") }).count >= 3 {
-                        ph = Array((Array(basePhrases.prefix(2)) + lead + Array(basePhrases.dropFirst(2))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
-                    } else {
-                        ph = Array((basePhrases + lead).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    let conf = PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence.hasSuffix(" ") ? ctxSentence : ctxSentence + " ")
+                    let rulesOK = basePhrases.filter { p in
+                        conf.contains { $0.caseInsensitiveCompare(p) == .orderedSame }
+                            || self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
                     }
+                    let ph = Array((rulesOK + Array(ok.prefix(1))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
                     let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: prefix)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
@@ -881,24 +886,26 @@ final class PredictorEngine: @unchecked Sendable {
 
 #if canImport(FoundationModels) && os(macOS)
 @available(macOS 26.0, *)
-private static func foundationContinuations(sentence: String, incoming: String?) async -> [String] {
+private static func foundationContinuations(sentence: String, incoming: String?, prefix: String) async -> [String] {
     guard case .available = SystemLanguageModel.default.availability else { return [] }
     let clean = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-    let style = "Style: short, direct, plain English, no emoji, no assistant talk. Prefer 2-8 words. Use proper brand casing (iPhone, iPad, WhatsApp, YouTube, GitHub, PayPal, TemkarKey, macOS, iOS)."
+    let style = "Style: short, direct, plain English, no emoji, no assistant talk. Prefer 2-6 words. Use proper brand casing (iPhone, iPad, WhatsApp, YouTube, GitHub, PayPal, TemkarKey, macOS, iOS)."
     let low = clean.lowercased()
     let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("yes correct") || low.hasPrefix("yes exactly")
         || low.hasPrefix("that's what") || low.hasPrefix("thats what") || low.hasPrefix("yes,")
+    let tail = clean.split(separator: " ").suffix(8).joined(separator: " ")
+    let prefixNote = prefix.isEmpty ? "" : " The next word starts with \"\(prefix)\"."
     let instructions: String
     let prompt: String
     if clean.isEmpty {
         instructions = "You write chat replies the user might send. " + style + " Output ONLY 3 reply lines, no numbering or quotes."
         prompt = "Their last message: \(incoming ?? "")\nWrite 3 different short replies he could send:"
     } else if isConfirm {
-        instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (1-6), one option per line, do not repeat what he already typed."
+        instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (2-6), one option per line, do not repeat what he already typed."
         prompt = "Text so far: \(clean)\nContinue:"
     } else {
-        instructions = "Finish the unfinished chat message. " + style + " Output ONLY the remaining words (1-6) that come next, one option per line, no numbering or quotes, do not repeat the typed text."
-        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Text so far: \(clean)\nContinue:"
+        instructions = "You are a keyboard autocomplete. Continue the unfinished message with the next few words only. The continuation must grammatically follow the last words. Do not reply, do not start a new sentence, do not repeat the typed text. " + style + " Output ONLY the remaining words (2-6), one option per line."
+        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "The text ends with: \(tail)\nWrite only the words that come next.\(prefixNote)"
     }
     do {
         let session = LanguageModelSession(instructions: instructions)

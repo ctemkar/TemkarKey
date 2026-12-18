@@ -1259,20 +1259,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                             conversationContext: convCtx
                         )
                         if Task.isCancelled || llmPhrases.isEmpty { return }
-                        // Relevance gate: keep an on-device-model phrase only if it agrees with the word
-                        // model (first word is a top next-word candidate, or completes the typed word).
-                        // Generic filler such as "writing notes" after "I love" is dropped.
-                        // Round 6: the round 5 gate (top-6 words only) dropped nearly every phrase on a
-                        // real device, where the history is still small. Also accept a phrase that
-                        // starts with one of the ~400 most common English words ("a", "the", "you",
-                        // "to"...), which is grammatical after almost anything; rarer openers such as
-                        // "writing" still need the word model to agree.
-                        // Round 6b: same strict relevance rules as the history phrases (see relevantPhrases).
-                        let gatedPhrases = Self.relevantPhrases(
-                            llmPhrases, sentence: sentence, hasTrailingSpace: hasTrailingSpace, prefix: prefix,
-                            previousWord: prevLower, topWords: Array(uniqueWords.prefix(6)),
-                            hasConversation: hasConversation || !convCtx.isEmpty, store: store, maxWords: 5, contextText: convCtx)
-                            .filter { store.isShowablePill($0, typedPrefix: prefix) && $0.split(separator: " ").count >= 2 }
+                        // v1.13: the old gate kept a model line only when its first word was a top next-word
+                        // or a strong bigram. When that dropped the line, the remembered phrases stayed,
+                        // including ones that ignore the sentence. Keep a model line only when it continues
+                        // the words already typed, and keep the rule phrases that do the same in front.
+                        let phraseCtx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
+                        let gatedPhrases = llmPhrases.filter {
+                            store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: false)
+                                && store.isShowablePill($0, typedPrefix: prefix)
+                                && $0.split(separator: " ").count >= 2
+                        }
                         if gatedPhrases.isEmpty { return }
                         await MainActor.run { [weak self] in
                             guard let self, !Task.isCancelled, self.viewIfLoaded?.window != nil else { return }
@@ -1284,13 +1280,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                                     updatedWords.append(cleanWord)
                                 }
                             }
+                            let rulesOK = uniquePhrases.filter {
+                                store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: true) || $0.hasPrefix("ⓘ")
+                            }
                             var seenPhrases = Set<String>()
-                            // v1.11: on iPhone the model phrases were appended AFTER the history phrases and then cut
-                            // to 3, so whenever history already filled the row the on-device model never showed.
-                            // Lead with the model phrase like the Mac does (2 model replies on an empty field).
                             let leadCount = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 2 : 1
-                            let lead = Array(gatedPhrases.prefix(leadCount))
-                            let mergedPhrases = (lead + uniquePhrases + gatedPhrases.dropFirst(leadCount)).filter { seenPhrases.insert($0.lowercased()).inserted }
+                            let mergedPhrases = (rulesOK + Array(gatedPhrases.prefix(leadCount))).filter { seenPhrases.insert($0.lowercased()).inserted }
                             self.updateCandidateBar(words: Array(updatedWords.prefix(12)), phrases: Array(mergedPhrases.prefix(3)))
                         }
                     }
@@ -1327,18 +1322,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let style = "Style: short, direct, plain English, no emoji. Proper brand casing (iPhone, WhatsApp, YouTube, GitHub, PayPal, TemkarKey)."
         let low = cleanSentence.lowercased()
         let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("that's what") || low.hasPrefix("thats what")
+        let tail = cleanSentence.split(separator: " ").suffix(8).joined(separator: " ")
         if cleanSentence.isEmpty {
             instructions = "You write chat replies the user might send. " + style + " Output ONLY 3 reply lines, no numbering or quotes."
             prompt = "Context:\n\(conversationContext)\n\nWrite 3 different short replies:"
         } else if isConfirm {
-            instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (1-6), one per line, do not repeat typed text."
+            instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (2-6), one per line, do not repeat typed text."
             prompt = "Text so far: \(cleanSentence)\nContinue:"
         } else if hasTrailingSpace {
-            instructions = "Finish the unfinished chat message. " + style + " Output ONLY remaining words (1-5), one per line, no numbering/quotes, do not repeat typed text."
-            prompt = "Context:\n\(conversationContext)\n\nText so far: \(cleanSentence) \nContinue:"
+            instructions = "You are a keyboard autocomplete. Continue the unfinished message with the next few words only. They must grammatically follow the last words. Do not reply, do not start a new sentence, do not repeat the typed text. " + style + " Output ONLY the remaining words (2-6), one per line."
+            prompt = "The text ends with: \(tail)\nWrite only the words that come next."
         } else {
-            instructions = "Complete the unfinished word/phrase starting from '\(prefix)'. " + style + " Output ONLY completions starting from '\(prefix)', one per line."
-            prompt = "Context:\n\(conversationContext)\n\nText so far: \(cleanSentence)"
+            instructions = "You are a keyboard autocomplete. Complete the unfinished word that starts with '\(prefix)' and add the next few words. They must grammatically follow the words already typed. Do not reply and do not start a new sentence. " + style + " Output ONLY the completion, one per line, each starting with '\(prefix)'."
+            prompt = "The text ends with: \(tail)\nThe unfinished word starts with: \(prefix)"
         }
         do {
             let session = LanguageModelSession(instructions: instructions)
@@ -1407,8 +1403,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 guard let self, !llm.isEmpty else { return }
                 DispatchQueue.main.async {
                     guard self.lastSentenceContext == snapshot else { return }
+                    let ctx = sent
+                    let ok = llm.filter { self.sharedStore.phraseContinuesContext(context: ctx, phrase: $0, trustLead: false) }
+                    guard !ok.isEmpty else { return }
                     var sc = Set<String>()
-                    let ph = Array((Array(llm.prefix(1)) + basePhrases).filter { sc.insert($0.lowercased()).inserted }.prefix(3))
+                    let ph = Array((basePhrases + Array(ok.prefix(1))).filter { sc.insert($0.lowercased()).inserted }.prefix(3))
                     self.updateCandidateBar(words: baseWords, phrases: ph)
                 }
             }

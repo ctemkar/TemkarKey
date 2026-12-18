@@ -1,9 +1,23 @@
 import Foundation
 import SQLite3
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(OSLog)
 import OSLog
+typealias StoreLogger = Logger
+#else
+struct StoreLogger {
+    init(subsystem: String, category: String) {}
+    func error(_ message: String) {}
+    func info(_ message: String) {}
+    func debug(_ message: String) {}
+    func warning(_ message: String) {}
+}
+#endif
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-private let storeLogger = Logger(
+private let storeLogger = StoreLogger(
     subsystem: Bundle.main.bundleIdentifier ?? "com.local.AIKeyboard",
     category: "SQLite"
 )
@@ -39,7 +53,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         if sqlite3_open(databaseURL.path, &db) != SQLITE_OK {
-            storeLogger.error("Failed to open SQLite DB at \(self.databaseURL.path, privacy: .public)")
+            storeLogger.error("Failed to open SQLite DB at \(self.databaseURL.path)")
             return
         }
 
@@ -185,6 +199,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let trimmedWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedWord.count >= 2 else { return }
         let lower = trimmedWord.lowercased()
+        if Self.isRepeatedLetterMash(lower) { return }
         guard Self.commonTypoCorrections[lower] == nil else { return }
         // Never learn multi-word strings or fragments, and don't learn typos the corrector can fix.
         guard !lower.contains(where: { $0.isWhitespace }) else { return }
@@ -272,6 +287,19 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if learnTokens {
                 var p = ""
                 for t in clean[..<r.lowerBound].split(separator: " ") { recordToken(String(t), previous: p); p = String(t) }
+            }
+            return
+        }
+        let mashy = clean.split(separator: " ").contains {
+            Self.isRepeatedLetterMash(String($0).lowercased().trimmingCharacters(in: .punctuationCharacters))
+        }
+        if mashy {
+            // A held key is not something he meant. Learn the real words around it, not the mash and not the sentence.
+            if learnTokens {
+                var p = ""
+                for t in clean.split(separator: " ") where !Self.isRepeatedLetterMash(String(t).lowercased().trimmingCharacters(in: .punctuationCharacters)) {
+                    recordToken(String(t), previous: p); p = String(t)
+                }
             }
             return
         }
@@ -1861,6 +1889,14 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 return letters.count == 1 || isValidWord(letters)
             }
             guard clean else { continue }
+            // v1.13: the phrase has to continue the words already typed, not merely start with a common word.
+            let phraseCtx: String = {
+                if atStart { return "" }
+                if midWord, sentence.lowercased().hasSuffix(typed), !typed.isEmpty { return String(sentence.dropLast(typed.count)) }
+                return sentence
+            }()
+            let leadIsPill = agree.contains(first) || (midWord && first.hasPrefix(typed))
+            guard phraseContinuesContext(context: phraseCtx, phrase: phrase, trustLead: leadIsPill) else { continue }
             out.append(phrase)
             if out.count == limit { break }
         }
@@ -1904,6 +1940,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func recordToken(_ raw: String, previous: String = "") {
         guard let tok = Self.cleanToken(raw) else { return }
         let lower = tok.lowercased()
+        if Self.isRepeatedLetterMash(lower) { return }
         guard Self.commonTypoCorrections[lower] == nil else { return }
         let letterish = tok.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" || $0 == "-" }
         if letterish {
@@ -2502,7 +2539,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         var curatedPair: [Bool] = []
         for k in 0..<(t.count - 1) {
             let a = t[k], b = t[k + 1]
-            let cur = isStrongBigram(a, b)
+            let cur = isStrongBigram(a, b) || Self.phrasePairOK(a, b)
             curatedPair.append(cur)
             if cur || cache.bigrams.contains(a + " " + b) { continue }
             return false
@@ -2513,7 +2550,11 @@ final class PersonalHistoryStore: @unchecked Sendable {
             for k in 0..<(t.count - 2) {
                 if cache.trigrams.contains(t[k] + " " + t[k + 1] + " " + t[k + 2]) { continue }
                 if Self.extraTrigrams.contains(t[k] + " " + t[k + 1] + " " + t[k + 2]) { continue }
-                if curatedPair[k], Self.commonTwoWordNextWords[t[k] + " " + t[k + 1]]?.contains(where: { $0.lowercased() == t[k + 2] }) == true { continue }
+                let pairKey = t[k] + " " + t[k + 1]
+                if curatedPair[k], Self.commonTwoWordNextWords[pairKey]?.contains(where: { $0.lowercased() == t[k + 2] }) == true { continue }
+                if curatedPair[k], Self.phraseCollocations[pairKey]?.contains(where: { $0.lowercased() == t[k + 2] }) == true { continue }
+                if t[k + 1] == "as", t[k + 2] == "possible" { continue }
+                if Self.prepositionWords.contains(t[k + 1]), Self.determinerWords.contains(t[k + 2]) { continue }
                 return false
             }
         }
@@ -2622,18 +2663,234 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return nil
     }
 
-    /// Extends a lead word with the words that most often follow it in this context (stops when support runs out).
+    /// Extends a lead word with the words that follow it given the words already typed.
+    /// A canned bigram of the lead alone ("good" → "morning", "of" → "course") is not enough
+    /// when the words before the lead call for a different continuation.
     func contextPhrase(context: String, lead: String, maxWords: Int = 4) -> String? {
         var toks = [lead]
-        var s = (context.hasSuffix(" ") || context.isEmpty ? context : context + " ") + lead + " "
+        var ctx = Self.phraseContextWords(context)
+        let fresh = ctx.isEmpty
+        ctx.append(lead.lowercased())
         while toks.count < maxWords {
             let used = Set(toks.map { $0.lowercased() })
-            guard let nx = contextNextWordsScored(s).first(where: { $0.strong && !used.contains($0.word.lowercased()) }) else { break }
-            toks.append(nx.word); s += nx.word + " "
+            guard let nx = phraseNextWords(ctx, allowPersonal: !fresh).first(where: { !used.contains($0.lowercased()) }) else { break }
+            let trial = toks + [nx]
+            if trial.count >= 3, !phraseIsNatural(trial.joined(separator: " ")) { break }
+            toks.append(nx)
+            ctx.append(nx.lowercased())
         }
         while toks.count > 2, let l = toks.last, Self.phraseTailStop.contains(l.lowercased()) { toks.removeLast() }
         guard toks.count >= 2 else { return nil }
-        return toks.joined(separator: " ")
+        let phrase = toks.joined(separator: " ")
+        guard phraseContinuesContext(context: context, phrase: phrase, trustLead: true) else { return nil }
+        return phrase
+    }
+
+    // MARK: - v1.13: a phrase continues the words already typed
+
+    /// Clause-level English idioms. They may open a sentence. They are not a continuation of an
+    /// unrelated left context ("aren't" + "good morning", "video" + "of course", "you" + "long time").
+    static let clauseIdioms: Set<String> = [
+        "good morning", "good afternoon", "good evening", "good night", "good day", "good grief",
+        "see you", "thank you", "thanks so", "of course", "right now", "right away",
+        "long time", "long story", "no problem", "no worries", "just asking", "just checking",
+        "you were", "you are", "next time", "how are", "nice to", "sounds good"
+    ]
+    static let adjectiveLike: Set<String> = [
+        "good", "bad", "sure", "ready", "able", "free", "clear", "fine", "great", "nice", "right", "wrong",
+        "late", "early", "hard", "easy", "busy", "available", "possible", "true", "happy", "sorry", "done",
+        "long", "short", "big", "small", "new", "old", "same", "real", "ok", "okay", "tired", "sick",
+        "better", "worse", "open", "full", "strong", "safe", "glad", "afraid"
+    ]
+    static let negationWords: Set<String> = [
+        "not", "no", "never", "aren't", "isn't", "wasn't", "weren't", "ain't", "don't", "doesn't", "didn't",
+        "can't", "won't", "couldn't", "wouldn't", "shouldn't", "haven't", "hasn't", "hadn't", "cannot",
+        "arent", "isnt", "wasnt", "werent", "dont", "doesnt", "didnt", "cant", "wont"
+    ]
+    static let looseLinkers: Set<String> = ["and", "but", "so", "then", "or", "because", "if", "when", "also"]
+    static let prepositionWords: Set<String> = ["of", "from", "to", "for", "with", "on", "in", "at", "by", "about", "into", "over", "after", "before"]
+    static let determinerWords: Set<String> = ["the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "our", "their", "its"]
+    static let modalVerbs: Set<String> = ["can", "could", "will", "would", "should", "may", "might", "must"]
+    static let modalComplements: Set<String> = ["see", "do", "get", "go", "be", "call", "check", "send", "help", "make", "let", "have", "know", "try", "find", "tell"]
+    /// Sentence openers. An empty field may offer these, not a random remembered phrase.
+    static let phraseOpeners: Set<String> = [
+        "i", "hi", "hello", "hey", "the", "thanks", "thank", "yes", "no", "ok", "okay", "can", "could",
+        "sure", "please", "sorry", "let", "we", "you", "it", "this", "that", "how", "what", "when", "where",
+        "why", "just", "so", "and", "but", "oh", "well", "maybe", "i'm", "i'll", "it's"
+    ]
+    /// Phrase-only collocations (previous word + lead → next). Not used for the word row.
+    static let phraseCollocations: [String: [String]] = [
+        "on my": ["way", "phone", "end", "side"],
+        "on the": ["way", "phone", "other", "same"],
+        "from the": ["start", "beginning", "same", "other", "last"],
+        "from this": ["one", "point", "moment", "side"],
+        "in the": ["morning", "meantime", "office", "end"],
+        "you can": ["see", "do", "get", "call", "check", "send"],
+        "can see": ["the", "it", "that", "how"],
+        "as you": ["can", "know", "said", "wish", "want"],
+        "to the": ["same", "office", "store", "next", "other"],
+        "of the": ["same", "other", "way", "one"],
+        "see the": ["same", "other", "rest"],
+        "the same": ["one", "way", "thing"],
+        "good enough": ["now", "today"],
+        "sure yet": ["about"],
+        "my phone": ["number"],
+        "my way": ["there", "home", "over"]
+    ]
+
+    static func isRepeatedLetterMash(_ word: String) -> Bool {
+        let lw = word.lowercased()
+        guard lw.count >= 3, lw.allSatisfy({ $0.isLetter }) else { return false }
+        var run = 1
+        let chars = Array(lw)
+        for i in 1..<chars.count {
+            run = chars[i] == chars[i - 1] ? run + 1 : 1
+            if run >= 3 { return true }
+        }
+        return false
+    }
+
+    /// A negation ("aren't", "not") plus an adjective takes a complement ("enough", "yet"),
+    /// not a greeting or another canned idiom of the adjective.
+    static func selectsComplement(_ prev: String, _ lead: String) -> Bool {
+        let p = prev.lowercased(), l = lead.lowercased()
+        if negationWords.contains(p), adjectiveLike.contains(l) { return true }
+        let degree: Set<String> = ["very", "really", "so", "too", "quite", "pretty", "rather"]
+        if degree.contains(p), adjectiveLike.contains(l) { return true }
+        return false
+    }
+
+    static func grammaticalComplements(_ prev: String, _ lead: String) -> [String]? {
+        let p = prev.lowercased(), l = lead.lowercased()
+        guard negationWords.contains(p), adjectiveLike.contains(l) else { return nil }
+        if l == "sure" || l == "ready" || l == "done" || l == "available" { return ["yet", "enough", "now"] }
+        return ["enough", "yet", "anymore", "now", "today"]
+    }
+
+    static func phrasePairOK(_ a: String, _ b: String) -> Bool {
+        if phraseCollocations[a]?.contains(where: { $0.lowercased() == b }) == true { return true }
+        if adjectiveLike.contains(a), ["enough", "yet", "anymore", "really"].contains(b) { return true }
+        if ["enough", "yet"].contains(a), ["now", "today"].contains(b) { return true }
+        if modalVerbs.contains(a), modalComplements.contains(b) { return true }
+        if prepositionWords.contains(b), !phraseFunctionWords.contains(a) { return true }
+        if prepositionWords.contains(a), determinerWords.contains(b) { return true }
+        if determinerWords.contains(b), ["see", "get", "send", "check", "call", "want", "know", "tell", "find", "use", "read", "watch"].contains(a) { return true }
+        return false
+    }
+
+    static func phraseContextWords(_ context: String) -> [String] {
+        var marked = ctxTokensMarked(context)
+        if !context.isEmpty, !(context.last?.isWhitespace ?? true), !marked.isEmpty { marked.removeLast() }
+        if let b = marked.lastIndex(where: { $0.brk }) { marked = Array(marked[(b + 1)...]) }
+        return marked.map { $0.tok.lowercased() }
+    }
+
+    /// Next words that actually follow this context, best first. Personal memory counts only when
+    /// the same preceding words match, not when a shorter slice of some other sentence does.
+    func phraseNextWords(_ ctx: [String], allowPersonal: Bool = true) -> [String] {
+        guard let lead = ctx.last?.lowercased(), !lead.isEmpty else { return [] }
+        let prev = ctx.count >= 2 ? ctx[ctx.count - 2].lowercased() : nil
+        var out: [String] = []
+        func add(_ w: String) {
+            let l = w.lowercased()
+            guard !l.isEmpty, l != lead, !out.contains(where: { $0.lowercased() == l }) else { return }
+            guard wordFollowsContext(ctx, l, allowPersonal: allowPersonal) else { return }
+            out.append(w)
+        }
+        if allowPersonal, ctx.count >= 3 { ownNextWords(Array(ctx.suffix(3)), limit: 4).forEach(add) }
+        if allowPersonal, ctx.count == 2 { ownNextWords(Array(ctx.suffix(2)), limit: 4).forEach(add) }
+        if let prev {
+            let two = prev + " " + lead
+            (Self.phraseCollocations[two] ?? []).forEach(add)
+            (Self.commonTwoWordNextWords[two] ?? []).forEach(add)
+            if ctx.count >= 3 {
+                let three = ctx[ctx.count - 3].lowercased() + " " + two
+                (Self.commonThreeWordNextWords[three] ?? []).forEach(add)
+            }
+            (Self.grammaticalComplements(prev, lead) ?? []).forEach(add)
+        }
+        (Self.commonNextWordBigrams[lead] ?? []).forEach(add)
+        Self.contextualNextWords(for: lead).forEach(add)
+        for p in ["of", "to", "for", "the", "a", "it", "now"] { add(p) }
+        return out
+    }
+
+    private func ownNextWords(_ key: [String], limit: Int) -> [String] {
+        guard key.count >= 2 else { return [] }
+        let low = key.map { $0.lowercased() }
+        let cache = ownSentenceRows()
+        var score: [String: Double] = [:]
+        var disp: [String: String] = [:]
+        for (ri, j) in cache.pos[low[0]] ?? [] {
+            let r = cache.rows[ri]
+            guard j + low.count < r.toks.count, Array(r.toks[j..<(j + low.count)]) == low else { continue }
+            let nx = r.toks[j + low.count]
+            if nx == "|" || nx.isEmpty { continue }
+            score[nx, default: 0] += r.w
+            if disp[nx] == nil { disp[nx] = r.disp[j + low.count] }
+        }
+        return score.sorted { $0.value > $1.value }.prefix(limit).map { disp[$0.key] ?? $0.key }
+    }
+
+    /// True when `word` is a real continuation of the words in `context` (the words before it).
+    func wordFollowsContext(_ context: [String], _ word: String, allowPersonal: Bool = true) -> Bool {
+        let w = word.lowercased()
+        guard !w.isEmpty, !Self.isRepeatedLetterMash(w) else { return false }
+        guard let lead = context.last?.lowercased(), !lead.isEmpty, w != lead else { return false }
+        let prev = context.count >= 2 ? context[context.count - 2].lowercased() : nil
+        if let prev, w == prev { return false }
+        if let prev {
+            let two = prev + " " + lead
+            if Self.commonTwoWordNextWords[two]?.contains(where: { $0.lowercased() == w }) == true { return true }
+            if Self.phraseCollocations[two]?.contains(where: { $0.lowercased() == w }) == true { return true }
+            if context.count >= 3 {
+                let three = context[context.count - 3].lowercased() + " " + two
+                if Self.commonThreeWordNextWords[three]?.contains(where: { $0.lowercased() == w }) == true { return true }
+                if allowPersonal, ownNextWords(Array(context.suffix(3)), limit: 6).contains(where: { $0.lowercased() == w }) { return true }
+            }
+            if allowPersonal, context.count == 2, ownNextWords([prev, lead], limit: 6).contains(where: { $0.lowercased() == w }) { return true }
+            if let comps = Self.grammaticalComplements(prev, lead), comps.contains(w) { return true }
+        }
+        if isStrongBigram(lead, w) {
+            if prev == nil { return true }
+            if Self.clauseIdioms.contains(lead + " " + w) { return false }
+            if Self.selectsComplement(prev!, lead) { return false }
+            if isStrongBigram(prev!, lead) || Self.looseLinkers.contains(prev!) { return true }
+            // An adverb keeps its own continuation ("quickly as", "really good") after whatever it follows.
+            if lead.hasSuffix("ly") { return true }
+        }
+        if prev == nil || !Self.selectsComplement(prev!, lead) {
+            // A normal word can take a preposition ("see from", "quickly as"). A rare learned name ("vincom") cannot.
+            let leadKnown = Self.commonEnglishWordSet.contains(lead) || Self.commonNextWordBigrams[lead] != nil
+                || TypoCorrector.shared.rank(of: lead) != nil
+            if Self.prepositionWords.contains(w), !Self.phraseFunctionWords.contains(lead), leadKnown { return true }
+            if Self.prepositionWords.contains(lead), Self.determinerWords.contains(w) { return true }
+        }
+        return false
+    }
+
+    /// The phrase continues `context` (the text before the phrase, partial word already removed).
+    /// `trustLead` is set when the first word is already a word-row pill. The words after it still
+    /// have to follow the preceding words. A remembered phrase that only shares that first word does not.
+    func phraseContinuesContext(context: String, phrase: String, trustLead: Bool = false) -> Bool {
+        let p = Self.ctxTokens(phrase).map { $0.lowercased() }
+        guard p.count >= 2, !p.contains(where: { Self.isRepeatedLetterMash($0) }) else { return false }
+        let c = Self.phraseContextWords(context)
+        if c.isEmpty {
+            // An empty field gets a short opener, not a remembered sentence that happens to start with "The".
+            guard p.count <= 3, let f = p.first, Self.phraseOpeners.contains(f) else { return false }
+        }
+        var grown = c
+        for (i, w) in p.enumerated() {
+            if i == 0, trustLead || c.isEmpty {
+                if let last = grown.last, last == w { return false }
+                grown.append(w)
+                continue
+            }
+            if !wordFollowsContext(grown, w, allowPersonal: !c.isEmpty) { return false }
+            grown.append(w)
+        }
+        return phraseIsNatural(phrase)
     }
 
     // MARK: - Round 9: phrases built from the word pills ("quickly" -> "quickly as possible")
@@ -2787,14 +3044,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
             let k = key(p)
             guard seenP.insert(k).inserted else { continue }
             if recSet.contains(k) || shown6.contains(first(p)) {
-                let f = first(p)
-                if !recSet.contains(k), Self.phraseFunctionWords.contains(f) || Self.alignDangling.contains(f) {
-                    let nt = Self.ctxTokens(p).map { $0.lowercased() }
-                    let tri = nt.prefix(3).joined(separator: " ")
-                    let ok = ownSentenceExists(p) || recentTopicPhraseKeys().contains(k) || Self.extraTrigrams.contains(tri)
-                        || (nt.count == 2 && isStrongBigram(nt[0], nt[1])) || junctionNatural(context: junctionCtx0, phrase: p, relaxed: true)
-                    if !ok { continue }
-                }
+                // v1.13: a remembered phrase has to continue the words already typed. Sharing the
+                // first word with a pill ("good" → "good morning", "my" → "my other girlfriend") is not enough.
+                if !recSet.contains(k), !phraseContinuesContext(context: junctionCtx0, phrase: p, trustLead: true) { continue }
                 out.append(p)
             }
         }
@@ -2815,8 +3067,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     guard ownSentenceExists(n) || recentTopicPhraseKeys().contains(key(n)) || Self.extraTrigrams.contains(tri)
                             || (nt.count == 2 && isStrongBigram(nt[0], nt[1])) else { continue }
                 }
-                // The lead word is already offered for this spot, so only the phrase itself has to read naturally.
-                guard phraseIsNatural(n), ownFragmentOK(context: junctionCtx, phrase: n) else { continue }
+                // The lead is a word pill. The rest of the phrase still has to follow the words before it.
+                guard phraseContinuesContext(context: junctionCtx, phrase: n, trustLead: true) else { continue }
                 if let last = n.split(separator: " ").last.map({ String($0).lowercased() }), Self.alignDangling.contains(last), n.last?.isLetter == true { continue }
                 let nk = key(n)
                 if out.contains(where: { key($0).hasPrefix(nk + " ") || nk.hasPrefix(key($0) + " ") }) { continue }
@@ -2839,7 +3091,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     var added = false
                     for c in cands {
                         guard let n = naturalPrefix(c), n.split(separator: " ").count >= 2, first(n) == lk else { continue }
-                        guard phraseIsNatural(n), ownFragmentOK(context: junctionCtx, phrase: n) else { continue }
+                        guard phraseContinuesContext(context: junctionCtx, phrase: n, trustLead: true) else { continue }
                         if let last = n.split(separator: " ").last.map({ String($0).lowercased() }), Self.alignDangling.contains(last), n.last?.isLetter == true { continue }
                         let pvT = junctionCtx.split(separator: " ").last?.lowercased() ?? ""
                         if n.split(separator: " ").dropFirst().first.map({ String($0).lowercased() }) == pvT, !pvT.isEmpty { continue }
@@ -2855,10 +3107,25 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let rest = out.filter { !recSet.contains(key($0)) }
         let topicKeys = recentTopicPhraseKeys()
         func pri(_ p: String) -> Int { (topicKeys.contains(p.lowercased()) || ownRecentFragment(p)) ? -1 : (topKeys.firstIndex(of: first(p)) ?? 9) }
-        let ordered = rest.enumerated().sorted { a, b in
+        var ordered = rest.enumerated().sorted { a, b in
             let ia = pri(a.element), ib = pri(b.element)
             return ia != ib ? ia < ib : a.offset < b.offset
         }.map { $0.element }
+        // No pill could be extended from the words already typed. Offer the grammatical
+        // continuation of those words ("aren't good" → "enough now") instead of a remembered idiom.
+        if ordered.isEmpty, !junctionCtx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cw = Self.phraseContextWords(junctionCtx)
+            if cw.count >= 2, let comps = Self.grammaticalComplements(cw[cw.count - 2], cw[cw.count - 1]) {
+                for comp in comps {
+                    if let p = contextPhrase(context: junctionCtx, lead: comp, maxWords: 3),
+                       phraseContinuesContext(context: junctionCtx, phrase: p, trustLead: false),
+                       seenP.insert(key(p)).inserted {
+                        ordered.append(p)
+                        break
+                    }
+                }
+            }
+        }
         return (ws, Array((rec + ordered).prefix(4)))
     }
 
@@ -2880,7 +3147,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 if out.count >= limit { return out }
                 let built = variant == 0 ? (contextPhrase(context: ctxBase, lead: lead, maxWords: maxWords) ?? buildPhrase(from: lead, variant: 0, maxWords: maxWords))
                                          : buildPhrase(from: lead, variant: variant, maxWords: maxWords)
-                if let b = built, let p = naturalPrefix(b), junctionNatural(context: junctionCtx, phrase: p), seen.insert(p.lowercased()).inserted { out.append(p) }
+                if let b = built, let p = naturalPrefix(b), phraseContinuesContext(context: junctionCtx, phrase: p, trustLead: true), seen.insert(p.lowercased()).inserted { out.append(p) }
             }
         }
         // A request ("can you send me the ...") with nothing better: finish the noun politely ("details please").
@@ -2972,6 +3239,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let tokens = t.split(separator: " ").map(String.init)
         if tokens.count == 1 {
             let lw = (Self.cleanToken(t) ?? t).lowercased()
+            // Held-key mash ("smmmmmm") is never a suggestion, not even as the literal typed slot.
+            if Self.isRepeatedLetterMash(lw) { return false }
             // 1.8: the literal typed text is always showable in its own first slot (even a fragment like "Yest").
             if !typed.isEmpty && lw == typed { return true }
             // v1.11: outside the literal slot, never show a partial of what he is typing ("sugges" while
@@ -3099,9 +3368,18 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 let letters = t.filter { $0.isLetter }
                 return letters.isEmpty || typoCorrection(for: letters) == nil
             }
-            if clean { return phrase }
+            let phraseCtx: String = {
+                if atStart { return "" }
+                if !typed.isEmpty, sentence.lowercased().hasSuffix(typed) { return String(sentence.dropLast(typed.count)) }
+                return sentence
+            }()
+            if clean, phraseContinuesContext(context: phraseCtx, phrase: phrase, trustLead: false) { return phrase }
         }
-        if atStart { return Self.starterPhrases.first }
+        if atStart {
+            if let lead = topWords.first(where: { Self.phraseOpeners.contains($0.lowercased()) }),
+               let p = contextPhrase(context: "", lead: lead, maxWords: 3) { return p }
+            return "I am"
+        }
         // Never build a phrase on a misspelled partial word ("quicly the"): only use a top word that is
         // correct and completes the typed letters, else the correction of what was typed.
         var lead = topWords.first { w in
@@ -3115,11 +3393,17 @@ final class PersonalHistoryStore: @unchecked Sendable {
         if lead == nil, !typed.isEmpty, typoCorrection(for: typed) == nil, isKnownWord(typed) { lead = prefix }
         guard var lead else { return nil }
         lead = lead.trimmingCharacters(in: .whitespaces)
+        let phraseCtx: String = {
+            if !typed.isEmpty, sentence.lowercased().hasSuffix(typed) { return String(sentence.dropLast(typed.count)) }
+            return sentence
+        }()
+        if let p = contextPhrase(context: phraseCtx, lead: lead, maxWords: 3) { return p }
         let l = lead.lowercased()
-        if let next = (Self.contextualNextWords(for: l).first ?? Self.commonNextWordBigrams[l]?.first), next.lowercased() != l {
-            return lead + " " + next
+        if let next = phraseNextWords(Self.phraseContextWords(phraseCtx) + [l]).first, next.lowercased() != l {
+            let built = lead + " " + next
+            if phraseContinuesContext(context: phraseCtx, phrase: built, trustLead: true) { return built }
         }
-        return lead + " " + (Self.defaultNextWord[l] ?? "and")
+        return nil
     }
 
     /// "see you", "thank you": a curated collocation, or Chetan used this word after the previous one twice+.
@@ -3441,6 +3725,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     private static let uncensoredDictionary: [String] = {
         let candidateBundles = [Bundle.main, Bundle(for: PersonalHistoryStore.self)]
         for bundle in candidateBundles {
+            #if os(macOS) || os(iOS)
             if let url = bundle.url(forResource: "uncensored_words", withExtension: "zlib"),
                let compressed = try? Data(contentsOf: url),
                let decompressed = try? (compressed as NSData).decompressed(using: .zlib) as Data {
@@ -3448,6 +3733,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 let words = text.split(separator: "\n").map(String.init)
                 if !words.isEmpty { return words }
             }
+            #endif
         }
         #if os(macOS)
         if let raw = try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8) {
@@ -4251,7 +4537,7 @@ extension PersonalHistoryStore {
             guard seen.insert(k).inserted else { return }
             out.append(w)
         }
-        add(raw)   // literal first, even if a fragment
+        if !Self.isRepeatedLetterMash(raw) { add(raw) }   // literal first, even if a fragment; never a held-key mash
         // 1.10: brand casing right after the literal ("iphone" -> iPhone), never replacing what he typed.
         if let b = casedDisplay(raw), b != raw, b.lowercased() == raw.lowercased() { out.append(b) }
         let cap = raw.first?.isUppercase == true
@@ -4402,7 +4688,7 @@ final class RemoteLLM: @unchecked Sendable {
         c.httpCookieStorage = nil
         return URLSession(configuration: c)
     }()
-    private let log = Logger(subsystem: "com.aikeyboard", category: "llm")
+    private let log = StoreLogger(subsystem: "com.aikeyboard", category: "llm")
 
     private func setting(_ key: String, env: String) -> String? {
         if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
@@ -4481,11 +4767,11 @@ final class RemoteLLM: @unchecked Sendable {
                   let msg = choices.first?["message"] as? [String: Any], let content = msg["content"] as? String else {
                 // Offline / bad endpoint: back off for a minute so typing stays on the instant local path.
                 self.lock.lock(); self.failUntil = Date().addingTimeInterval(60); self.lock.unlock()
-                self.log.info("LLM fail ms=\(ms, privacy: .public)")
+                self.log.info("LLM fail ms=\(ms)")
                 return
             }
             let phrases = Self.cleanLines(content, sentence: sentence)
-            self.log.info("LLM ok ms=\(ms, privacy: .public) n=\(phrases.count, privacy: .public) current=\(current, privacy: .public)")
+            self.log.info("LLM ok ms=\(ms) n=\(phrases.count) current=\(current)")
             guard current else { return }
             completion(phrases)
         }

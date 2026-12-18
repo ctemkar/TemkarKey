@@ -1,0 +1,159 @@
+import Foundation
+
+// v1.13 phrase-row checks. The distracting sentences are the kind of remembered phrases
+// that used to lead the row. They are not a canned answer list: the row has to continue
+// the words already typed, and these strings are only here as phrases that must not win.
+
+func check(_ name: String, _ ok: Bool, _ detail: String) {
+    print("\(ok ? "PASS" : "FAIL")|\(name)|\(detail)")
+}
+
+func phrases(_ store: PersonalHistoryStore, sentence: String, words: [String]) -> [String] {
+    let hasTrailing = sentence.hasSuffix(" ") || sentence.hasSuffix("\n")
+    let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = trimmed.split(separator: " ").map(String.init)
+    let prefix = hasTrailing ? "" : (parts.last ?? "")
+    let ctx: String = {
+        if prefix.isEmpty { return sentence }
+        if sentence.lowercased().hasSuffix(prefix.lowercased()) { return String(sentence.dropLast(prefix.count)) }
+        return sentence
+    }()
+    let prev = prefix.isEmpty ? (parts.last ?? "") : (parts.count >= 2 ? parts[parts.count - 2] : "")
+    let raw = store.sentenceMatches(startingWith: sentence, conversationContext: "", limit: 8)
+    let gated = store.relevantPhrases(
+        raw, sentence: sentence, hasTrailingSpace: hasTrailing, prefix: prefix,
+        previousWord: prev, topWords: words, hasConversation: false, limit: 4)
+    let ext = store.extendWordsToPhrases(words: words, prefix: prefix, exclude: gated, limit: 3, context: sentence)
+    let aligned = store.alignPhrases(words: words, phrases: gated + ext, prefix: prefix, context: ctx, recalled: [])
+    var out = aligned.phrases
+    if out.isEmpty, let g = store.guessPhrase(candidates: raw, sentence: sentence, hasTrailingSpace: hasTrailing, prefix: prefix, previousWord: prev, topWords: words) {
+        out = [g]
+    }
+    return out
+}
+
+func hit(_ phrases: [String], _ bits: [String]) -> String? {
+    for p in phrases {
+        let l = p.lowercased()
+        for b in bits where l.contains(b) { return "[\(p)] contains [\(b)]" }
+    }
+    return nil
+}
+
+func leadsOK(_ phrases: [String], _ words: [String], extra: Set<String> = []) -> Bool {
+    let keys = Set(words.map { $0.lowercased() }).union(extra)
+    return phrases.allSatisfy { p in
+        let f = p.split(separator: " ").first.map { String($0).lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+        return keys.contains(f)
+    }
+}
+
+@main
+struct PhraseRowTests {
+    static func main() {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("phrase_row_\(UUID().uuidString).sqlite")
+        let store = PersonalHistoryStore(databaseURL: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let distractors = [
+            "man you went home yesterday",
+            "coconut oil is on the shelf",
+            "my other girlfriend called me",
+            "good morning sweetheart",
+            "good morning",
+            "just asking you a question",
+            "it has been a long time",
+            "see you later today",
+            "the next time we meet",
+            "you were right about that",
+            "they don't know yet",
+            "right now I am busy",
+            "very pretty picture",
+            "vincom plaza is near here",
+            "of course I will come",
+            "send the app to the Play store"
+        ]
+        for s in distractors { store.recordSentence(s) }
+        store.flush()
+
+        let empty = phrases(store, sentence: "", words: ["I", "Hi", "The"])
+        check("empty-no-unrelated", hit(empty, ["man you went", "coconut", "next time", "am busy"]) == nil && !empty.isEmpty, "\(empty)")
+        check("empty-opens", leadsOK(empty, ["I", "Hi", "The", "How", "Yes", "Hey", "Can", "Sure", "Thanks"]), "\(empty)")
+
+        let onM = phrases(store, sentence: "The suggestions on m", words: ["my", "me", "more"])
+        check("on-m-no-girlfriend", hit(onM, ["girlfriend", "other girl"]) == nil, "\(onM)")
+        check("on-m-extends-my", leadsOK(onM, ["my", "me", "more"]), "\(onM)")
+
+        let arent = phrases(store, sentence: "The suggestions on my iPhone aren't ", words: ["good", "sure", "going"])
+        check("arent-no-morning", hit(arent, ["morning", "sweetheart"]) == nil && arent.joined(separator: " ").lowercased().contains("enough"), "\(arent)")
+
+        let arentG = phrases(store, sentence: "aren't g", words: ["good", "going", "great"])
+        check("arent-g-enough", hit(arentG, ["morning", "sweetheart"]) == nil && arentG.joined(separator: " ").lowercased().contains("enough"), "\(arentG)")
+
+        let arentGoo = phrases(store, sentence: "aren't goo", words: ["good", "google"])
+        check("arent-goo-enough", hit(arentGoo, ["morning", "sweetheart"]) == nil && arentGoo.joined(separator: " ").lowercased().contains("enough"), "\(arentGoo)")
+
+        let arentGood = phrases(store, sentence: "aren't good ", words: ["morning", "idea", "luck"])
+        check("arent-good-no-sweetheart", hit(arentGood, ["morning", "sweetheart"]) == nil && arentGood.joined(separator: " ").lowercased().contains("enough"), "\(arentGood)")
+
+        let asYou = phrases(store, sentence: "As you ", words: ["can", "know", "want"])
+        check("as-you-no-long-time", hit(asYou, ["long time"]) == nil && leadsOK(asYou, ["can", "know", "want"]), "\(asYou)")
+
+        let canS = phrases(store, sentence: "As you can s", words: ["see", "send", "some"])
+        check("can-s-no-asking", hit(canS, ["just asking", "see you"]) == nil && !canS.isEmpty && leadsOK(canS, ["see", "send", "some"]), "\(canS)")
+
+        let canSee = phrases(store, sentence: "As you can see", words: ["see", "seem"])
+        check("can-see-no-see-you", hit(canSee, ["see you", "just asking"]) == nil, "\(canSee)")
+
+        let canSeeSp = phrases(store, sentence: "As you can see ", words: ["from", "the", "that"])
+        check("can-see-space", hit(canSeeSp, ["just asking", "see you"]) == nil && leadsOK(canSeeSp, ["from", "the", "that"]), "\(canSeeSp)")
+
+        let fromSp = phrases(store, sentence: "As you can see from ", words: ["the", "this", "you"])
+        check("from-no-next-time", hit(fromSp, ["the next time", "you were", "next time"]) == nil && leadsOK(fromSp, ["the", "this", "you"]), "\(fromSp)")
+
+        let fromTh = phrases(store, sentence: "As you can see from th", words: ["the", "this", "they"])
+        check("from-th-no-they-dont", hit(fromTh, ["they don't", "they dont"]) == nil && leadsOK(fromTh, ["the", "this", "they"]), "\(fromTh)")
+
+        let thisSp = phrases(store, sentence: "from this ", words: ["is", "was", "video"])
+        check("this-no-right-now", hit(thisSp, ["right now"]) == nil && leadsOK(thisSp, ["is", "was", "video"]), "\(thisSp)")
+
+        let thisV = phrases(store, sentence: "from this v", words: ["video", "very", "vincom"])
+        check("this-v-no-pretty-plaza", hit(thisV, ["very pretty", "vincom", "pretty"]) == nil && leadsOK(thisV, ["video", "very"]), "\(thisV)")
+
+        let video = phrases(store, sentence: "this video", words: ["video", "videos"])
+        check("video-word-no-of-course", hit(video, ["of course"]) == nil, "\(video)")
+
+        let videoSp = phrases(store, sentence: "this video ", words: ["of", "from", "the"])
+        check("video-space-no-of-course", hit(videoSp, ["of course"]) == nil && leadsOK(videoSp, ["of", "from", "the"]), "\(videoSp)")
+
+        let quick = phrases(store, sentence: "to do it qui", words: ["quickly", "quiet", "quite"])
+        check("quickly-as-possible", quick.joined(separator: " ").lowercased().contains("possible"), "\(quick)")
+
+        let topic = phrases(store, sentence: "send the app to ", words: ["the", "a", "my"])
+        check("topic-still-his", topic.joined(separator: " ").lowercased().contains("play"), "\(topic)")
+
+        check("gate-blocks-morning", !store.phraseContinuesContext(context: "aren't ", phrase: "good morning", trustLead: true), "")
+        check("gate-allows-enough", store.phraseContinuesContext(context: "aren't ", phrase: "good enough", trustLead: true), "")
+        check("gate-blocks-of-course", !store.phraseContinuesContext(context: "this video ", phrase: "of course", trustLead: true), "")
+        check("gate-blocks-girlfriend", !store.phraseContinuesContext(context: "The suggestions on ", phrase: "my other girlfriend", trustLead: true), "")
+        check("gate-blocks-empty-coconut", !store.phraseContinuesContext(context: "", phrase: "coconut oil", trustLead: false), "")
+
+        for mash in ["smmmmmm", "wwmmmmmm", "ikkkkkk"] {
+            store.recordWord(mash, previousWord: "the")
+            store.recordSentence("hello \(mash) there")
+        }
+        store.flush()
+        let mashShown = ["smmmmmm", "wwmmmmmm", "ikkkkkk"].filter { store.isShowablePill($0, typedPrefix: $0) || store.userVocabHas($0) }
+        check("mash-not-suggested", mashShown.isEmpty, "shown \(mashShown)")
+        let lit = store.withLiteralAndPossessives(["some", "same"], prefix: "smmmmmm")
+        check("mash-not-literal-slot", !lit.contains(where: { $0.lowercased() == "smmmmmm" }), "\(lit)")
+        let goo = store.withLiteralAndPossessives(["good"], prefix: "goo")
+        check("literal-fragment-kept", goo.first?.lowercased() == "goo", "\(goo)")
+
+        let qui = store.guessWords(prefix: "qui", previousWord: "it", atStart: false, have: ["quite", "quiet", "quick"], count: 3)
+        check("word-row-order-kept", qui.prefix(3).map { $0.lowercased() } == ["quite", "quiet", "quick"], "\(qui)")
+
+        let plan = CandidateAcceptance.plan(selected: "good enough", sentence: "aren't goo", wordPrefix: "goo", nextIsSpace: false)
+        check("accept-one-space", plan.insert == "d enough " && plan.replaceUTF16 == 0, "insert [\(plan.insert)]")
+    }
+}

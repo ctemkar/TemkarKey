@@ -3,6 +3,11 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.13
+- Phrase row (iPhone and Mac): a phrase has to continue the words already typed. A remembered phrase that only shares its first word no longer leads ("good morning" after "aren't", "my other girlfriend" after "on m", "of course" after "video", "coconut oil" on an empty field). The continuation uses the preceding words (his own sentences when those same words match, otherwise a normal English continuation such as "aren't good" → "enough").
+- On-device model: asked while a word is partly typed as well as after a space. A model line is shown only when it continues the typed words, behind the rule phrases that do the same. A line that starts over is dropped. Nothing is sent to a cloud model.
+- Held-key mash ("smmmmmm") is not offered and is not learned. The word row is otherwise unchanged. iPhone still shows the literal typed word; Mac still does not.
+
 ## 1.12 (stamp 202612181236)
 - Mac: the suggestion bar shows only real completed words and phrases, with no literal typed text in the first slot (like v1.6). iPhone and Android keep the literal typed first slot.
 - Junk filter: hides learned misspellings and fragments that slipped through before ("havent", "Yesm", "is stil", recalled fragments like "th going") and shows stray mid-word capitals ("readY") in normal case. Words with apostrophes ("that's") are no longer mistaken for missing-apostrophe spellings.
