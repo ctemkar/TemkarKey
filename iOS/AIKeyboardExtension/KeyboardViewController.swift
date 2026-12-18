@@ -59,6 +59,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private let candidateScrollView = UIScrollView()
     private var candidateButtons: [UIButton] = []
+    private var expandedWordMore = false
+    private var allWordCandidates: [String] = []
     private let phraseScrollView = UIScrollView()
     private var phrasePillButtons: [UIButton] = []
     private let phraseStack = UIStackView()
@@ -173,6 +175,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     /// Learning is off in password / secure fields (nothing typed there is stored).
     private var learningOK: Bool { textDocumentProxy.isSecureTextEntry != true && !isSearchField }
+    private func refreshSecureLLMFlag() { RemoteLLM.inSecureField = textDocumentProxy.isSecureTextEntry == true }
     /// A search box (home-screen / app search, address bar): suggestions are app names and past searches, learned separately.
     private var isSearchField: Bool {
         let k = textDocumentProxy.keyboardType, r = textDocumentProxy.returnKeyType
@@ -349,6 +352,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
+        refreshSecureLLMFlag()
         super.textDidChange(textInput)
         if (textDocumentProxy.documentContextBeforeInput ?? "").isEmpty { shadowBefore = nil }
         let currentBefore = ctxBefore()
@@ -420,6 +424,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         let pasteIcon = UIImage(systemName: "doc.on.clipboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))?.withRenderingMode(.alwaysTemplate)
         pasteContextButton.setImage(pasteIcon, for: .normal)
+        // UI tests + VoiceOver: image-only buttons have no label/id unless set (broke reply-clipboard).
+        pasteContextButton.accessibilityIdentifier = "paste-context"
+        pasteContextButton.accessibilityLabel = "paste"
         let hasPastedContext = ((try? String(contentsOf: Self.localContextURL(), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         pasteContextButton.tintColor = hasPastedContext ? .systemBlue : .label
         pasteContextButton.backgroundColor = UIColor { trait in
@@ -821,6 +828,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
         }
         proxyDelete()
+        updateAutoShift()   // empty field after deletes must re-enable auto-cap (Yest / sentence start)
         schedulePredictions()
     }
 
@@ -873,6 +881,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             proxyInsert("\n")
             updateAutoShift()
             clearCandidates()
+            // v1.11: refill the bar (starters / reply phrases) instead of leaving it empty after return.
+            schedulePredictions()
         default:
             lastCommittedWord = nil
             lastSwipedWord = nil
@@ -882,7 +892,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 schedulePredictions()
                 return
             }
-            let out = (keyboardMode == .letters && isShifted && key.count == 1) ? key.uppercased() : key
+            var out = (keyboardMode == .letters && isShifted && key.count == 1) ? key.uppercased() : key
+            // Product rule: auto-capitalize at field start / after .?! even if the shift key UI lagged (isShifted false).
+            if keyboardMode == .letters, key.count == 1, key.first?.isLetter == true, out == key,
+               Self.capitalizeNext(before: ctxBefore(), type: effectiveAutocapType) {
+                out = key.uppercased()
+            }
             var punctuationCorrection: (original: String, corrected: String)?
             if out.count == 1, "?!.,:;".contains(out) {
                 punctuationCorrection = applyAutocorrectIfNeeded()
@@ -1023,7 +1038,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             func matchCase(_ word: String) -> String {
                 let lower = word.lowercased()
                 // A word he typed before keeps his exact casing (Nirun, WhatsApp, +84900, emails).
-                if let own = store.userDisplay(lower) {
+                if let own = store.casedDisplay(lower) {
                     if own == own.lowercased(), keepCapital, let f = own.first { return f.uppercased() + own.dropFirst() }
                     return own
                 }
@@ -1154,7 +1169,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 }
             }
             if uniqueWords.isEmpty { uniqueWords = ["the", "a", "to"] }
-            uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix)
+            uniqueWords = store.refineWordRow(uniqueWords, prefix: prefix, sentence: sentence)   // 1.8: same word-row cleanup as the Mac
+            uniqueWords = store.withLiteralAndPossessives(uniqueWords, prefix: prefix)
+            uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix)   // 1.10: after literal/'s so quite stays first completion
             // Empty field: lead with starters (I / Hi / Thanks ...), not words learned mid-sentence.
             if trimmedNow.isEmpty {
                 var seenS = Set<String>()
@@ -1204,6 +1221,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 uniqueWords = al.words
                 uniquePhrases = Array(al.phrases.prefix(3))
             }
+            // Literal + 's must survive alignPhrases (otherwise Yesterday's disappears).
+            uniqueWords = store.withLiteralAndPossessives(uniqueWords, prefix: prefix)
+            if !prefix.isEmpty { uniqueWords = store.moreCompletions(uniqueWords, prefix: prefix) }
+            if !prefix.isEmpty { uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix) }
             // 1.7: answer the other person's latest message (copied / share-extension context). The extension can't read the chat UI.
             if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: sqliteResults.6, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
                 let replies = store.replySuggestions(to: incoming)
@@ -1264,7 +1285,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                                 }
                             }
                             var seenPhrases = Set<String>()
-                            let mergedPhrases = (uniquePhrases + gatedPhrases).filter { seenPhrases.insert($0.lowercased()).inserted }
+                            // v1.11: on iPhone the model phrases were appended AFTER the history phrases and then cut
+                            // to 3, so whenever history already filled the row the on-device model never showed.
+                            // Lead with the model phrase like the Mac does (2 model replies on an empty field).
+                            let leadCount = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 2 : 1
+                            let lead = Array(gatedPhrases.prefix(leadCount))
+                            let mergedPhrases = (lead + uniquePhrases + gatedPhrases.dropFirst(leadCount)).filter { seenPhrases.insert($0.lowercased()).inserted }
                             self.updateCandidateBar(words: Array(updatedWords.prefix(12)), phrases: Array(mergedPhrases.prefix(3)))
                         }
                     }
@@ -1298,15 +1324,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let cleanSentence = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         let instructions: String
         let prompt: String
+        let style = "Style: short, direct, plain English, no emoji. Proper brand casing (iPhone, WhatsApp, YouTube, GitHub, PayPal, TemkarKey)."
+        let low = cleanSentence.lowercased()
+        let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("that's what") || low.hasPrefix("thats what")
         if cleanSentence.isEmpty {
-            instructions = "You are a fast mobile keyboard autocomplete assistant. Suggest 3 short, natural next replies (max 10 words each). Output ONLY 3 lines, one reply per line, no numbering, no quotes."
-            prompt = "Context:\n\(conversationContext)\n\nSuggest 3 short replies:"
+            instructions = "You write chat replies the user might send. " + style + " Output ONLY 3 reply lines, no numbering or quotes."
+            prompt = "Context:\n\(conversationContext)\n\nWrite 3 different short replies:"
+        } else if isConfirm {
+            instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (1-6), one per line, do not repeat typed text."
+            prompt = "Text so far: \(cleanSentence)\nContinue:"
         } else if hasTrailingSpace {
-            instructions = "You are a text autocomplete engine. Finish the user's unfinished sentence with 3 natural everyday continuations (1 to 5 words each). Output ONLY the remaining words that come next, one option per line, no numbering, no quotes, do not repeat the user's text, and never reply as an AI assistant."
-            prompt = "Context:\n\(conversationContext)\n\nFinish this unfinished sentence: \(cleanSentence) "
+            instructions = "Finish the unfinished chat message. " + style + " Output ONLY remaining words (1-5), one per line, no numbering/quotes, do not repeat typed text."
+            prompt = "Context:\n\(conversationContext)\n\nText so far: \(cleanSentence) \nContinue:"
         } else {
-            instructions = "You are a text autocomplete engine. Complete the user's unfinished sentence with 3 natural everyday phrases (2 to 6 words each) starting from their last word '\(prefix)'. Output ONLY the completion starting from '\(prefix)', one option per line, no numbering, no quotes, and never reply as an AI assistant."
-            prompt = "Context:\n\(conversationContext)\n\nFinish this unfinished sentence: \(cleanSentence)"
+            instructions = "Complete the unfinished word/phrase starting from '\(prefix)'. " + style + " Output ONLY completions starting from '\(prefix)', one per line."
+            prompt = "Context:\n\(conversationContext)\n\nText so far: \(cleanSentence)"
         }
         do {
             let session = LanguageModelSession(instructions: instructions)
@@ -1341,15 +1373,63 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     #endif
 
-    private func updateCandidateBar(words: [String], phrases phrasesIn: [String]) {
+    private func updateCandidateBar(words wordsIn: [String], phrases phrasesIn: [String]) {
+        refreshSecureLLMFlag()
+        let typedPrefix: String = {
+            let before = (textDocumentProxy.documentContextBeforeInput ?? "")
+            if before.hasSuffix(" ") || before.isEmpty { return "" }
+            return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
+        }()
+        var words = typedPrefix.isEmpty ? wordsIn : sharedStore.withLiteralAndPossessives(wordsIn, prefix: typedPrefix)
+        if !typedPrefix.isEmpty { words = sharedStore.moreCompletions(words, prefix: typedPrefix) }
+        if !typedPrefix.isEmpty { words = sharedStore.preferCommonPrefixOrder(words, prefix: typedPrefix) }
         var phrases = phrasesIn
+        // 1.10: "Yes, correct," -> "that's what I meant" even without a copied message.
+        if typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true {
+            let conf = PersonalHistoryStore.confirmationContinuations(sentence: readContext().currentSentence + " ")
+            if !conf.isEmpty { var sc = Set<String>(); phrases = Array((conf + phrases).filter { sc.insert($0.lowercased()).inserted }.prefix(3)) }
+        }
+        // 1.10: optional HTTP LLM endpoint (TemkarKeyLLMEndpoint). Instant local bar first; late answer only if still current.
+        // Apple FoundationModels is already queried above; this is for a local/server OpenAI-compatible endpoint.
+        if typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true, RemoteLLM.shared.isEnabled {
+            let sent = readContext().currentSentence
+            let snapshot = lastSentenceContext
+            let ctxURL = Self.localContextURL()
+            var incoming: String? = nil
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: ctxURL.path),
+               let mod = attrs[.modificationDate] as? Date, Date().timeIntervalSince(mod) < 300 {
+                incoming = (try? String(contentsOf: ctxURL, encoding: .utf8))
+            }
+            let basePhrases = phrases
+            let baseWords = words
+            RemoteLLM.shared.suggest(sentence: sent, incoming: incoming) { [weak self] llm in
+                guard let self, !llm.isEmpty else { return }
+                DispatchQueue.main.async {
+                    guard self.lastSentenceContext == snapshot else { return }
+                    var sc = Set<String>()
+                    let ph = Array((Array(llm.prefix(1)) + basePhrases).filter { sc.insert($0.lowercased()).inserted }.prefix(3))
+                    self.updateCandidateBar(words: baseWords, phrases: ph)
+                }
+            }
+        }
         // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
         let beforeText = (ctxBefore()).trimmingCharacters(in: .whitespacesAndNewlines)
         if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
             if phrases.count >= 3 { phrases = Array(phrases.prefix(2)) }  // keep a slot for the version pill
             phrases.append("ⓘ TemkarKey v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
         }
-        currentCandidates = words
+        if allWordCandidates != words { expandedWordMore = false }
+        allWordCandidates = words
+        // 1.8: literal + 3 completions stay visible before the chevron.
+        let typedNowForCollapse: String = {
+            let before = (textDocumentProxy.documentContextBeforeInput ?? "")
+            if before.hasSuffix(" ") || before.isEmpty { return "" }
+            return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
+        }()
+        let hasLit = !typedNowForCollapse.isEmpty && words.first == typedNowForCollapse
+        let collapseN = hasLit ? 4 : 3
+        let collapsed = (!expandedWordMore && words.count > collapseN) ? Array(words.prefix(collapseN)) : words
+        currentCandidates = collapsed
         currentPhrases = phrases
         candidateButtons.forEach { $0.removeFromSuperview() }
         candidateButtons.removeAll()
@@ -1360,16 +1440,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         phraseScrollView.setContentOffset(.zero, animated: false)
 
         let wordFont = UIFont.systemFont(ofSize: 14.0, weight: .medium)
-        for (idx, item) in words.enumerated() {
+        let typedNow: String = {
+            let before = (textDocumentProxy.documentContextBeforeInput ?? "")
+            if before.hasSuffix(" ") || before.isEmpty { return "" }
+            return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
+        }()
+        for (idx, item) in collapsed.enumerated() {
             let btn = UIButton(type: .custom)
-            btn.backgroundColor = UIColor { trait in
-                trait.userInterfaceStyle == .dark ? UIColor(white: 0.28, alpha: 1) : .white
-            }
+            let isLit = !typedNow.isEmpty && item == typedNow
+            btn.backgroundColor = isLit
+                ? UIColor.systemBlue.withAlphaComponent(0.35)
+                : UIColor { trait in trait.userInterfaceStyle == .dark ? UIColor(white: 0.28, alpha: 1) : .white }
             btn.layer.cornerRadius = 7
             btn.clipsToBounds = true
             btn.tag = idx
             btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
             btn.accessibilityLabel = item  // VoiceOver (and UI tests) read the suggestion
+            btn.accessibilityIdentifier = isLit ? "literal-typed" : "word-\(idx)"
 
             let label = UILabel()
             label.text = item
@@ -1385,6 +1472,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             candidateScrollView.addSubview(btn)
             candidateButtons.append(btn)
+        }
+        if words.count > collapseN {
+            let chev = UIButton(type: .system)
+            chev.setTitle(expandedWordMore ? "⌃" : "⌄", for: .normal)
+            chev.accessibilityLabel = expandedWordMore ? "collapse-words" : "expand-words"
+            chev.accessibilityIdentifier = "word-chevron"
+            chev.tag = 9001
+            chev.addTarget(self, action: #selector(wordChevronTapped), for: .touchUpInside)
+            candidateScrollView.addSubview(chev)
+            candidateButtons.append(chev)
         }
         layoutCandidateButtons()
 
@@ -1563,6 +1660,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         insertCandidate(phrase)
     }
 
+    @objc private func wordChevronTapped() {
+        expandedWordMore.toggle()
+        updateCandidateBar(words: allWordCandidates, phrases: currentPhrases)
+    }
+
     @objc private func candidateTapped(_ sender: UIButton) {
         guard sender.tag < currentCandidates.count else { return }
         insertCandidate(currentCandidates[sender.tag])
@@ -1712,7 +1814,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         } else {
             let words = lastSentenceContext.split(separator: " ").map(String.init)
             let prev = words.count >= 2 ? words[words.count - 2] : ""
-            sharedStore.recordWord(selected, previousWord: prev)
+            // 1.8: accepting the literal typed fragment does not learn it.
+            let typedFrag: String = {
+                let before = textDocumentProxy.documentContextBeforeInput ?? ""
+                if before.isEmpty || before.hasSuffix(" ") { return "" }
+                return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
+            }()
+            if selected != typedFrag || sharedStore.isPresentableWord(selected) {
+                sharedStore.recordWord(selected, previousWord: prev)
+            }
+
         }
         updateAutoShift()
         schedulePredictions()
@@ -1743,6 +1854,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     /// Whether the next typed letter should be a capital, from the text before the cursor and the field's setting.
+    /// 1.9: many host apps report autocapitalizationType = .none (or nil) for ordinary message/notes fields, which
+    /// left the iPhone typing lowercase at sentence starts. Treat .none/nil as .sentences unless the field is a URL,
+    /// email, web search, or secure field, where capitals would be wrong.
+    private var effectiveAutocapType: UITextAutocapitalizationType {
+        Self.effectiveAutocap(type: textDocumentProxy.autocapitalizationType, keyboardType: textDocumentProxy.keyboardType,
+                              secure: textDocumentProxy.isSecureTextEntry == true)
+    }
+    static func effectiveAutocap(type: UITextAutocapitalizationType?, keyboardType: UIKeyboardType?, secure: Bool) -> UITextAutocapitalizationType {
+        if secure { return .none }
+        if let k = keyboardType, [.URL, .emailAddress, .webSearch, .twitter].contains(k) { return type == .none || type == nil ? .none : type! }
+        guard let t = type, t != .none else { return .sentences }
+        return t
+    }
+
     static func capitalizeNext(before raw: String, type: UITextAutocapitalizationType) -> Bool {
         switch type {
         case .none:
@@ -1767,27 +1892,27 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func shouldAutoCapitalize() -> Bool {
         if capsLock { return true }
-        return Self.capitalizeNext(before: ctxBefore(), type: textDocumentProxy.autocapitalizationType ?? .sentences)
+        return Self.capitalizeNext(before: ctxBefore(), type: effectiveAutocapType)
     }
 
     private func updateAutoShift() {
-        guard !isBackspaceHeld else { return }
-        if capsLock { if !isShifted { isShifted = true; rebuildKeyRows() }; return }
+        if capsLock { if !isShifted { isShifted = true; if !isBackspaceHeld { rebuildKeyRows() } }; return }
         let next = shouldAutoCapitalize()
         if next != isShifted {
             isShifted = next
-            rebuildKeyRows()
+            // While backspace is held, skip rebuild (keys flash); still keep isShifted correct for the next letter.
+            if !isBackspaceHeld { rebuildKeyRows() }
         }
     }
 
     /// A phrase or word inserted at a sentence start gets a capital first letter, unless the first word keeps a learned
     /// casing of its own ("iPhone", "eBay", "WhatsApp").
     private func sentenceCased(_ text: String, before: String) -> String {
-        guard Self.capitalizeNext(before: before, type: textDocumentProxy.autocapitalizationType ?? .sentences),
+        guard Self.capitalizeNext(before: before, type: effectiveAutocapType),
               let first = text.first, first.isLowercase else { return text }
         let firstWord = text.split(separator: " ").first.map(String.init) ?? text
         let bare = firstWord.trimmingCharacters(in: .punctuationCharacters)
-        if let own = sharedStore.userDisplay(bare.lowercased()), own.dropFirst().contains(where: { $0.isUppercase }), own.first?.isLowercase == true { return text }
+        if let own = sharedStore.casedDisplay(bare.lowercased()), own.dropFirst().contains(where: { $0.isUppercase }), own.first?.isLowercase == true { return text }
         if bare.dropFirst().contains(where: { $0.isUppercase }) { return text }
         return first.uppercased() + text.dropFirst()
     }
@@ -1831,12 +1956,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let head = before.dropLast(word.count)
         if let prevChar = head.last, !(prevChar.isWhitespace || "\"(“".contains(prevChar)) { dbg("D"); return nil }
         if word.count > 1 && word == word.uppercased() { dbg("E"); return nil }
-        if word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        let brand = sharedStore.brandFix(for: word)   // 1.10: brand before mid-caps bail
+        if brand == nil && word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
         let trimmedHead = head.trimmingCharacters(in: .whitespaces)
         let atSentenceStart = trimmedHead.isEmpty || ".!?\n".contains(trimmedHead.last!)
-        if word.first?.isUppercase == true && !atSentenceStart { dbg("F"); return nil }
-        guard let fix = sharedStore.autocorrection(for: word), fix.lowercased() != word.lowercased() else { dbg("G"); return nil }
-        if !sharedStore.isOverrideCorrection(word) {
+        if brand == nil && word.first?.isUppercase == true && !atSentenceStart { dbg("F"); return nil }
+        guard let fix = brand ?? sharedStore.autocorrection(for: word), brand != nil || fix.lowercased() != word.lowercased() else { dbg("G"); return nil }
+        if brand == nil && !sharedStore.isOverrideCorrection(word) {
             // System dictionary veto: never "fix" a word iOS itself considers correctly spelled.
             let checker = UITextChecker()
             let range = checker.rangeOfMisspelledWord(in: word, range: NSRange(location: 0, length: word.utf16.count),
@@ -1852,7 +1978,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         dbg("OK")
         var replacement = fix
-        if word.first?.isUppercase == true, let first = replacement.first {
+        if brand == nil, word.first?.isUppercase == true, let first = replacement.first {
             replacement = first.uppercased() + replacement.dropFirst()
         }
         for _ in 0..<word.count { proxyDelete() }

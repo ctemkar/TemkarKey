@@ -14,6 +14,8 @@ final class WindowContextReader: @unchecked Sendable {
     /// Returns a compact, cached summary of the active app, window title, and (if Accessibility
     /// permission is granted) nearby visible text in the focused window.
     func currentWindowContext() -> String {
+        // Offline replay (HPDB set) must not walk Accessibility: a busy frontmost app can hang past the 4s predict timeout.
+        if ProcessInfo.processInfo.environment["HPDB"] != nil { return "" }
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
         if now - lastFetchTime < 1.5, !cachedContext.isEmpty {

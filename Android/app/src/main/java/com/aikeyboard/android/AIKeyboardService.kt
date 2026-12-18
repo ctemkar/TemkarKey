@@ -62,6 +62,8 @@ class AIKeyboardService : InputMethodService() {
     private var pasteButton: TextView? = null
 
     private var currentCandidates: List<String> = emptyList()
+    private var allWordCandidates: List<String> = emptyList()
+    private var expandedWordMore = false
     private var currentPhrases: List<String> = emptyList()
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
@@ -200,6 +202,10 @@ class AIKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // seedEmptyOpeners: blank field must never show an empty bar
+        if ((currentInputConnection?.getTextBeforeCursor(8, 0)?.toString() ?: "").isEmpty()) {
+            updateCandidateBar(listOf("I", "The", "You", "It", "We", "Can"), emptyList())
+        }
         AppSuggester.refresh(applicationContext)
         val latest = loadKeyboardSize()
         if (latest != keyboardSize) {
@@ -237,10 +243,16 @@ class AIKeyboardService : InputMethodService() {
                 consumedHwKey = keyCode
                 return true
             }
-            if (keyCode == KeyEvent.KEYCODE_DEL && lastAutocorrection != null) {
-                performBackspace()
+            if (keyCode == KeyEvent.KEYCODE_DEL) {
+                if (lastAutocorrection != null) {
+                    performBackspace()
+                    consumedHwKey = keyCode
+                    return true
+                }
+                // adb / hardware DEL deletes via the framework; still refresh so a blank field never leaves an empty bar
                 consumedHwKey = keyCode
-                return true
+                mainHandler.post { schedulePredictions() }
+                return false
             }
             val ch = event.unicodeChar.toChar()
             if (event.unicodeChar != 0 && ch in ",.!?;:") {
@@ -531,6 +543,7 @@ class AIKeyboardService : InputMethodService() {
      */
     private fun applyAutocorrectIfNeeded(ic: InputConnection): Pair<String, String>? {
         if (isSearchField()) return null   // never autocorrect app names / searches
+        ic.finishComposingText()
         val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         if (before.isEmpty() || !before.last().isLetter()) return null
         var start = before.length
@@ -542,13 +555,15 @@ class AIKeyboardService : InputMethodService() {
             if (!(pc.isWhitespace() || pc == '"' || pc == '(' || pc == '“')) return null
         }
         if (word.length > 1 && word == word.uppercase()) return null
-        if (word.drop(1).any { it.isUpperCase() }) return null
         val head = before.substring(0, start).trimEnd()
         val atSentenceStart = head.isEmpty() || head.last() in ".!?\n"
-        if (word.first().isUpperCase() && !atSentenceStart) return null
-        val fix = store.autocorrection(word) ?: return null
-        if (fix.equals(word, ignoreCase = true)) return null
-        val replacement = if (word.first().isUpperCase()) fix.replaceFirstChar { it.uppercaseChar() } else fix
+        // 1.10: brand first so "Iphone"/"whatsapp" fix before any mid-caps bail.
+        val brand = store.brandFix(word)
+        if (brand == null && word.drop(1).any { it.isUpperCase() }) return null
+        if (brand == null && word.first().isUpperCase() && !atSentenceStart) return null
+        val fix = brand ?: store.autocorrection(word) ?: return null
+        if (brand == null && fix.equals(word, ignoreCase = true)) return null
+        val replacement = if (brand == null && word.first().isUpperCase()) fix.replaceFirstChar { it.uppercaseChar() } else fix
         ic.beginBatchEdit()
         ic.deleteSurroundingText(word.length, 0)
         ic.commitText(replacement, 1)
@@ -605,7 +620,21 @@ class AIKeyboardService : InputMethodService() {
                 rebuildKeyRows()
             }
             "space" -> {
-                val corrected = applyAutocorrectIfNeeded(ic)
+                ic.finishComposingText()
+                var corrected = applyAutocorrectIfNeeded(ic)
+                // 1.10: if brand casing still wrong after the normal AC pass (adb/composing edge cases), force it.
+                if (corrected == null) {
+                    val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+                    if (before.isNotEmpty() && before.last().isLetter()) {
+                        var start = before.length
+                        while (start > 0 && before[start - 1].isLetter()) start--
+                        val word = before.substring(start)
+                        store.brandFix(word)?.let { b ->
+                            ic.beginBatchEdit(); ic.deleteSurroundingText(word.length, 0); ic.commitText(b, 1); ic.endBatchEdit()
+                            corrected = word to b
+                        }
+                    }
+                }
                 commitCurrentWord(isReturn = false)
                 ic.commitText(" ", 1)
                 lastAutocorrection = corrected?.let { Autocorrection(it.first, it.second, " ") }
@@ -681,6 +710,11 @@ class AIKeyboardService : InputMethodService() {
 
     private fun schedulePredictions() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
+        // emptyBarOpeners: blank field must show something immediately (debounce can miss the first empty paint).
+        val beforeNow = currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty()
+        if (beforeNow.isEmpty()) {
+            updateCandidateBar(listOf("I", "The", "You", "It", "We", "Can"), emptyList())
+        }
         if (isSearchField() && !isSecureField()) {
             val q = currentInputConnection?.getTextBeforeCursor(60, 0)?.toString().orEmpty()
             if (q.length <= 40 && !q.contains("\n")) {
@@ -794,7 +828,7 @@ class AIKeyboardService : InputMethodService() {
             val keepCap = prefix.firstOrNull()?.isUpperCase() == true || (prefix.isEmpty() && isShifted)
             fun matchCase(w: String): String {
                 val lower = w.lowercase()
-                store.userDisplay(lower)?.let { own ->
+                store.casedDisplay(lower)?.let { own ->
                     return if (own == own.lowercase() && keepCap) own.replaceFirstChar { it.uppercaseChar() } else own
                 }
                 if (lower == "i" || lower.startsWith("i'")) return "I" + lower.drop(1)
@@ -844,7 +878,7 @@ class AIKeyboardService : InputMethodService() {
                 .ifEmpty { listOf("the", "a", "to") }
             // 1.5: nearby-key slips ("gjr" -> "the").
             val nbWords = if (prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
-            val wordsForNb = store.preferCommonPrefixOrder(uniqueWords, prefix)
+            val wordsForNb = store.withLiteralAndPossessives(store.refineWordRow(store.preferCommonPrefixOrder(uniqueWords, prefix), prefix, ctxSentence), prefix)
             val uniqueWordsNb = if (nbWords.isEmpty()) wordsForNb else run {
                 val uniqueWords = wordsForNb
                 val top = matchCase(nbWords[0]); val lpN = prefix.lowercase()
@@ -911,14 +945,41 @@ class AIKeyboardService : InputMethodService() {
                     }
                 }
             }
-            updateCandidateBar(aligned.first, aligned.second.take(3).ifEmpty { aligned.second })
+            // Literal + 's must survive alignPhrases.
+            val finalWords = store.withLiteralAndPossessives(aligned.first, prefix)
+            var moreWords = if (prefix.isNotEmpty()) store.moreCompletions(finalWords, prefix) else finalWords
+            if (prefix.isNotEmpty()) moreWords = store.preferCommonPrefixOrder(moreWords, prefix)
+            updateCandidateBar(moreWords, aligned.second.take(3).ifEmpty { aligned.second })
         }
         debounceRunnable = runnable
         mainHandler.postDelayed(runnable, 90L)
     }
 
     private fun updateCandidateBar(words: List<String>, phrases: List<String>) {
-        currentCandidates = words
+        var words = words
+        var phrases = phrases
+        val typedPrefix = getCurrentWordPrefix()
+        if (typedPrefix.isNotEmpty()) words = store.withLiteralAndPossessives(words, typedPrefix)
+        if (typedPrefix.isEmpty() && !isSecureField()) {
+            val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString().orEmpty()
+            val sent = before.substringAfterLast('\n').split(Regex("(?<=[.!?])\\s+")).last()
+            val conf = confirmationContinuations(sent)
+            if (conf.isNotEmpty()) { val sc = HashSet<String>(); phrases = (conf + phrases).filter { sc.add(it.lowercase()) }.take(3) }
+        }
+        if (words.isEmpty() && phrases.isEmpty()) {
+            // Never empty bar: show common sentence openers on a blank field.
+            words = listOf("I", "The", "You", "It", "We", "Can")
+        }
+        if (allWordCandidates != words) expandedWordMore = false
+        allWordCandidates = words
+        val typedForCollapse = run {
+            val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString() ?: ""
+            if (before.isEmpty() || before.endsWith(" ")) "" else before.split(" ").last()
+        }
+        val hasLit = typedForCollapse.isNotEmpty() && words.firstOrNull() == typedForCollapse
+        val collapseN = if (hasLit) 4 else 3
+        val shown = if (!expandedWordMore && words.size > collapseN) words.take(collapseN) else words
+        currentCandidates = shown
         currentPhrases = phrases
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             // Debug builds only: lets tests read the suggestion bar from logcat.
@@ -936,9 +997,15 @@ class AIKeyboardService : InputMethodService() {
         val cRow = candidateRow ?: return
         cRow.removeAllViews()
         cScroll?.scrollTo(0, 0)
-        for ((idx, word) in words.withIndex()) {
+        val typedNow = run {
+            val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString() ?: ""
+            if (before.isEmpty() || before.endsWith(" ")) "" else before.split(" ").last()
+        }
+        for ((idx, word) in shown.withIndex()) {
+            val isLit = typedNow.isNotEmpty() && word == typedNow
             val btn = TextView(this).apply {
                 text = word
+                contentDescription = if (isLit) "literal-typed" else "word-$idx"
                 setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -947,18 +1014,43 @@ class AIKeyboardService : InputMethodService() {
                 minWidth = dp(64)
                 setPadding(dp(14), 0, dp(14), 0)
                 background = GradientDrawable().apply {
-                    setColor(if (isDark) Color.parseColor("#3A3A3C") else Color.WHITE)
+                    setColor(when {
+                        isLit -> Color.parseColor(if (isDark) "#2A5AA8" else "#B7D4FF")
+                        isDark -> Color.parseColor("#3A3A3C")
+                        else -> Color.WHITE
+                    })
                     cornerRadius = dp(6).toFloat()
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.MATCH_PARENT
                 ).apply {
-                    if (idx < words.lastIndex) marginEnd = dp(6)
+                    if (idx < shown.lastIndex || words.size > collapseN) marginEnd = dp(6)
                 }
                 setOnClickListener { insertCandidate(word) }
             }
             cRow.addView(btn)
+        }
+        if (words.size > collapseN) {
+            val chev = TextView(this).apply {
+                text = if (expandedWordMore) "⌃" else "⌄"
+                contentDescription = "word-chevron"
+                setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                gravity = Gravity.CENTER
+                minWidth = dp(40)
+                setPadding(dp(10), 0, dp(10), 0)
+                background = GradientDrawable().apply {
+                    setColor(if (isDark) Color.parseColor("#3A3A3C") else Color.WHITE)
+                    cornerRadius = dp(6).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
+                setOnClickListener {
+                    expandedWordMore = !expandedWordMore
+                    updateCandidateBar(allWordCandidates, currentPhrases)
+                }
+            }
+            cRow.addView(chev)
         }
 
         val pScroll = phraseScrollView ?: return
@@ -1008,6 +1100,12 @@ class AIKeyboardService : InputMethodService() {
     /** His own remembered sentence currently shown first (Tab may take it); null otherwise. */
     private var currentRecalled: String? = null
 
+    private fun getCurrentWordPrefix(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString() ?: return ""
+        if (before.isEmpty() || before.endsWith(" ")) return ""
+        return before.split(" ").last()
+    }
+
     private fun insertCandidate(selected: String) {
         if (selected.startsWith("ⓘ")) return  // info pill (build stamp): inserts nothing
         lastAutocorrection = null
@@ -1052,7 +1150,11 @@ class AIKeyboardService : InputMethodService() {
         } else {
             val words = lastSentenceContext.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
             val prev = words.getOrNull(words.size - 2).orEmpty()
-            store.recordWord(selected, prev)
+            // 1.8: accepting the literal typed fragment does not learn it.
+            val typedFrag = getCurrentWordPrefix()
+            if (selected != typedFrag || store.isPresentableWord(selected)) {
+                store.recordWord(selected, prev)
+            }
         }
         updateAutoShift()
         schedulePredictions()
@@ -1093,7 +1195,7 @@ class AIKeyboardService : InputMethodService() {
     private fun sentenceCased(text: String): String {
         if (!shouldAutoCapitalize() || text.isEmpty() || !text[0].isLowerCase()) return text
         val bare = text.substringBefore(' ').trim { !it.isLetterOrDigit() && it != '\'' }
-        val own = store.userDisplay(bare.lowercase())
+        val own = store.casedDisplay(bare.lowercase())
         if (own != null && own.drop(1).any { it.isUpperCase() } && own[0].isLowerCase()) return text
         if (bare.drop(1).any { it.isUpperCase() }) return text
         return text[0].uppercase() + text.drop(1)

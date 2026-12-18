@@ -147,6 +147,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
             sqlite3_finalize(bStmt)
         }
 
+        // Built-in example sentences (not typed by him): never offered as "his" replies.
+        Self.starterSentenceSet = []
         let starterSentences = [
             "I am heading to the office now.",
             "On my way there soon.",
@@ -164,6 +166,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             "Could you send me the details?",
             "Thank you for the update!"
         ]
+        Self.starterSentenceSet = Set(starterSentences.map { $0.lowercased() })
         let sentSQL = "INSERT OR IGNORE INTO style_sentences (sentence, count, last_used) VALUES (?, 1, ?);"
         var sStmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sentSQL, -1, &sStmt, nil) == SQLITE_OK {
@@ -196,6 +199,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 let rank = TypoCorrector.shared.rank(of: lower)
                 if lower.count == 3 && (rank ?? Int.max) >= 6000 { return }
                 if rank == nil, let longer = TypoCorrector.shared.bestCompletionRank(lower), longer < 5000 { return }
+                // v1.11: a committed token that is a typo/fragment of a common word is not learned either.
+                if isLearnedFragmentOrTypo(lower) { return }
             }
         }
         let cleanWord = (lower == "i" || lower.hasPrefix("i'")) ? ("I" + lower.dropFirst()) : lower
@@ -897,6 +902,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "possible": ["to", "for", "and", "after"],
         "soon": ["as", "after", "enough", "then"],
         "quite": ["a", "well", "good", "sure"],
+        "such": ["a", "as", "an", "good"],
+        "rather": ["than", "not", "be"],
         "quick": ["question", "call", "reply", "look"],
         "than": ["i", "the", "ever", "you"],
         "whatever": ["you", "happens", "is"],
@@ -1906,6 +1913,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 let rank = TypoCorrector.shared.rank(of: lower)
                 if lower.count == 3 && (rank ?? Int.max) >= 6000 { return }
                 if rank == nil, let longer = TypoCorrector.shared.bestCompletionRank(lower), longer < 5000 { return }
+                // v1.11: a committed token that is a typo/fragment of a common word is not learned either.
+                if isLearnedFragmentOrTypo(lower) { return }
             }
         }
         // Sentence-start capital on an ordinary dictionary word is not his casing.
@@ -2006,6 +2015,17 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return false
     }
 
+    /// How often he typed this word after any previous word (ngram table).
+    func typedWordCount(_ lower: String) -> Int {
+        queue.sync {
+            guard let db else { return 0 }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(count),0) FROM ngrams WHERE word = ? COLLATE NOCASE;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+    }
     func userVocabCount(_ lower: String) -> Int {
         queue.sync {
             guard let db else { return 0 }
@@ -2089,6 +2109,71 @@ final class PersonalHistoryStore: @unchecked Sendable {
         guard w.count >= 2, w != l, w == w.uppercased(), w.contains(where: { $0.isLetter }) else { return w }
         if commonEnglishWordSet.contains(l) || (TypoCorrector.shared.rank(of: l) ?? Int.max) < 3000 { return l }
         return w
+    }
+
+    // MARK: - 1.10 brand casing and confirmation continuations
+
+    /// Proper casing for brand / product words ("iphone" -> "iPhone"). His own mixed-case form always wins.
+    nonisolated static let brandCasing: [String: String] = {
+        let forms = ["iPhone", "iPhones", "iPad", "iPads", "iOS", "macOS", "iPadOS", "watchOS", "tvOS", "visionOS", "iCloud", "iMessage",
+                     "iTunes", "iMac", "AirPods", "AirDrop", "AirPlay", "FaceTime", "MacBook", "MacBooks", "WhatsApp", "YouTube",
+                     "GitHub", "GitLab", "LinkedIn", "PayPal", "ChatGPT", "OpenAI", "TemkarKey", "TikTok", "eBay", "JavaScript",
+                     "TypeScript", "PowerPoint", "OneDrive", "SharePoint", "WordPress", "DeepSeek", "TrueMoney", "WeChat",
+                     "PlayStation", "AirBnb", "SoundCloud", "Wi-Fi", "macBook"]
+        var m: [String: String] = [:]
+        for f in forms where f != "macBook" && f != "AirBnb" { m[f.lowercased()] = f }
+        m["wifi"] = "Wi-Fi"; m["ios"] = "iOS"; m["macos"] = "macOS"
+        return m
+    }()
+
+    /// Display form for a single word: his own mixed-case form, else brand casing, else his form (nil if none).
+    func casedDisplay(_ word: String) -> String? {
+        let lower = word.lowercased()
+        let own = userDisplay(lower)
+        if let own, own.dropFirst().contains(where: { $0.isUppercase }), own != own.uppercased() { return own }
+        if let b = Self.brandCasing[lower] { return b }
+        return own
+    }
+
+    /// Autocorrect-on-space casing fix ("iphone" / "Iphone" -> "iPhone"); nil when nothing to change or he typed it his way.
+    func brandFix(for word: String) -> String? {
+        let lower = word.lowercased()
+        guard let b = Self.brandCasing[lower], b != word else { return nil }
+        // His own different mixed-case form ("IPhone", "WHATSAPP" custom) wins; the brand form itself does not block a fix.
+        if let own = userDisplay(lower), own != b, own != lower,
+           own.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        // Mid-word capitals he just typed ("IPhone", "WhatSapp") — leave; sentence-case "Iphone" still fixes.
+        if word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        // Brand casing is not a typo rejection: undoing via Backspace/clear must not block "iphone"->"iPhone".
+        return b
+    }
+
+    /// Natural continuations after a confirmation opening ("Yes, correct," -> "that's what I meant"), without any
+    /// incoming message. Curated English, never learned.
+    nonisolated static func confirmationContinuations(sentence: String) -> [String] {
+        var t = sentence.lowercased().replacingOccurrences(of: "’", with: "'")
+        while t.hasSuffix(" ") { t.removeLast() }
+        guard !t.isEmpty else { return [] }
+        let tail = String(t.suffix(40))
+        let comma = tail.hasSuffix(",")
+        let base = comma ? String(tail.dropLast()) : tail
+        func ends(_ xs: [String]) -> Bool { xs.contains { base == $0 || base.hasSuffix(" " + $0) || base.hasSuffix(". " + $0) } }
+        let toks = base.split(separator: " ").map { $0.trimmingCharacters(in: .punctuationCharacters) }
+        if ends(["that's what", "thats what", "that is what"])
+            || (toks.suffix(2) == ["thats", "what"] || toks.suffix(2) == ["that's", "what"] || toks.suffix(2) == ["that", "what"]) {
+            return ["I meant", "I said", "I was thinking"]
+        }
+        if ends(["yes that's", "yes, that's", "yeah that's", "that's"]) && !comma { return ["right", "what I meant", "correct"] }
+        if ends(["yes, correct", "yes correct", "correct", "yes, exactly", "yes exactly", "exactly", "yes, right", "yes right",
+                 "right", "yes", "yeah", "yep", "true", "got it", "ok", "okay", "sure", "absolutely", "precisely", "indeed"]) {
+            // "right" / "sure" / "ok" alone need the comma so a normal sentence ("turn right") is not hijacked.
+            let needsComma: Set<String> = ["right", "true", "ok", "okay", "sure", "yes", "yeah", "yep", "indeed"]
+            let last = base.split(separator: " ").last.map(String.init) ?? base
+            if needsComma.contains(last) && !comma && !base.contains("yes") { return [] }
+            if !comma && !(base.hasSuffix("correct") || base.hasSuffix("exactly")) { return [] }
+            return ["that's what I meant", "that's right", "thanks"]
+        }
+        return []
     }
 
     func userDisplay(_ word: String) -> String? {
@@ -2386,7 +2471,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
         return score.sorted { $0.value > $1.value }.compactMap { (k, v) in
             let d = disp[k] ?? k
-            let shown = k == "i" ? "I" : (userDisplay(k) ?? d)
+            let shown = k == "i" ? "I" : (casedDisplay(k) ?? d)
             guard isShowablePill(shown, typedPrefix: ""), !shown.contains(where: { $0.isNumber }) else { return nil }
             return (shown, v, strong.contains(k))
         }
@@ -2873,10 +2958,15 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let tokens = t.split(separator: " ").map(String.init)
         if tokens.count == 1 {
             let lw = (Self.cleanToken(t) ?? t).lowercased()
+            // 1.8: the literal typed text is always showable in its own first slot (even a fragment like "Yest").
+            if !typed.isEmpty && lw == typed { return true }
+            // v1.11: outside the literal slot, never show a partial of what he is typing ("sugges" while
+            // typing "suggesti") or a learned fragment/misspelling, even if it slipped into his history.
+            if !typed.isEmpty && lw.count < typed.count && typed.hasPrefix(lw) { return false }
+            if isLearnedFragmentOrTypo(lw) { return false }
             if userVocabHas(lw) { return true }
             if lw.contains(where: { $0.isNumber }) { return false }
             if lw.contains("'") || lw.contains("’") { return true }
-            if !typed.isEmpty && lw == typed { return isPresentableWord(lw) && shouldEchoTypedWord(lw) }
             return isPresentableWord(lw)
         }
         for tok in tokens {
@@ -2887,6 +2977,18 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if !isPresentableWord(lw) { return false }
         }
         return true
+    }
+
+    /// v1.11: a stored word that is not a real word: a typo the corrector fixes, or a half-typed
+    /// fragment that only starts a common word ("sugges", "becau"). Names and his real words are kept.
+    func isLearnedFragmentOrTypo(_ word: String) -> Bool {
+        let lw = word.lowercased()
+        guard lw.count >= 3, lw.allSatisfy({ $0.isLetter }) else { return false }
+        if Self.commonEnglishWordSet.contains(lw) || Self.protectedWords.contains(lw) || TypoCorrector.shared.contains(lw) { return false }
+        if Self.brandCasing[lw] != nil { return false }
+        if typoCorrection(for: lw) != nil { return true }
+        if let longer = TypoCorrector.shared.bestCompletionRank(lw), longer < 5000 { return true }
+        return false
     }
 
     /// A word fit to be shown or built on: not a typo the corrector would fix.
@@ -3780,6 +3882,25 @@ extension PersonalHistoryStore {
         return nil
     }
 
+    /// Short topic of a message: the last noun-ish content word(s), without times ("the deploy failed on
+    /// staging" -> "deploy"). Returns nil when nothing usable, so callers fall back to a generic reply.
+    static func topicPhrase(_ m: String) -> String? {
+        let stop: Set<String> = ["the", "a", "an", "to", "of", "and", "or", "is", "are", "was", "were", "be", "been", "you", "your", "i", "me",
+                                 "my", "we", "it", "its", "this", "that", "for", "on", "in", "at", "by", "with", "can", "could", "would", "will",
+                                 "do", "did", "have", "has", "please", "so", "if", "not", "from", "up", "what", "when", "how", "hey", "hi",
+                                 "again", "tonight", "tomorrow", "today", "later", "now", "time", "going", "gonna", "have", "need", "work",
+                                 "i'll", "will", "just", "also", "still", "very", "really", "some", "any", "all", "after", "before", "lunch",
+                                 "failed", "broken", "done", "finished", "working", "call"]
+        let toks = m.lowercased().replacingOccurrences(of: "’", with: "'").split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+        let content = toks.filter { $0.count >= 3 && !stop.contains($0) && !$0.contains(where: \.isNumber) }
+        let verbs: Set<String> = ["finish", "push", "send", "share", "check", "make", "start", "fix", "test", "review", "update", "upload"]
+        let nouns = content.filter { !verbs.contains($0) }
+        let pool = nouns.isEmpty ? content : nouns
+        // "the login page is broken" -> login; "deploy failed on staging" -> deploy: first content noun.
+        guard let t = pool.first else { return nil }
+        return t.count <= 14 ? t : nil
+    }
+
     private static func flipPronouns(_ s: String) -> String {
         let map: [String: String] = ["me": "you", "my": "your", "mine": "yours", "myself": "yourself", "i": "you", "i'm": "you're",
                                      "you": "me", "your": "my", "yours": "mine", "yourself": "myself", "us": "you", "our": "your"]
@@ -3856,11 +3977,14 @@ extension PersonalHistoryStore {
             let at = time.map { $0.first?.isNumber == true ? " at " + $0 : " " + $0 } ?? ""
             out = [time != nil ? "Yes, \(time!.first?.isNumber == true ? time! : time!) works for me" : "Yes, I'm free",
                    "Can we do a bit later?", "Sorry, I can't" + at]
+        } else if has(["please confirm", "confirm that", "can you confirm", "let me know", "keep me posted", "update me"]) {
+            out = ["Will do", "I'll update you", "Ok"]
         } else if let vp = requestVP() {
             let t = time
-            out = ["Sure, I'll " + vp, "Yes, will do", t != nil ? "Not \(t!.first?.isNumber == true ? "at " + t! : t!), maybe tomorrow?" : "Give me a bit, I'll check"]
+            out = ["Sure, I'll " + vp, "Yes, will do", t != nil ? "Not \(t!.first?.isNumber == true ? "at " + t! : t!), maybe " + (t! == "tomorrow" ? "later?" : "tomorrow?") : "Give me a bit, I'll check"]
         } else if isQ && ["when", "what time"].contains(where: { low.hasPrefix($0) || first == $0 }) {
-            out = ["Probably later today", "Let me check and tell you", "Tomorrow, I think"]
+            let t = Self.topicPhrase(m)
+            out = [t.map { "The " + $0 + " should be later today" } ?? "Probably later today", "Let me check and tell you", "Tomorrow, I think"]
         } else if isQ && first == "where" {
             out = ["At home right now", "Not sure yet, I'll let you know", "I'll send you the location"]
         } else if isQ && (first == "did" || first == "have" || first == "has") {
@@ -3882,10 +4006,56 @@ extension PersonalHistoryStore {
             out = [g + " How are you?", "Hey!", "Hi, what's up?"]
         } else if has(["see you", "bye", "good night", "talk later", "ttyl"]) {
             out = ["See you!", "Bye, take care", "Talk soon"]
+        } else if has(["not working", "doesn't work", "broken", "issue", "problem", "bug", "failing", "failed", "error", "crash"]) && !isQ {
+            let t = Self.topicPhrase(m)
+            out = [t.map { "I'll look into the " + $0 } ?? "I'll look into it", "Can you send a screenshot?", "On it"]
+        } else if has(["i will", "i'll", "going to", "gonna", "planning to", "need to", "have to"]) && !isQ {
+            // Plan / commitment from the other person: short ack, ask for timing, offer help with it.
+            let t = Self.topicPhrase(m)
+            out = ["Ok, let me know when it's done", "How long will it take?", t.map { "Do you need help with the " + $0 + "?" } ?? "Sounds good"]
+        } else if has(["done", "finished", "shipped", "deployed", "uploaded", "merged"]) && !isQ {
+            let t = Self.topicPhrase(m)
+            out = ["Great, thanks", t.map { "I'll check the " + $0 } ?? "I'll check it", "Ok"]
         } else {
             out = ["Sounds good", "Got it, thanks", "Okay, noted"]
         }
+        // Prefer short replies he himself has typed that still fit this message.
+        let owned = ownReplyCandidates(to: low, limit: 2)
+        if !owned.isEmpty {
+            var seen = Set<String>()
+            out = (owned + out).filter { seen.insert($0.lowercased()).inserted }
+        }
         return styleReplies(out).prefix(limit).map { $0 }
+    }
+
+    /// Replies he typed before, used only when they answer THIS message: a short sentence of his that
+    /// shares a content word with the message (or is a natural answer to its intent AND the message is a
+    /// question/request). Generic "Yes, I will" must not be pasted in front of every question, or every
+    /// incoming message gets the same replies.
+    private func ownReplyCandidates(to incomingLower: String, limit: Int) -> [String] {
+        let stop: Set<String> = ["the", "a", "an", "to", "of", "and", "or", "is", "are", "was", "were", "be", "you", "your", "i", "me", "my",
+                                 "we", "it", "this", "that", "for", "on", "in", "at", "by", "with", "can", "could", "would", "will", "do",
+                                 "did", "have", "has", "please", "so", "if", "not", "from", "up", "what", "when", "how", "hey", "hi",
+                                 "got", "get", "thanks", "thank", "okay", "yes", "let", "know", "sure", "good"]
+        func content(_ t: String) -> Set<String> {
+            Set(t.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 && !stop.contains($0) })
+        }
+        let inc = content(incomingLower)
+        guard !inc.isEmpty else { return [] }
+        let mine = recentStyleSnippets(limit: 120)
+        var scored: [(Int, String)] = []
+        for raw in mine {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let n = t.split(separator: " ").count
+            guard n >= 2, n <= 10, !t.hasPrefix("http"), !t.contains("?") else { continue }
+            guard !Self.starterSentenceSet.contains(t.lowercased()) else { continue }   // only sentences he typed
+            let shared = content(t).intersection(inc).count
+            guard shared >= 1 else { continue }
+            scored.append((shared, t))
+        }
+        scored.sort { $0.0 > $1.0 }
+        var seen = Set<String>()
+        return scored.map(\.1).filter { seen.insert($0.lowercased()).inserted }.prefix(limit).map { $0 }
     }
 
     /// His punctuation habits: few "!" in his sentences -> none in the replies.
@@ -3894,7 +4064,13 @@ extension PersonalHistoryStore {
         var out = rs
         if mine.count >= 10 {
             let bangs = mine.filter { $0.hasSuffix("!") }.count
-            if bangs * 10 < mine.count { out = out.map { $0.hasSuffix("!") ? String($0.dropLast()) : $0 } }
+            // Keep deliberate "!!"; only soften a single polite trailing bang.
+            if bangs * 10 < mine.count {
+                out = out.map { r in
+                    if r.hasSuffix("!!") { return r }
+                    return r.hasSuffix("!") ? String(r.dropLast()) : r
+                }
+            }
         }
         var seen = Set<String>()
         return out.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
@@ -3931,7 +4107,9 @@ extension PersonalHistoryStore {
             guard let ia = out.firstIndex(where: { $0.lowercased() == a }),
                   let ib = out.firstIndex(where: { $0.lowercased() == b }) else { continue }
             // His usage decides (more-typed word first); only when he has typed neither does dictionary frequency decide.
-            let ca = userVocabCount(a), cb = userVocabCount(b)
+            // Words he typed once or twice that were accepted suggestions are not his usage yet (same rule as userWordPicks).
+            var ca = userVocabCount(a), cb = userVocabCount(b)
+            if ca < 3 { ca = 0 }; if cb < 3 { cb = 0 }
             var aFirst: Bool? = nil
             if ca != cb { aFirst = ca > cb }
             else if ca == 0 {
@@ -3940,6 +4118,19 @@ extension PersonalHistoryStore {
                 if ra != rb { aFirst = ra < rb }
             }
             if let aFirst, aFirst != (ia < ib) { out.swapAt(ia, ib) }
+        }
+        // 1.10: with no real usage, pin "quite" as the first qui* completion (right after the literal).
+        if lp == "qui" || lp == "quit" || lp.hasPrefix("qui") {
+            var ca = userVocabCount("quite"), cb = userVocabCount("quiet")
+            if ca < 3 { ca = 0 }; if cb < 3 { cb = 0 }
+            if ca == 0 && cb == 0, let iq = out.firstIndex(where: { $0.lowercased() == "quite" }) {
+                let lit = out.first?.lowercased() == lp
+                let dest = lit ? 1 : 0
+                if iq != dest && dest < out.count {
+                    let item = out.remove(at: iq)
+                    out.insert(item, at: min(dest, out.count))
+                }
+            }
         }
         return out
     }
@@ -3959,5 +4150,266 @@ extension PersonalHistoryStore {
         let m = message.lowercased()
         if low == m || m.contains(low) { return nil }
         return t
+    }
+}
+
+
+extension PersonalHistoryStore {
+    /// 1.8: word-row cleanup. No URL/handle fragments; a long word he already wrote in this sentence goes behind
+    /// the rest.
+    /// Usual sentence-first words, most likely first (generic English openers).
+    /// 1.8: while typing a word, lead with the exact typed letters (his casing), then completions; add noun "'s" forms.
+    static let possessiveNouns: Set<String> = ["yesterday","today","tomorrow","tonight","week","month","year","weekend","morning","evening","night","everyone","everybody","someone","somebody","nobody","anyone","anybody","mom","dad","mother","father","brother","sister","friend","wife","husband","company","team","client","customer","agent","owner","people","children","world","country","city","government","family","doctor","teacher","manager"]
+    func withLiteralAndPossessives(_ words: [String], prefix: String) -> [String] {
+        let raw = prefix
+        guard !raw.isEmpty, raw.rangeOfCharacter(from: .whitespaces) == nil else { return words }
+        var out: [String] = []
+        var seen = Set<String>()
+        func add(_ w: String) {
+            let k = w.lowercased().replacingOccurrences(of: "’", with: "'")
+            guard seen.insert(k).inserted else { return }
+            out.append(w)
+        }
+        add(raw)   // literal first, even if a fragment
+        // 1.10: brand casing right after the literal ("iphone" -> iPhone), never replacing what he typed.
+        if let b = casedDisplay(raw), b != raw, b.lowercased() == raw.lowercased() { out.append(b) }
+        let cap = raw.first?.isUppercase == true
+        func cased(_ w: String) -> String {
+            if let b = Self.brandCasing[w.lowercased()], userDisplay(w.lowercased())?.dropFirst().contains(where: { $0.isUppercase }) != true { return b }
+            guard cap, let f = w.first else { return w }
+            if w.lowercased() == raw.lowercased() { return raw }
+            return String(f).uppercased() + w.dropFirst()
+        }
+        for w in words {
+            let lw = w.lowercased()
+            if lw == raw.lowercased() { continue }
+            let cw = cased(w)
+            add(cw)
+            // Possessive "'s" only for capitalized noun-like completions (Yest -> Yesterday's), not every verb.
+            if cap, Self.possessiveNouns.contains(lw), cw.count >= 4, !lw.hasSuffix("s"), !lw.contains("'"), !lw.contains("’") {
+                let poss = cw + "'s"
+                if poss.lowercased().hasPrefix(raw.lowercased()) || lw.hasPrefix(raw.lowercased()) {
+                    add(poss)
+                }
+            }
+        }
+        // Also pull matching nouns from the curated list (prefix "Yest" -> Yesterday / Yesterday's)
+        // even when the completion list ordered "Year" ahead and align dropped the 's form.
+        if cap {
+            let lp = raw.lowercased()
+            for noun in Self.possessiveNouns where noun.hasPrefix(lp) && noun.count > lp.count && !noun.hasSuffix("s") {
+                let cw = cased(noun)
+                add(cw)
+                add(cw + "'s")
+            }
+        }
+        return out
+    }
+
+    /// 1.9: keep enough real completions (prefix matches) so the chevron can reveal more options.
+    func moreCompletions(_ words: [String], prefix: String, minTotal: Int = 7) -> [String] {
+        let lp = prefix.lowercased()
+        guard lp.count >= 2, prefix.rangeOfCharacter(from: .whitespaces) == nil, words.count < minTotal else { return words }
+        var out = words
+        var seen = Set(words.map { $0.lowercased().replacingOccurrences(of: "’", with: "'") })
+        let cap = prefix.first?.isUppercase == true
+        func addCased(_ w: String) {
+            let lw = w.lowercased()
+            guard seen.insert(lw).inserted, isShowablePill(w, typedPrefix: prefix),
+                  !TypoCorrector.vulgarWords.contains(lw) else { return }
+            out.append(cap ? String(lw.prefix(1)).uppercased() + lw.dropFirst() : lw)
+        }
+        for w in (TypoCorrector.shared.topCompletions(lp, limit: 16) + prefixMatches(prefix: lp, previousWord: "", limit: 14, includeUncensoredFallback: false, contextBefore: "")) {
+            let lw = w.lowercased()
+            guard lw.hasPrefix(lp), lw != lp else { continue }
+            addCased(w)
+            if out.count >= minTotal { return out }
+        }
+        // Rare stems ("Yest"): few exact dictionary hits. Pad with near-prefix completions
+        // (drop last letter) and nearby-key typo guesses so the chevron can open.
+        if out.count < minTotal, lp.count >= 3 {
+            let shorter = String(lp.dropLast())
+            for w in TypoCorrector.shared.topCompletions(shorter, limit: 16) {
+                let lw = w.lowercased()
+                let share = zip(lw, lp).prefix(while: { $0.0 == $0.1 }).count
+                guard share >= min(3, lp.count - 1), lw != lp else { continue }
+                addCased(w)
+                if out.count >= minTotal { return out }
+            }
+            // Nearby-key guesses must still share the opening letters (Yest -> Yes/Yet, not Text).
+            let stem2 = String(lp.prefix(2))
+            for w in neighborTypoMatches(typed: prefix, previousWord: "", limit: 8) {
+                guard w.lowercased().hasPrefix(stem2) else { continue }
+                addCased(w)
+                if out.count >= minTotal { return out }
+            }
+        }
+        return out
+    }
+
+    nonisolated(unsafe) static var starterSentenceSet: Set<String> = []   // written once at DB open
+
+    static let sentenceOpeners = ["I", "The", "It", "This", "That", "We", "You", "They", "There", "What", "When", "How", "Why", "Where", "Can", "Could", "Would", "Will", "Do", "Did", "Is", "Are", "Was", "If", "In", "On", "At", "As", "After", "Also", "And", "But", "By", "So", "For", "From", "Just", "Let", "Maybe", "My", "No", "Not", "Now", "Ok", "Please", "Sorry", "Thanks", "Then", "Yes", "Hi", "Hello", "Hey", "Because", "Before", "Since", "Well", "Sure", "All", "Any", "Anyway", "Actually", "Again", "Instead", "Based", "Besides", "Basically"]
+    func refineWordRow(_ words: [String], prefix: String, sentence: String) -> [String] {
+        let lp = prefix.lowercased()
+        func junk(_ w: String) -> Bool {
+            w.contains("/") || w.contains("://") || w.contains("@") || w.lowercased().contains(".com") || w.contains("_")
+        }
+        var out = words.filter { !junk($0) || $0.lowercased() == lp }
+        if out.isEmpty { return words }
+        guard !lp.isEmpty else { return out }
+        let before = sentence.lowercased().dropLast(lp.count).split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+        let used = Set(before.filter { $0.count >= 5 })
+        if !used.isEmpty {
+            let fresh = out.filter { !used.contains($0.lowercased()) }
+            let again = out.filter { used.contains($0.lowercased()) }
+            if !fresh.isEmpty { out = fresh + again }
+        }
+        // v1.8: at a 2-3 letter prefix, a rare word he barely used must not hide a very common completion.
+        if lp.count >= 2 && lp.count <= 3 && out.count >= 3 {
+            let tc = TypoCorrector.shared
+            var pool = tc.topCompletions(lp, limit: 4).filter { w in (tc.rank(of: w) ?? 99999) <= 400 && !out.prefix(3).contains { $0.lowercased() == w } }
+            for slot in [2, 1] where !pool.isEmpty {
+                let w = out[slot]
+                let r = tc.rank(of: w) ?? 99999
+                if r > 1500 && max(userVocabCount(w.lowercased()), typedWordCount(w.lowercased())) < 3 {
+                    let c = pool.removeFirst()
+                    out.removeAll { $0.lowercased() == c }
+                    out.insert(c, at: min(slot, out.count))
+                }
+            }
+        }
+        // v1.8: first word of a sentence: a usual sentence opener ("By", "But") gets slot 3 over a mid-sentence word.
+        do {
+            let head = String(sentence.dropLast(lp.count)).trimmingCharacters(in: .whitespaces)
+            let atStart = head.isEmpty || head.hasSuffix(".") || head.hasSuffix("!") || head.hasSuffix("?") || head.hasSuffix("\n")
+            if atStart, lp.count >= 1, lp.count <= 3, out.count >= 3 {
+                let shown = Set(out.prefix(3).map { $0.lowercased() })
+                let opener = Self.sentenceOpeners.first { o in o.lowercased().hasPrefix(lp) && o.lowercased() != lp && !shown.contains(o.lowercased()) }
+                let w = out[2].lowercased()
+                if let opener, !Self.sentenceOpeners.contains(where: { $0.lowercased() == w }), (max(userVocabCount(w), typedWordCount(w)) < 5 || (TypoCorrector.shared.rank(of: opener) ?? 99999) < (TypoCorrector.shared.rank(of: w) ?? 99999)) {
+                    out.removeAll { $0.lowercased() == opener.lowercased() }
+                    out.insert(lp.first!.isUppercase ? opener : opener.lowercased(), at: 2)
+                }
+            }
+        }
+        return out
+    }
+}
+private func Self_isVulgar(_ w: String) -> Bool { TypoCorrector.vulgarWords.contains(w.lowercased()) }
+
+// MARK: - 1.10 LLM layer (server / local OpenAI-compatible endpoint)
+
+/// Optional LLM that refines phrase continuations and replies. Off unless an endpoint is configured
+/// (UserDefaults "TemkarKeyLLMEndpoint" or env TEMKARKEY_LLM_ENDPOINT; any OpenAI-compatible /v1/chat/completions,
+/// e.g. llama-server or Ollama on the Mac, or a small server for the iPhone). Rules:
+/// - async only: the rule-based bar is always shown first; a late or failed answer is dropped (hard timeout);
+/// - never called for secure / password fields (callers check, plus `inSecureField`);
+/// - never logs message, typed or suggestion text (only latency and counts);
+/// - its phrases are generated, so they are never learned.
+final class RemoteLLM: @unchecked Sendable {
+    static let shared = RemoteLLM()
+    nonisolated(unsafe) static var inSecureField = false
+    private let lock = NSLock()
+    private var inflight: URLSessionDataTask?
+    private var failUntil = Date.distantPast
+    private var generation = 0
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 2.0
+        c.urlCache = nil
+        c.httpCookieStorage = nil
+        return URLSession(configuration: c)
+    }()
+    private let log = Logger(subsystem: "com.aikeyboard", category: "llm")
+
+    private func setting(_ key: String, env: String) -> String? {
+        if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
+        if let v = ProcessInfo.processInfo.environment[env], !v.isEmpty { return v }
+        return nil
+    }
+    var endpoint: URL? { setting("TemkarKeyLLMEndpoint", env: "TEMKARKEY_LLM_ENDPOINT").flatMap(URL.init(string:)) }
+    var isEnabled: Bool {
+        guard endpoint != nil, !Self.inSecureField else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return Date() > failUntil
+    }
+
+    /// Builds the chat prompt. Pure, so it can be unit-tested without a network.
+    static func messages(sentence: String, incoming: String?, styleSamples: [String]) -> [[String: String]] {
+        var sys = "You predict how the user continues the chat message they are typing. Style: short, direct, plain English, no emoji. "
+        sys += "Return up to 3 different continuations, one per line, each 1-6 words, continuing exactly after the last character. No quotes, no numbering, no explanations."
+        if !styleSamples.isEmpty { sys += " Examples of how the user writes: " + styleSamples.prefix(4).joined(separator: " | ") }
+        var user = ""
+        if let m = incoming, !m.isEmpty { user += "Their last message: " + String(m.suffix(300)) + "\n" }
+        let s = String(sentence.suffix(300))
+        if s.trimmingCharacters(in: .whitespaces).isEmpty {
+            sys = "Write up to 3 short replies the user could send to the other person's last message. Style: short, direct, plain English, 2-8 words each, one per line, no quotes or numbering."
+            user += "Reply:"
+        } else {
+            user += "Text so far: " + s
+        }
+        return [["role": "system", "content": sys], ["role": "user", "content": user]]
+    }
+
+    /// Cleans model lines into showable phrases: strip numbering/quotes, drop text already typed, clip to 8 words.
+    static func cleanLines(_ raw: String, sentence: String) -> [String] {
+        let typed = sentence.lowercased().trimmingCharacters(in: .whitespaces)
+        var out: [String] = []
+        for line in raw.split(whereSeparator: { $0 == "\n" }) {
+            var t = line.trimmingCharacters(in: .whitespaces)
+            while let f = t.first, "-*•0123456789.)\"'“”".contains(f) { t.removeFirst(); t = t.trimmingCharacters(in: .whitespaces) }
+            while let l = t.last, "\"'“”".contains(l) { t.removeLast() }
+            if !typed.isEmpty, t.lowercased().hasPrefix(typed) { t = String(t.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) }
+            let words = t.split(separator: " ")
+            guard !words.isEmpty, words.count <= 8, t.count <= 60 else { continue }
+            guard t.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || " ',.?!-".unicodeScalars.contains($0) || CharacterSet.decimalDigits.contains($0)) }) else { continue }
+            if !out.contains(where: { $0.lowercased() == t.lowercased() }) { out.append(t) }
+            if out.count == 3 { break }
+        }
+        return out
+    }
+
+    /// Asks the model; calls back once (on any queue) with 0-3 phrases, or never if superseded.
+    func suggest(sentence: String, incoming: String?, styleSamples: [String] = [], timeout: TimeInterval = 1.2,
+                 completion: @escaping @Sendable ([String]) -> Void) {
+        guard isEnabled, let url = endpoint else { return }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let key = setting("TemkarKeyLLMKey", env: "TEMKARKEY_LLM_KEY") { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        let body: [String: Any] = [
+            "model": setting("TemkarKeyLLMModel", env: "TEMKARKEY_LLM_MODEL") ?? "default",
+            "messages": Self.messages(sentence: sentence, incoming: incoming, styleSamples: styleSamples),
+            "max_tokens": 40, "temperature": 0.3, "stream": false
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        lock.lock()
+        inflight?.cancel()
+        generation += 1
+        let gen = generation
+        let start = Date()
+        let task = session.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self else { return }
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            self.lock.lock(); let current = gen == self.generation; self.lock.unlock()
+            if let e = err as? URLError, e.code == .cancelled { return }
+            guard err == nil, (resp as? HTTPURLResponse)?.statusCode == 200, let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = obj["choices"] as? [[String: Any]],
+                  let msg = choices.first?["message"] as? [String: Any], let content = msg["content"] as? String else {
+                // Offline / bad endpoint: back off for a minute so typing stays on the instant local path.
+                self.lock.lock(); self.failUntil = Date().addingTimeInterval(60); self.lock.unlock()
+                self.log.info("LLM fail ms=\(ms, privacy: .public)")
+                return
+            }
+            let phrases = Self.cleanLines(content, sentence: sentence)
+            self.log.info("LLM ok ms=\(ms, privacy: .public) n=\(phrases.count, privacy: .public) current=\(current, privacy: .public)")
+            guard current else { return }
+            completion(phrases)
+        }
+        inflight = task
+        lock.unlock()
+        task.resume()
     }
 }

@@ -3,7 +3,33 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
-## Unreleased (next = 1.8)
+## 1.11 (stamp 202612181131)
+- iPhone: on-device Apple model phrases now lead the phrase row (1 continuation, or 2 replies on an empty field), like the Mac. Before, they were appended after the history phrases and cut to 3, so they never showed once history filled the row.
+- iOS version label: a build phase writes CFBundleShortVersionString from the VERSION file for the app, keyboard and share extension, so the stale "1.1" default in project.yml can no longer appear. project.yml default updated to "1.11".
+- iPhone: pressing return refills the suggestion bar (starters / reply phrases) instead of leaving it cleared.
+- Partial or misspelled words: outside the literal typed slot, partials of the word being typed and learned fragments/typos are no longer suggested; such fragments/typos are no longer learned. His learned history is not deleted.
+
+## 1.10 (stamp 202612181106)
+- Brand casing: typing "iphone" / "Iphone" suggests and autocorrects to "iPhone" (and iPad, iOS, macOS, MacBook, WhatsApp, YouTube, GitHub, LinkedIn, PayPal, ChatGPT, TemkarKey, …). Literal-first slot kept; his own mixed-case form always wins.
+- Confirmation continuations: "Yes, correct," / "Yes, exactly," / "That's what" suggest "that's what I meant" and natural follow-ons without an incoming message.
+- LLM layer: rule-based bar always first; Mac uses on-device FoundationModels + existing llama.cpp Metal (Qwen 1.5B) asynchronously; optional OpenAI-compatible HTTP endpoint (`TemkarKeyLLMEndpoint` / `TEMKARKEY_LLM_ENDPOINT`) on Mac/iOS for a local server or remote LLM, with 60s backoff when offline. Disabled in secure fields; never logs message or suggestion text; never learned.
+- Tests: Android V18QUI-CLEAN empty-bar was test focus (fixed earlier); iOS generated-not-learned no longer silent-SKIPs when mid-word has no phrase.
+
+## 1.9 (stamp 202612180031)
+- Tab (Mac) accepts the first completion, not the literal typed fragment; Space/tap still keeps the literal + one space.
+- Completions after the literal no longer re-list the typed fragment; possessives only for noun list / learned names (no Quickly's).
+- Android empty field always shows sentence openers (never-empty bar).
+- Mac watcher skips install when e2e is already running or stamp matches installed; still rolls back on fail.
+
+## Unreleased (next = 1.9)
+
+## 1.8 (stamp 202612171903)
+- While typing a word: first option is the exact typed letters (his casing, highlighted); then completions; noun "'s" forms (Yesterday's); chevron expands more word options. Accepting the literal adds a trailing space and does not learn a fragment.
+- Word-row cleanup / common-completion slot / sentence openers / such·rather pairs (replay gains) on Mac, iPhone and Android.
+- quite/quiet default: a word counts as his usage only after he typed it 3+ times (accepted suggestions once or twice do not flip the default), so with no real usage "quite" comes first on every platform; after he really used "quiet", "quiet" comes first.
+- Tests: clean-history "to do it qui" check on Android and iOS; Android results kept per stamp.
+- Mac word row: no URL/link fragments as words ("com/share/..."); a long word already written in the sentence goes behind fresh ones.
+- Tests: iOS simulator check that a copied message gives reply phrases (SKIP when the simulator keyboard has no Full Access).
 
 ## 1.7 (stamp 202612171459)
 - Reply phrases answer the other person's latest message (questions, requests, thanks) when the keyboard can see it.

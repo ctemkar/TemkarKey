@@ -187,6 +187,8 @@ class PersonalHistoryStore private constructor(context: Context) :
             "possible" to listOf("to", "for", "and", "after"),
             "soon" to listOf("as", "after", "enough", "then"),
             "quite" to listOf("a", "well", "good", "sure"),
+            "such" to listOf("a", "as", "an", "good"),
+            "rather" to listOf("than", "not", "be"),
             "quick" to listOf("question", "call", "reply", "look"),
             "than" to listOf("i", "the", "ever", "you"),
             "whatever" to listOf("you", "happens", "is"),
@@ -1458,6 +1460,28 @@ class PersonalHistoryStore private constructor(context: Context) :
     fun userVocabHas(lower: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(lower)).use { it.moveToFirst() }
 
+    // 1.10: brand casing ("iphone" -> "iPhone") and confirmation continuations ("Yes, correct," -> "that's what I meant").
+    fun casedDisplay(word: String): String? {
+        val lower = word.lowercase()
+        val own = userDisplay(lower)
+        if (own != null && own.drop(1).any { it.isUpperCase() } && own != own.uppercase()) return own
+        BRAND_CASING[lower]?.let { return it }
+        return own
+    }
+
+    fun brandFix(word: String): String? {
+        val lower = word.lowercase()
+        val b = BRAND_CASING[lower] ?: return null
+        if (b == word) return null
+        val own = userDisplay(lower)
+        // Different mixed-case form he chose himself wins; knowing the brand form must not block fixing "whatsapp"/"Iphone".
+        if (own != null && own != b && own != lower && own.drop(1).any { it.isUpperCase() }) return null
+        if (word.drop(1).any { it.isUpperCase() }) return null
+        // Do not honor typo-rejection for brand casing: clearing the field after "whatsapp"->"WhatsApp"
+        // undoes via Backspace and would otherwise permanently block the brand fix.
+        return b
+    }
+
     /** Exact casing of a word he has typed (null if never typed). */
     fun userDisplay(word: String): String? =
         readableDatabase.rawQuery("SELECT display FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(word.lowercase()))
@@ -1907,7 +1931,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             if (disp[lc] == null) disp[lc] = c
         }
         return score.entries.sortedByDescending { it.value }.mapNotNull { (k, v) ->
-            val shown = if (k == "i") "I" else (userDisplay(k) ?: disp[k] ?: k)
+            val shown = if (k == "i") "I" else (casedDisplay(k) ?: disp[k] ?: k)
             if (!isShowablePill(shown, "") || shown.any { it.isDigit() }) null else CtxWord(shown, v, k in strong)
         }
     }
@@ -2371,6 +2395,136 @@ class PersonalHistoryStore private constructor(context: Context) :
         }
         return dp[a.length][b.length]
     }
+    /** 1.8: how often he typed this word after any previous word. */
+    fun typedWordCount(lower: String): Int =
+        readableDatabase.rawQuery("SELECT COALESCE(SUM(count),0) FROM ngrams WHERE word = ? COLLATE NOCASE;", arrayOf(lower)).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** 1.8 (mirrors refineWordRow on the Mac/iOS): no URL fragments; words of 5+ letters already in the sentence go
+     *  behind fresh ones; at a 2-3 letter prefix a rare word he barely typed gives its slot to a very common completion. */
+
+    /** 1.8: lead with exact typed letters, then completions; add noun "'s" forms (Yesterday -> Yesterday's). */
+    private val POSSESSIVE_NOUNS = setOf("yesterday","today","tomorrow","tonight","week","month","year","weekend","morning","evening","night","everyone","everybody","someone","somebody","nobody","anyone","anybody","mom","dad","mother","father","brother","sister","friend","wife","husband","company","team","client","customer","agent","owner","people","children","world","country","city","government","family","doctor","teacher","manager")
+    fun moreCompletions(words: List<String>, prefix: String, minTotal: Int = 7): List<String> {
+        val lp = prefix.lowercase()
+        if (lp.length < 2 || prefix.any { it.isWhitespace() } || words.size >= minTotal) return words
+        val out = words.toMutableList()
+        val curlyApos = "’"
+        val seen = words.map { it.lowercase().replace(curlyApos, "'") }.toMutableSet()
+        val cap = prefix.firstOrNull()?.isUpperCase() == true
+        fun addCased(w: String) {
+            val lw = w.lowercase()
+            if (!seen.add(lw) || !isShowablePill(w, prefix) || lw in VULGAR_WORDS) return
+            out.add(if (cap) lw.replaceFirstChar { it.uppercaseChar() } else lw)
+        }
+        for (w in (typoCorrector.topCompletions(lp, 16) + prefixMatches(lp, "", 14, false, ""))) {
+            val lw = w.lowercase()
+            if (!lw.startsWith(lp) || lw == lp) continue
+            addCased(w)
+            if (out.size >= minTotal) return out
+        }
+        if (out.size < minTotal && lp.length >= 3) {
+            val shorter = lp.dropLast(1)
+            for (w in typoCorrector.topCompletions(shorter, 16)) {
+                val lw = w.lowercase()
+                val share = lw.zip(lp).takeWhile { it.first == it.second }.count()
+                if (share < minOf(3, lp.length - 1) || lw == lp) continue
+                addCased(w)
+                if (out.size >= minTotal) return out
+            }
+            val stem2 = lp.take(2)
+            for (w in neighborTypoMatches(prefix, "", 8)) {
+                if (!w.lowercase().startsWith(stem2)) continue
+                addCased(w)
+                if (out.size >= minTotal) return out
+            }
+        }
+        return out
+    }
+
+    fun withLiteralAndPossessives(words: List<String>, prefix: String): List<String> {
+        val raw = prefix
+        if (raw.isEmpty() || raw.any { it.isWhitespace() }) return words
+        val out = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        val apos = "'"
+        val curly = "’"
+        fun add(w: String) {
+            val k = w.lowercase().replace(curly, apos)
+            if (seen.add(k)) out.add(w)
+        }
+        add(raw)
+        casedDisplay(raw)?.let { b -> if (b != raw && b.equals(raw, ignoreCase = true)) out.add(b) }
+        val cap = raw.firstOrNull()?.isUpperCase() == true
+        fun cased(w: String): String {
+            BRAND_CASING[w.lowercase()]?.let { b -> if (userDisplay(w.lowercase())?.drop(1)?.any { it.isUpperCase() } != true) return b }
+            if (!cap || w.isEmpty()) return w
+            if (w.lowercase() == raw.lowercase()) return raw
+            return w.replaceFirstChar { it.uppercaseChar() }
+        }
+        for (w in words) {
+            val lw = w.lowercase()
+            if (lw == raw.lowercase()) continue
+            val cw = cased(w)
+            add(cw)
+            val hasApos = lw.contains(apos) || lw.contains(curly)
+            if (cap && lw in POSSESSIVE_NOUNS && cw.length >= 4 && !lw.endsWith("s") && !hasApos) {
+                val poss = cw + apos + "s"
+                if (poss.lowercase().startsWith(raw.lowercase()) || lw.startsWith(raw.lowercase())) add(poss)
+            }
+        }
+        if (cap) {
+            val lp = raw.lowercase()
+            for (noun in POSSESSIVE_NOUNS) {
+                if (noun.startsWith(lp) && noun.length > lp.length && !noun.endsWith("s")) {
+                    val cw = cased(noun)
+                    add(cw)
+                    add(cw + apos + "s")
+                }
+            }
+        }
+        return out
+    }
+
+    fun refineWordRow(words: List<String>, prefix: String, sentence: String): List<String> {
+        val lp = prefix.lowercase()
+        fun junk(w: String) = w.contains("/") || w.contains("@") || w.lowercase().contains(".com") || w.contains("_")
+        var out = words.filter { !junk(it) || it.lowercase() == lp }.toMutableList()
+        if (out.isEmpty()) return words
+        if (lp.isEmpty()) return out
+        val before = sentence.lowercase().dropLast(lp.length).split(Regex("[^\\p{L}']+")).filter { it.length >= 5 }.toSet()
+        if (before.isNotEmpty()) {
+            val fresh = out.filter { it.lowercase() !in before }; val again = out.filter { it.lowercase() in before }
+            if (fresh.isNotEmpty()) out = (fresh + again).toMutableList()
+        }
+        if (lp.length in 2..3 && out.size >= 3) {
+            val pool = typoCorrector.topCompletions(lp, 4).filter { w -> (typoCorrector.rank(w) ?: 99999) <= 400 && out.take(3).none { it.lowercase() == w } }.toMutableList()
+            for (slot in listOf(2, 1)) {
+                if (pool.isEmpty()) break
+                val w = out[slot]; val r = typoCorrector.rank(w) ?: 99999
+                if (r > 1500 && maxOf(userVocabCount(w.lowercase()), typedWordCount(w.lowercase())) < 3) {
+                    val c = pool.removeAt(0)
+                    out.removeAll { it.lowercase() == c }
+                    out.add(minOf(slot, out.size), c)
+                }
+            }
+        }
+        // First word of a sentence: a usual opener ("Based", "Instead") gets slot 3 over a mid-sentence word.
+        val head = sentence.dropLast(lp.length).trimEnd(' ')
+        val atStart = head.isEmpty() || head.endsWith(".") || head.endsWith("!") || head.endsWith("?") || head.endsWith("\n")
+        if (atStart && lp.length in 1..3 && out.size >= 3) {
+            val shown = out.take(3).map { it.lowercase() }.toSet()
+            val opener = sentenceOpeners.firstOrNull { o -> o.lowercase().startsWith(lp) && o.lowercase() != lp && o.lowercase() !in shown }
+            val w = out[2].lowercase()
+            if (opener != null && sentenceOpeners.none { it.lowercase() == w } &&
+                (maxOf(userVocabCount(w), typedWordCount(w)) < 5 || (typoCorrector.rank(opener) ?: 99999) < (typoCorrector.rank(w) ?: 99999))) {
+                out.removeAll { it.lowercase() == opener.lowercase() }
+                out.add(2, if (prefix.first().isUpperCase()) opener else opener.lowercase())
+            }
+        }
+        return out
+    }
+    private val sentenceOpeners = listOf("I", "The", "It", "This", "That", "We", "You", "They", "There", "What", "When", "How", "Why", "Where", "Can", "Could", "Would", "Will", "Do", "Did", "Is", "Are", "Was", "If", "In", "On", "At", "As", "After", "Also", "And", "But", "By", "So", "For", "From", "Just", "Let", "Maybe", "My", "No", "Not", "Now", "Ok", "Please", "Sorry", "Thanks", "Then", "Yes", "Hi", "Hello", "Hey", "Because", "Before", "Since", "Well", "Sure", "All", "Any", "Anyway", "Actually", "Again", "Instead", "Based", "Besides", "Basically")
+
     fun userVocabCount(lower: String): Int =
         readableDatabase.rawQuery("SELECT count FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(lower)).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
@@ -2381,7 +2535,9 @@ class PersonalHistoryStore private constructor(context: Context) :
         for ((a, b) in listOf("quite" to "quiet")) {
             val ia = out.indexOfFirst { it.lowercase() == a }; val ib = out.indexOfFirst { it.lowercase() == b }
             if (ia < 0 || ib < 0) continue
-            val ca = userVocabCount(a); val cb = userVocabCount(b)
+            // Typed once or twice (e.g. accepted suggestions) is not his usage yet.
+            var ca = userVocabCount(a); var cb = userVocabCount(b)
+            if (ca < 3) ca = 0; if (cb < 3) cb = 0
             val aFirst: Boolean? = when {
                 ca != cb -> ca > cb
                 ca == 0 -> { val ra = typoCorrector.rank(a) ?: Int.MAX_VALUE; val rb = typoCorrector.rank(b) ?: Int.MAX_VALUE; if (ra != rb) ra < rb else null }
@@ -2389,8 +2545,59 @@ class PersonalHistoryStore private constructor(context: Context) :
             }
             if (aFirst != null && aFirst != (ia < ib)) { val t = out[ia]; out[ia] = out[ib]; out[ib] = t }
         }
+
+        // 1.10: with no real usage, pin quite as the first qui* completion (after the literal).
+        val lp = prefix.lowercase()
+        if (lp == "qui" || lp.startsWith("qui")) {
+            var ca = userVocabCount("quite"); var cb = userVocabCount("quiet")
+            if (ca < 3) ca = 0; if (cb < 3) cb = 0
+            if (ca == 0 && cb == 0) {
+                val iq = out.indexOfFirst { it.equals("quite", ignoreCase = true) }
+                if (iq >= 0) {
+                    val lit = out.firstOrNull()?.equals(lp, ignoreCase = true) == true
+                    val dest = if (lit) 1 else 0
+                    if (iq != dest) { val item = out.removeAt(iq); out.add(minOf(dest, out.size), item) }
+                }
+            }
+        }
         return out
     }
 
 
+}
+
+
+/** 1.10: proper casing for brand / product words. His own mixed-case form always wins. */
+val BRAND_CASING: Map<String, String> = run {
+    val forms = listOf("iPhone", "iPhones", "iPad", "iPads", "iOS", "macOS", "iPadOS", "watchOS", "tvOS", "visionOS", "iCloud", "iMessage",
+        "iTunes", "iMac", "AirPods", "AirDrop", "AirPlay", "FaceTime", "MacBook", "MacBooks", "WhatsApp", "YouTube",
+        "GitHub", "GitLab", "LinkedIn", "PayPal", "ChatGPT", "OpenAI", "TemkarKey", "TikTok", "eBay", "JavaScript",
+        "TypeScript", "PowerPoint", "OneDrive", "SharePoint", "WordPress", "DeepSeek", "TrueMoney", "WeChat",
+        "PlayStation", "SoundCloud", "Wi-Fi")
+    val m = HashMap<String, String>()
+    for (f in forms) m[f.lowercase()] = f
+    m["wifi"] = "Wi-Fi"
+    m
+}
+
+/** 1.10: natural continuations after a confirmation opening, without an incoming message. Curated, never learned. */
+fun confirmationContinuations(sentence: String): List<String> {
+    val t = sentence.lowercase().replace('’', '\'').trimEnd()
+    if (t.isEmpty()) return emptyList()
+    val tail = t.takeLast(40)
+    val comma = tail.endsWith(",")
+    val base = if (comma) tail.dropLast(1) else tail
+    fun ends(xs: List<String>) = xs.any { base == it || base.endsWith(" $it") }
+    val toks = base.split(" ").map { it.trim { ch -> !ch.isLetter() } }
+    if (ends(listOf("that's what", "thats what", "that is what"))
+        || toks.takeLast(2) == listOf("thats", "what") || toks.takeLast(2) == listOf("that's", "what") || toks.takeLast(2) == listOf("that", "what")) {
+        return listOf("I meant", "I said", "I was thinking")
+    }
+    if (!comma && ends(listOf("yes that's", "yes, that's", "yeah that's", "that's"))) return listOf("right", "what I meant", "correct")
+    if (ends(listOf("yes, correct", "yes correct", "correct", "yes, exactly", "yes exactly", "exactly", "yes, right", "yes right",
+            "right", "yes", "yeah", "yep", "true", "got it", "ok", "okay", "sure", "absolutely", "precisely", "indeed"))) {
+        if (!comma && !(base.endsWith("correct") || base.endsWith("exactly"))) return emptyList()
+        return listOf("that's what I meant", "that's right", "thanks")
+    }
+    return emptyList()
 }

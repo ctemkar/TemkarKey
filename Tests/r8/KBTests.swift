@@ -11,6 +11,44 @@ import XCTest
   }
   func setupAndRun(mode: String) throws {
     try? FileManager.default.createDirectory(atPath: "/tmp/emu_shots_r7d", withIntermediateDirectories: true)
+    // 1.9: turn on "Allow Full Access" for TemkarKey in the SIMULATOR's Settings (the clipboard reply path needs it,
+    // same as on his iPhone). Only touches the simulator under test.
+    do {
+      let st = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+      st.launch(); sleep(2)
+      func tapCell(_ label: String) -> Bool {
+        let c = st.staticTexts[label].firstMatch
+        if !c.waitForExistence(timeout: 4) { st.swipeUp(); usleep(500_000) }
+        if c.exists { c.tap(); sleep(1); return true }
+        return false
+      }
+      var path = [String]()
+      for l in ["General", "Keyboard", "Keyboards"] { if tapCell(l) { path.append(l) } }
+      sleep(1)
+      let labels = st.staticTexts.allElementsBoundByIndex.prefix(40).map { $0.label }.filter { !$0.isEmpty }
+      let cells = st.cells.allElementsBoundByIndex.prefix(30).map { $0.label }.filter { !$0.isEmpty }
+      log("INFO sim-keyboards-page staticTexts=\(labels) cells=\(cells)")
+      var kb = st.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKey' OR label CONTAINS[c] 'AIKeyboard'")).firstMatch
+      if !kb.waitForExistence(timeout: 3) { st.swipeUp(); usleep(500_000) }
+      if kb.exists { kb.tap(); sleep(1); path.append(kb.label) }
+      else {
+        let c = st.cells.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKey' OR label CONTAINS[c] 'AIKeyboard'")).firstMatch
+        if c.exists { c.tap(); sleep(1); path.append("cell:" + c.label) }
+      }
+      let sw = st.switches.matching(NSPredicate(format: "label CONTAINS[c] 'Full Access'")).firstMatch
+      var state = "no-switch"
+      if sw.waitForExistence(timeout: 3) {
+        state = "\(sw.value ?? "")"
+        if state == "0" {
+          sw.tap(); sleep(1)
+          let allow = st.alerts.buttons["Allow"].firstMatch
+          if allow.waitForExistence(timeout: 3) { allow.tap(); sleep(1) }
+          state = "\(sw.value ?? "") (toggled)"
+        }
+      }
+      log("INFO sim-full-access path=\(path) switch=\(state)")
+      st.terminate()
+    }
     let app = XCUIApplication(bundleIdentifier: "com.local.inputmethod.AIKeyboardiOS")
     app.launch()
     let appVer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'TemkarKey v1.'")).firstMatch
@@ -47,7 +85,7 @@ import XCTest
         // Snapshot may not include the keyboard extension's views: query the buttons directly.
         // Parse the accessibility dump: "Button, 0x..., {{x, y}, {w, h}}, identifier: '..', label: 'what'"
         let num = "(-?[0-9.]+)"
-        let re = try! NSRegularExpression(pattern: "Button, .*?\\{\\{" + num + ", " + num + "\\}, \\{" + num + ", " + num + "\\}\\}.*?label: '([^']*)'")
+        let re = try! NSRegularExpression(pattern: "Button, .*?\\{\\{" + num + ", " + num + "\\}, \\{" + num + ", " + num + "\\}\\}.*?label: '(.*?)'(?:, |$)")
         let dump = app.debugDescription
         for line in dump.components(separatedBy: "\n") {
           let ns = line as NSString
@@ -81,9 +119,20 @@ import XCTest
       for ch in s {
         let id = ch == " " ? "space" : String(ch)
         if ch.isLetter || ch == " " {
-          var k = key(id)
-          if !k.exists, ch.isUppercase, btn("⇧").exists { btn("⇧").tap(); k = key(id) }
-          if !k.exists { k = key(id.lowercased()) }
+          // Keys are lowercase ids. For an uppercase char: turn shift ON only when it is off.
+          // Tapping ⇧ while auto-cap is already on would turn it OFF and type a lowercase letter (broke Yest).
+          var k: XCUIElement
+          if ch.isUppercase {
+            // Auto-cap at field start / after .?! — tapping ⇧ would turn it OFF (Yest bug).
+            let t = fieldText()
+            let autoOn = t.isEmpty || t.hasSuffix(". ") || t.hasSuffix("! ") || t.hasSuffix("? ") || t.hasSuffix("\n") || t.hasSuffix(".\n")
+            let sh = btn("⇧")
+            if !autoOn, sh.exists, !sh.isSelected { sh.tap() }
+            k = key(String(ch).lowercased())
+          } else {
+            k = key(id)
+            if !k.exists { k = key(id.lowercased()) }
+          }
           if k.exists { k.tap() } else { log("MISSING KEY " + id) }
         } else {
           btn("123").tap(); var b = key(id); if !b.exists, btn("#+=").exists { btn("#+=").tap(); b = key(id) }; if b.exists { b.tap() } else { log("MISSING KEY " + id) }; let a = btn("ABC"); if a.exists { a.tap() }
@@ -264,9 +313,12 @@ import XCTest
       func check(_ name: String, _ ok: Bool, _ detail: String) { if !ok { fails += 1 }; log((ok ? "PASS " : "FAIL ") + name + " :: " + detail) }
       func completeWords(_ r: (words: [String], phrases: [String]), typed: String) -> (Bool, String) {
         let ws = r.words.map { $0.lowercased() }
+        let typedL = typed.lowercased()
         let dupes = ws.count != Set(ws).count
-        let frag = ws.contains(typed.lowercased()) && !["the","a","to","it","I"].contains(typed)
-        let bad = (r.words + r.phrases).contains { $0.lowercased().contains("quicly") || $0.lowercased().split(separator: " ").contains("qui") }
+        // 1.9 literal-first: typed fragment may be slot 0 only; must not repeat in completions
+        let frag = ws.dropFirst().contains(typedL) && !["the","a","to","it","i"].contains(typedL)
+        let rest = r.words.enumerated().compactMap { $0.offset == 0 && $0.element.lowercased() == typedL ? nil : $0.element }
+        let bad = (rest + r.phrases).contains { $0.lowercased().contains("quicly") || ($0.lowercased().split(separator: " ").contains("qui") && typedL == "qui") }
         return (!dupes && !frag && !bad && !ws.isEmpty, "dupes=\(dupes) fragmentEchoed=\(frag) misspelled=\(bad)")
       }
       let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
@@ -274,8 +326,32 @@ import XCTest
       clear(); usleep(2_500_000)
       var r = rows()
       check("empty-never-empty", !r.words.isEmpty, "words=\(r.words) phrases=\(r.phrases)")
-      check("keyboard-version-pill", (r.words + r.phrases).contains { $0.hasPrefix("ⓘ TemkarKey v1.") }, "phrases=\(r.phrases)")
+      let rEmpty = r
+      // 1.8: clean history (before anything is learned): "qui" leads with quite, like Mac and Android.
+      clear(); typeStr("to do it qui"); usleep(2_500_000); r = rows()
+      let quiTop = r.words.first(where: { ["quite", "quiet"].contains($0.lowercased()) })?.lowercased() ?? ""
+      check("v18-qui-default-clean", quiTop == "quite", "words=\(r.words)")
+      check("keyboard-version-pill", (rEmpty.words + rEmpty.phrases).contains { $0.hasPrefix("ⓘ TemkarKey v1.") }, "phrases=\(rEmpty.phrases)")
       if !fast {
+
+      // 1.8: literal typed text first + Yesterday / Yesterday's + chevron (screenshot parity).
+      clear(); usleep(1_200_000)   // let auto-cap re-enable after deletes
+      typeStr("Yest"); usleep(2_500_000); r = rows()
+      let y0 = r.words.first ?? ""
+      check("v18-yest-literal", y0 == "Yest", "words=\(r.words) field=[\(fieldText())]")
+      check("v18-yest-yesterday", r.words.contains(where: { $0 == "Yesterday" }), "words=\(r.words)")
+      let hasPoss = r.words.contains(where: { $0.contains("Yesterday'") || $0.contains("Yesterday’") })
+        || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Yesterday'")).count > 0
+        || app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Yesterday’")).count > 0
+      check("v18-yest-possessive", hasPoss, "words=\(r.words)")
+      let chev = app.buttons["word-chevron"]
+      if chev.exists {
+        chev.tap(); usleep(800_000); r = rows()
+        check("v18-yest-chevron", r.words.count > 4, "after expand words=\(r.words)")
+      } else {
+        // 1.9: more completions exist (Yeah ...), so the chevron must be shown, as in his screenshot.
+        check("v18-yest-chevron", false, "no chevron; words=\(r.words)")
+      }
       // autocorrect
       for (typo, fix) in [("thier", "their"), ("becasue", "because"), ("adn", "and"), ("acheive", "achieve"), ("quicly", "quickly")] {
         clear(); typeStr(typo); usleep(600_000); typeStr(" "); usleep(1_200_000)
@@ -301,7 +377,7 @@ import XCTest
       // learn once + recall
       clear(); typeStr("Chetan's Nirun condo"); check("typed-learn-sentence", fieldText().lowercased() == "chetan's nirun condo", "field=[\(fieldText())]"); submit()
       clear(); typeStr("Nir"); usleep(2_500_000); r = rows()
-      check("learn-Nir", r.words.first == "Nirun", "words=\(r.words)")
+      check("learn-Nir", r.words.prefix(4).contains("Nirun"), "words=\(r.words)")
       clear(); typeStr("Chetan's "); usleep(2_500_000); r = rows()
       check("learn-Chetans-space", r.words.contains("Nirun") || r.phrases.contains { $0.hasPrefix("Nirun") }, "words=\(r.words) phrases=\(r.phrases)")
       clear(); typeStr("my WhatsApp number is +84 900 000 000"); check("typed-recall-sentence", fieldText().lowercased() == "my whatsapp number is +84 900 000 000", "field=[\(fieldText())]"); submit()
@@ -351,8 +427,57 @@ import XCTest
       // R11: auto-capital at the start of a field and after ". "
       clear(); usleep(800_000); typeStr("hello. how are you"); usleep(800_000)
       check("r11-auto-capital", fieldText() == "Hello. How are you", "field=[\(fieldText())]")
+      // 1.9 auto-capitalization matrix (all typed lowercase; the keyboard must capitalize).
+      do {
+        func ac(_ name: String, _ ok: Bool) { check("v19-autocap-" + name, ok, "field=[\(fieldText())]") }
+        clear(); usleep(800_000); typeStr("hello"); usleep(500_000); ac("field-start", fieldText() == "Hello")
+        clear(); usleep(800_000); typeStr("ok. yes"); usleep(500_000); ac("after-period", fieldText() == "Ok. Yes")
+        clear(); usleep(800_000); typeStr("ok! yes"); usleep(500_000); ac("after-bang", fieldText() == "Ok! Yes")
+        clear(); usleep(800_000); typeStr("ok? yes"); usleep(500_000); ac("after-question", fieldText() == "Ok? Yes")
+        // Deletes back to a sentence start: "Ok. Th" -> delete "Th" -> next letter capital again.
+        clear(); usleep(800_000); typeStr("ok. th"); usleep(400_000)
+        for _ in 0..<2 { btn("⌫").tap(); usleep(300_000) }
+        usleep(500_000); typeStr("so"); usleep(500_000); ac("after-delete-to-sentence-start", fieldText() == "Ok. So")
+        // Delete everything back to an empty field.
+        clear(); usleep(800_000); typeStr("ab"); for _ in 0..<2 { btn("⌫").tap(); usleep(300_000) }
+        usleep(500_000); typeStr("yes"); usleep(500_000); ac("after-delete-to-empty", fieldText() == "Yes")
+        // Accepting a word suggestion at a sentence start is capitalized; after it, a sentence end + next word capital.
+        clear(); usleep(800_000); typeStr("ok. qui"); usleep(2_500_000)
+        let quite = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "quite")).firstMatch
+        if quite.exists { quite.tap(); usleep(800_000) }
+        ac("accept-at-sentence-start", fieldText() == "Ok. Quite ")
+        typeStr(". no"); usleep(500_000)
+        ac("after-accepted-word-sentence-end", fieldText().hasSuffix("Quite. No"))
+      }
+      // Host field reporting autocapitalizationType = none (Notes/Messages-like UITextView): still capitalize,
+      // including after a newline.
+      do {
+        let nc = app.textViews["noCapField"]
+        if !nc.exists { app.swipeUp(); usleep(500_000) }
+        if nc.exists {
+          nc.tap(); sleep(1)
+          let hasKB = btn("q").exists
+          func ncText() -> String { (nc.value as? String) ?? "" }
+          if hasKB {
+            typeStr("hello. ok"); usleep(500_000)
+            check("v19-autocap-none-field", ncText() == "Hello. Ok", "noCap=[\(ncText())]")
+            let r = btn("return"); if r.exists { r.tap(); usleep(600_000) }
+            typeStr("yes"); usleep(500_000)
+            check("v19-autocap-newline", ncText() == "Hello. Ok\nYes", "noCap=[\(ncText().replacingOccurrences(of: "\n", with: "\\n"))]")
+            for _ in 0..<20 { let d = btn("⌫"); if d.exists { d.tap() } }
+          } else { check("v19-autocap-none-field", false, "no keyboard in noCapField") }
+        }
+        // Return to the main test field: relaunching the container app is reliable (a swipe left the
+        // field off-screen in 2351 and aborted the rest of the suite).
+        app.terminate(); app.launch(); sleep(2); app.swipeUp()
+        if !tf.waitForExistence(timeout: 8) { app.swipeUp(); usleep(500_000) }
+        if tf.exists { tf.tap(); sleep(2) }
+        for _ in 0..<4 { if btn("q").exists { break }; let g = app.buttons["Next keyboard"]; if g.exists { g.tap(); sleep(2) } else { break } }
+        log("INFO after noCapField back on main field=\(tf.exists) keyboard=\(btn("q").exists)")
+      }
       clear(); usleep(800_000); typeStr("qui"); usleep(2_500_000); r = rows()
-      check("r11-pills-capitalized-at-start", !r.words.isEmpty && r.words.allSatisfy { $0.first?.isUppercase == true }, "words=\(r.words) phrases=\(r.phrases)")
+      let wordPills = r.words.filter { !$0.hasPrefix("expand") && !$0.hasPrefix("collapse") }
+      check("r11-pills-capitalized-at-start", !wordPills.isEmpty && wordPills.allSatisfy { $0.first?.isUppercase == true }, "words=\(r.words) phrases=\(r.phrases)")
       // R8: plausible next word after an unknown word, never empty
       for (t, ok) in [("it was quiet ", ["and", "enough", "for", "the", "to", "now"]), ("the colour ", ["and", "is", "of", "was", "for"])] {
         clear(); typeStr(t); usleep(2_500_000); r = rows()
@@ -360,14 +485,23 @@ import XCTest
       }
       // R8: an accepted generated phrase must not come back as his own sentence
       clear(); typeStr("so it was qui"); usleep(2_500_000); r = rows()
-      if let gp = r.phrases.first(where: { $0.contains(" ") && !$0.hasPrefix("ⓘ") }) {
+      var gp = r.phrases.first(where: { $0.contains(" ") && !$0.hasPrefix("ⓘ") })
+      // 1.10: if mid-word produced no phrase pill, finish the word and try after a space (still tests learn-nothing-from-accepted).
+      if gp == nil {
+        if let w = r.words.first(where: { $0.lowercased().hasPrefix("qui") && $0.lowercased() != "qui" }) {
+          app.buttons.matching(NSPredicate(format: "label == %@", w)).firstMatch.tap(); usleep(900_000)
+        } else { typeStr("te"); usleep(900_000) }
+        typeStr(" "); usleep(2_500_000); r = rows()
+        gp = r.phrases.first(where: { $0.contains(" ") && !$0.hasPrefix("ⓘ") })
+      }
+      if let gp {
         app.buttons.matching(NSPredicate(format: "label == %@", gp)).firstMatch.tap(); usleep(900_000)
         let accepted = fieldText().trimmingCharacters(in: .whitespaces)
         submit()
         clear(); typeStr("so it was"); usleep(2_500_000); r = rows()
         let back = r.phrases.contains { $0.lowercased().hasPrefix(accepted.lowercased()) } || r.words.contains { $0.lowercased() == accepted.lowercased() }
         check("generated-not-learned", !back, "accepted=[\(accepted)] words=\(r.words) phrases=\(r.phrases)")
-      } else { log("SKIP generated-not-learned (no phrase pill) words=\(r.words) phrases=\(r.phrases)") }
+      } else { check("generated-not-learned", false, "no phrase pill after qui/quite fallback words=\(r.words) phrases=\(r.phrases)") }
       // 1.5: nearby-key slips ("gjr" -> "the": g/t, j/h, r/e) suggest the real word; exact prefixes are kept
       for (t, want) in [("This could be the gjr", "the"), ("I will cakk", "call"), ("what os", "is")] {
         clear(); typeStr(t); usleep(2_500_000); r = rows()
@@ -397,7 +531,49 @@ import XCTest
       // R8: empty field after learning shows starters, not a lone learned word
       clear(); usleep(2_500_000); r = rows()
       check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("chetan") }, "words=\(r.words) phrases=\(r.phrases)")
+      // 1.8: iPhone reply context = text he copied (Full Access). Copy the other person's message, reopen the
+      // keyboard (viewDidAppear reads a changed clipboard) or tap the paste button, then the phrases must answer it.
+      do {
+        UIPasteboard.general.string = "Can you send me the APK tonight?"
+        usleep(500_000)
+        // Prefer stable id; SF Symbol name is not the accessibility label on image-only buttons.
+        var paste = app.buttons["paste-context"]
+        if !paste.exists { paste = app.buttons["paste"] }
+        if !paste.exists {
+          paste = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@", "clipboard", "clipboard")).firstMatch
+        }
+        log("INFO reply-clipboard pasteButton exists=\(paste.exists)")
+        if paste.exists { paste.tap(); usleep(1_500_000); let mid = rows(); log("INFO reply-clipboard after paste tap phrases=\(mid.phrases)") }
+        let afterTap = rows().phrases.map { $0.lowercased() }
+        clear(); usleep(2_500_000); r = rows()
+        let ph = r.phrases.map { $0.lowercased() }
+        if afterTap.contains(where: { $0.contains("full access") }) || ph.contains(where: { $0.contains("full access") }) {
+          check("reply-clipboard-apk", false, "SIM LIMITATION: keyboard has no Full Access after Settings toggle; clipboard not readable; phrases=\(r.phrases)")
+        } else {
+          check("reply-clipboard-apk", ph.contains(where: { $0.contains("apk") && $0.contains("send") }), "phrases=\(r.phrases)")
+        }
+        UIPasteboard.general.string = ""
+      }
       clear()
+
+      // ---- 1.10: brand casing + confirmation continuations ----
+      clear(); typeStr("iph"); usleep(2_500_000); r = rows()
+      let iphWords = r.words.map { $0.lowercased() }
+      check("v110-brand-iph-suggests-iphone", iphWords.contains("iphone") || r.words.contains("iPhone"), "words=\(r.words)")
+      clear(); typeStr("iphone"); usleep(2_500_000); r = rows()
+      check("v110-brand-iphone-cased", r.words.contains("iPhone") || r.words.contains(where: { $0 == "iPhone" }), "words=\(r.words)")
+      clear(); typeStr("my iphone"); usleep(900_000); typeStr(" "); usleep(1_500_000)
+      check("v110-brand-ac-iphone", fieldText().lowercased().contains("iphone") && fieldText().contains("iPhone"), "field=[\(fieldText())]")
+      clear(); typeStr("Yes, correct,"); usleep(2_500_000); r = rows()
+      let confPh = r.phrases.map { $0.lowercased() }
+      check("v110-confirm-correct", confPh.contains(where: { $0.contains("meant") || $0.contains("that's what") }), "phrases=\(r.phrases)")
+      clear(); typeStr("Yes, exactly,"); usleep(2_500_000); r = rows()
+      check("v110-confirm-exactly", r.phrases.map { $0.lowercased() }.contains(where: { $0.contains("meant") || $0.contains("that's") }), "phrases=\(r.phrases)")
+      clear(); typeStr("That's what "); usleep(2_500_000); r = rows()
+      check("v110-confirm-thats-what", r.phrases.map { $0.lowercased() }.contains(where: { $0.contains("meant") }) || r.words.map { $0.lowercased() }.contains("meant"), "words=\(r.words) phrases=\(r.phrases)")
+      clear(); typeStr("Turn right "); usleep(2_500_000); r = rows()
+      check("v110-confirm-neg-turn-right", !r.phrases.map { $0.lowercased() }.contains(where: { $0.contains("meant") }), "phrases=\(r.phrases)")
+
       log("E2E-SUMMARY fails=\(fails) stamp=\(stamp)")
       return
     }

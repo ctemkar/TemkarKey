@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var contextNotes: String = ""
     @State private var searchText: String = ""
     @State private var promptText = "I am heading to "
+    @State private var noCapText = ""
     @State private var suggestions: [String] = []
     @State private var recentSnippets: [String] = []
     @State private var modelStatus: String = "Loading local model…"
@@ -74,9 +75,19 @@ struct ContentView: View {
 
                     TextField("Type a sentence prefix…", text: $promptText)
                         .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.sentences)
+                        .autocorrectionDisabled()
                         .onChange(of: promptText) { _, newValue in
                             runPrediction(for: newValue)
                         }
+
+                    // Notes/Messages-like multi-line UITextView that reports autocapitalizationType = none
+                    // (many host apps do); TemkarKey must still capitalize sentence starts here.
+                    TextEditor(text: $noCapText)
+                        .frame(minHeight: 60)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("noCapField")
 
                     if suggestions.isEmpty {
                         Text("Pause typing to see predictions…")

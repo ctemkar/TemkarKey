@@ -11,6 +11,7 @@ clear() { $A shell input tap 540 1767; sleep 0.4; $A shell input keyevent KEYCOD
 start() { $A shell am start -n $P/.MainActivity >/dev/null; sleep 2; $A shell ime set $P/.AIKeyboardService >/dev/null; sleep 1; $A shell input swipe 540 1500 540 500 300; sleep 1; $A shell input swipe 540 1300 540 300 300; sleep 1; $A shell input tap 540 1767; sleep 1; }   # 2nd swipe: page scrolls less when the keyboard is already up
 case1() { clear; $A logcat -c; $A shell "input text \"$1\""; echo "CASE[$1] {$(sug)}" >> $OUT; }
 start
+sleep 3; $A shell input tap 540 1767; sleep 2; case1 "zz"; case1 "to%sdo%sit%squi"; sed -i '' "s/^CASE\[to%sdo%sit%squi\]/V18QUI-CLEAN/" $OUT
 clear; $A logcat -c; $A shell input tap 540 1767; echo "CASE[empty] {$(sug)}" >> $OUT
 for s in th wh "Can%syou%sse" "I%slive%sin%s" "let%sme%s" "then%s" "colour%s" "quiet%s" xyzq "the%squ"; do case1 "$s"; done
 for w in becasue adn thier acheive; do clear; $A shell input text "$w"; $A shell input keyevent KEYCODE_SPACE; sleep 1; echo "AUTOCORRECT[$w] -> $(field)" >> $OUT; done
@@ -105,5 +106,6 @@ case1 "bi"
 clear; $A shell "input text \"It%swas%squiet.%sSo%squiet.%s\""; sleep 1.5
 case1 "to%sdo%sit%squi"
 $A shell input keyevent KEYCODE_TAB; sleep 1; echo "V16TAB field=[$(field)]" >> $OUT
+case1 "Yest"; sed -i '' "s/^CASE\[Yest\]/V18YEST/" $OUT
 $A shell "run-as $P rm -f files/test_suggest_log"
 cat $OUT

@@ -157,7 +157,11 @@ final class AIKeyboardController: IMKInputController {
         // Tab always accepts the highlighted candidate; Return accepts if navigated with Option+Arrow
         if isBarVisible, !currentCandidates.isEmpty,
            (keyCode == 48 || (keyCode == 36 && hasNavigatedCandidates)) {
-            let idx = min(max(selectedIndex, 0), currentCandidates.count - 1)
+            var idx = min(max(selectedIndex, 0), currentCandidates.count - 1)
+            // 1.9: the first pill is the literal typed text (Space keeps it); Tab without navigation accepts the first completion.
+            if keyCode == 48, !hasNavigatedCandidates, idx == 0, currentCandidates.count > 1,
+               !lastWordPrefix.isEmpty, currentCandidates[0] == lastWordPrefix,
+               !currentCandidates[1].lowercased().elementsEqual(lastWordPrefix.lowercased()) { idx = 1 }
             candidateSelected(NSAttributedString(string: currentCandidates[idx]))
             return true
         }
@@ -409,19 +413,20 @@ final class AIKeyboardController: IMKInputController {
         let head = before.dropLast(word.count)
         if let prev = head.last, !(prev.isWhitespace || "\"(“".contains(prev)) { return nil }
         if word == word.uppercased() { return nil }
-        if word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        let store = PersonalHistoryStore.shared
+        let brand = store.brandFix(for: word)   // 1.10: brand before mid-caps bail
+        if brand == nil && word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
         let trimmedHead = head.trimmingCharacters(in: .whitespaces)
         let atSentenceStart = trimmedHead.isEmpty || ".!?\n".contains(trimmedHead.last!)
-        if word.first?.isUppercase == true && !atSentenceStart { return nil }
-        let store = PersonalHistoryStore.shared
-        guard let fix = store.autocorrection(for: word), fix.lowercased() != word.lowercased() else { return nil }
-        if !store.isOverrideCorrection(word) {
+        if brand == nil && word.first?.isUppercase == true && !atSentenceStart { return nil }
+        guard let fix = brand ?? store.autocorrection(for: word), brand != nil || fix.lowercased() != word.lowercased() else { return nil }
+        if brand == nil && !store.isOverrideCorrection(word) {
             // System dictionary veto: never "fix" a word macOS considers correctly spelled.
             let r = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
             if r.location == NSNotFound { return nil }
         }
         var replacement = fix
-        if word.first?.isUppercase == true, let first = replacement.first {
+        if brand == nil, word.first?.isUppercase == true, let first = replacement.first {
             replacement = first.uppercased() + replacement.dropFirst()
         }
         let wordLen = word.utf16.count
@@ -507,7 +512,10 @@ final class AIKeyboardController: IMKInputController {
             PersonalHistoryStore.shared.markGenerated(selected)  // not his typed words: never learned as his sentence
         } else {
             let (prevWord, _) = extractWordContext(from: lastSentenceContext)
-            PersonalHistoryStore.shared.recordWord(selected, previousWord: prevWord ?? "")
+            // 1.8: accepting the literal typed fragment does not learn it as a word.
+            if selected != lastWordPrefix || PersonalHistoryStore.shared.isPresentableWord(selected) {
+                PersonalHistoryStore.shared.recordWord(selected, previousWord: prevWord ?? "")
+            }
         }
 
         lastWordPrefix = ""

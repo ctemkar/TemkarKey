@@ -9,7 +9,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEVELOPMENT_TEAM: A6P8B9V3F4
     CURRENT_PROJECT_VERSION: "202612151754"
-    MARKETING_VERSION: "1.1"
+    MARKETING_VERSION: "1.11"
 targets:
   AIKeyboardiOS:
     type: application
@@ -39,6 +39,17 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+    postBuildScripts:
+      - name: Version from VERSION
+        script: |
+          V=$(tr -d "[:space:]" < "$SRCROOT/../VERSION")
+          P="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          if [ -n "$V" ] && [ -f "$P" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" "$P"
+          fi
+        inputFiles:
+          - $(SRCROOT)/../VERSION
+        basedOnDependencyAnalysis: false
   AIKeyboardExtension:
     type: app-extension
     platform: iOS
@@ -58,6 +69,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardiOS.Keyboard
         INFOPLIST_FILE: AIKeyboardExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+    postBuildScripts:
+      - name: Version from VERSION
+        script: |
+          V=$(tr -d "[:space:]" < "$SRCROOT/../VERSION")
+          P="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          if [ -n "$V" ] && [ -f "$P" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" "$P"
+          fi
+        inputFiles:
+          - $(SRCROOT)/../VERSION
+        basedOnDependencyAnalysis: false
   AIKeyboardShareExtension:
     type: app-extension
     platform: iOS
@@ -72,6 +94,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardiOS.Share
         INFOPLIST_FILE: AIKeyboardShareExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+    postBuildScripts:
+      - name: Version from VERSION
+        script: |
+          V=$(tr -d "[:space:]" < "$SRCROOT/../VERSION")
+          P="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          if [ -n "$V" ] && [ -f "$P" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" "$P"
+          fi
+        inputFiles:
+          - $(SRCROOT)/../VERSION
+        basedOnDependencyAnalysis: false
   AIKeyboardUITests:
     type: bundle.ui-testing
     platform: iOS

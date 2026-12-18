@@ -12,6 +12,11 @@ final class CandidatePanel: NSPanel {
     private var candidates: [String] = []
     private var selectedIndex: Int = 0
     private var onSelect: ((Int) -> Void)?
+    private var expandedMore = false
+    private var typedLiteral: String = ""
+    private var lastShowCandidates: [String] = []
+    private var lastShowSelected = 0
+    private weak var lastClient: IMKTextInput?
     private var lockedAnchor: NSRect?
     private var lockedFieldId = ""
     private var lastLineRect: NSRect = .zero
@@ -92,7 +97,7 @@ final class CandidatePanel: NSPanel {
             hidePanel()
             return
         }
-        self.candidates = Array(candidates.prefix(6))
+        self.candidates = Array(candidates.prefix(12))
         // End-to-end test hook: only while the tester flag file exists (dummy data), mirror the visible pills.
         let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"
         if FileManager.default.fileExists(atPath: flag) {
@@ -110,6 +115,12 @@ final class CandidatePanel: NSPanel {
         }
         self.selectedIndex = min(max(selectedIndex, 0), self.candidates.count - 1)
         self.onSelect = onSelect
+        // expandedMore preserved when toggling chevron; cleared when candidates change
+        if self.lastShowCandidates != candidates { self.expandedMore = false }
+        self.lastShowCandidates = candidates
+        self.lastShowSelected = self.selectedIndex
+        self.lastClient = client
+        self.typedLiteral = self.candidates.first(where: { !$0.contains(" ") }) ?? ""
         let (panelWidth, panelHeight) = rebuildSeparatedRows()
         layoutAndPosition(client: client, panelWidth: panelWidth, panelHeight: panelHeight)
         orderFrontRegardless()
@@ -157,11 +168,12 @@ final class CandidatePanel: NSPanel {
             var currentHeight: CGFloat = 0
 
             for (origIdx, text) in group {
+                let isLit = !text.contains(" ") && text == typedLiteral
                 let pill = CandidatePillView(
                     originalIndex: origIdx,
                     text: text,
                     maxWidth: maxContentWidth,
-                    isSelected: origIdx == selectedIndex
+                    isSelected: origIdx == selectedIndex || isLit
                 ) { [weak self] clickedIdx in
                     self?.onSelect?(clickedIdx)
                 }
@@ -188,8 +200,37 @@ final class CandidatePanel: NSPanel {
             }
         }
 
-        // Line 1: single words; Line 2+: sentences/phrases
-        appendWrappedGroup(wordGroup)
+        // 1.8: first word row shows a few options + chevron for the rest (iOS-style).
+        // 1.8: keep literal + 3 completions visible (screenshot bar); chevron for the rest.
+        let hasLiteral = wordGroup.first.map { !$0.1.contains(" ") && $0.1 == typedLiteral } ?? false
+        let collapsedMax = hasLiteral ? 4 : 3
+        let wordsToShow: [(Int, String)]
+        let wordsHidden: [(Int, String)]
+        if !expandedMore && wordGroup.count > collapsedMax {
+            wordsToShow = Array(wordGroup.prefix(collapsedMax))
+            wordsHidden = Array(wordGroup.dropFirst(collapsedMax))
+        } else {
+            wordsToShow = wordGroup
+            wordsHidden = []
+        }
+        appendWrappedGroup(wordsToShow)
+        if !wordsHidden.isEmpty || expandedMore && wordGroup.count > collapsedMax {
+            // Chevron pill toggles the extra word grid.
+            let chevron = CandidatePillView(originalIndex: -1, text: expandedMore ? "⌃" : "⌄", maxWidth: 40, isSelected: false) { [weak self] _ in
+                guard let self else { return }
+                self.expandedMore.toggle()
+                let sel = self.onSelect
+                self.show(candidates: self.lastShowCandidates, selectedIndex: self.lastShowSelected, client: self.lastClient, onSelect: sel ?? { _ in })
+            }
+            if var last = rows.last {
+                last.append(chevron)
+                rows[rows.count - 1] = last
+                rowWidths[rows.count - 1] = (rowWidths.last ?? 0) + 6 + chevron.pillWidth
+                rowHeights[rows.count - 1] = max(rowHeights.last ?? 0, chevron.pillHeight)
+                pillViews.append(chevron)
+            }
+            if expandedMore { appendWrappedGroup(wordsHidden) }
+        }
         appendWrappedGroup(sentenceGroup)
 
         for row in rows {

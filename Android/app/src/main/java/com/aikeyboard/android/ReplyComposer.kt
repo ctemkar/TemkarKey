@@ -138,6 +138,12 @@ object ReplyComposer {
                 listOf("$g How are you?", "Hey!", "Hi, what's up?")
             }
             has(listOf("see you", "bye", "good night", "talk later", "ttyl")) -> listOf("See you!", "Bye, take care", "Talk soon")
+            has(listOf("not working", "doesn't work", "broken", "issue", "problem", "bug", "failing", "failed")) && !isQ ->
+                listOf("I'll look into it", "Can you send a screenshot?", "On it")
+            has(listOf("i will", "i'll", "going to", "gonna", "planning to", "need to", "have to")) && !isQ ->
+                listOf("Ok, let me know", "How long will it take?", "Sounds good")
+            has(listOf("done", "finished", "shipped", "deployed", "uploaded", "merged")) && !isQ ->
+                listOf("Great, thanks", "I'll check it", "Ok")
             else -> listOf("Sounds good", "Got it, thanks", "Okay, noted")
         }
         return styleReplies(store, out).take(limit)

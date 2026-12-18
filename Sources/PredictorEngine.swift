@@ -6,6 +6,10 @@ import UIKit
 #endif
 #if canImport(AppKit)
 import AppKit
+import Carbon
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 #endif
 
 #if canImport(llama) && !targetEnvironment(simulator)
@@ -52,6 +56,15 @@ final class PredictorEngine: @unchecked Sendable {
 
     init(store: PersonalHistoryStore = .shared) {
         self.store = store
+        #if canImport(FoundationModels) && os(macOS)
+        if #available(macOS 26.0, *) {
+            Task.detached(priority: .utility) {
+                guard case .available = SystemLanguageModel.default.availability else { return }
+                let s = LanguageModelSession(instructions: "Short direct chat reply.")
+                s.prewarm()
+            }
+        }
+        #endif
         #if os(iOS)
         NotificationCenter.default.addObserver(
             forName: UIApplication.willResignActiveNotification,
@@ -336,13 +349,16 @@ final class PredictorEngine: @unchecked Sendable {
                 .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count }
             var wordPills = self.store.preferExtensionOverEcho(wordPills0, prefix: prefix, previousWord: guessPrev)
             wordPills = self.store.preferCommonPrefixOrder(wordPills, prefix: prefix)
+            wordPills = self.store.refineWordRow(wordPills, prefix: prefix, sentence: ctxSentence)
+            wordPills = self.store.withLiteralAndPossessives(wordPills, prefix: prefix)
             // 1.5: place the neighbour-key correction last, after every reranking: first when nothing completes the
             // typed letters exactly, otherwise third (exact-prefix matches keep their place).
             if let top = neighborHits.first {
                 let hasExact = wordPills.contains { $0.lowercased().hasPrefix(lpx) && $0.lowercased() != lpx && self.store.isStrongWord($0) }
                 wordPills.removeAll { $0.caseInsensitiveCompare(top) == .orderedSame }
                 // Exact completions exist ("cont" -> continuing): the correction goes after the top 3, never displacing them.
-                if hasExact { wordPills.insert(top, at: min(3, wordPills.count)) } else { wordPills.insert(top, at: 0) }
+                let litOff = (wordPills.first == prefix && !prefix.isEmpty) ? 1 : 0   // keep the literal typed text first
+                if hasExact { wordPills.insert(top, at: min(3 + litOff, wordPills.count)) } else { wordPills.insert(top, at: min(litOff, wordPills.count)) }
             }
             // Round 9: phrases built from the top word pills (his own sentences stay first).
             let recalledNow = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
@@ -350,7 +366,7 @@ final class PredictorEngine: @unchecked Sendable {
                 let jctx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
                 rawSentenceMatches = rawSentenceMatches.filter { self.store.phraseIsNatural($0) && self.store.junctionNatural(context: jctx, phrase: $0) }
             }
-            let extPhrases = self.store.extendWordsToPhrases(words: Array(wordPills.prefix(3)), prefix: prefix,
+            let extPhrases = self.store.extendWordsToPhrases(words: Array(wordPills.filter { $0.lowercased() != lpx }.prefix(3)), prefix: prefix,
                                                              exclude: rawSentenceMatches + recalledNow, limit: 3, context: ctxSentence)
             if rawSentenceMatches.isEmpty, extPhrases.isEmpty,
                let g = self.store.guessPhrase(candidates: rawHistory, sentence: sentence, hasTrailingSpace: sentence.hasSuffix(" "),
@@ -359,7 +375,8 @@ final class PredictorEngine: @unchecked Sendable {
             }
             // Full-sentence recall comes first and is shown verbatim.
             let recalled = self.store.recalledSentence(startingWith: sentence).map { [$0] } ?? []
-            var wordsFinal = Array(wordPills.prefix(3))
+            // 1.8: keep literal + completions + 's forms for the chevron panel (was top-3 only).
+            var wordsFinal = Array(wordPills.prefix(prefix.isEmpty ? 3 : 8))
             // De-duplicate after casing ("quickly" must not appear twice).
             do { var seenW = Set<String>(); wordsFinal = wordsFinal.filter { seenW.insert($0.lowercased().replacingOccurrences(of: "’", with: "'")).inserted } }
 
@@ -387,12 +404,22 @@ final class PredictorEngine: @unchecked Sendable {
             var phraseList: [String] = Array(phraseCands.prefix(3))
             // Keep the bar full: a 4th word when there are fewer than 2 phrases.
             if phraseList.count < 3, wordPills.count > wordsFinal.count {
-                var seenW = Set<String>(); wordsFinal = Array(wordPills.prefix(max(3, 6 - phraseList.count))).enumerated().filter { $0.offset < 3 || lpx.isEmpty || $0.element.lowercased().hasPrefix(lpx) || (neighborHits.first?.caseInsensitiveCompare($0.element) == .orderedSame) }.map { $0.element }.filter { seenW.insert($0.lowercased()).inserted }
+                // Keep literal (offset 0) plus at least 3 completions when a prefix is typed.
+                let minWordOffsets = lpx.isEmpty ? 3 : 4
+                var seenW = Set<String>(); wordsFinal = Array(wordPills.prefix(max(minWordOffsets, 6 - phraseList.count))).enumerated().filter { $0.offset < minWordOffsets || lpx.isEmpty || $0.element.lowercased().hasPrefix(lpx) || (neighborHits.first?.caseInsensitiveCompare($0.element) == .orderedSame) }.map { $0.element }.filter { seenW.insert($0.lowercased()).inserted }
             }
             do {
                 let actx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
                 let al = self.store.alignPhrases(words: wordsFinal, phrases: phraseList, prefix: prefix, context: actx, recalled: recalled)
                 wordsFinal = al.words; phraseList = Array(al.phrases.prefix(3))
+            }
+            wordsFinal = self.store.withLiteralAndPossessives(wordsFinal, prefix: prefix)   // keep literal/'s after align
+            if !prefix.isEmpty { wordsFinal = self.store.moreCompletions(wordsFinal, prefix: prefix) }
+            if !prefix.isEmpty { wordsFinal = self.store.preferCommonPrefixOrder(wordsFinal, prefix: prefix) }
+            let confNow: [String] = prefix.isEmpty ? PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence) : []
+            if !confNow.isEmpty {
+                var seenC = Set<String>()
+                phraseList = Array((confNow + phraseList).filter { seenC.insert($0.lowercased()).inserted }.prefix(3))
             }
             if !replyNow.isEmpty {
                 var seenR = Set<String>()
@@ -400,16 +427,72 @@ final class PredictorEngine: @unchecked Sendable {
             }
             // 1.5: mid-word the Mac bar is one row of 6; keep room for the phrases that extend the top words
             // (words came first and filled all 6 slots, so the phrases never showed).
+            // 1.8: with a typed prefix keep literal + 3 completions even when phrases fill the row.
+            let minWords = prefix.isEmpty ? 3 : 4
             let midWords: [String] = phraseList.isEmpty ? wordsFinal
-                : Array(wordsFinal.prefix(max(3, 6 - recalled.count - min(2, phraseList.count))))
+                : Array(wordsFinal.prefix(max(minWords, 6 - recalled.count - min(2, phraseList.count))))
             let immediateList = recalled + (prefix.isEmpty
                 ? (phraseList + wordsFinal)
                 : (midWords + phraseList + Array(wordsFinal.dropFirst(midWords.count))))
-            let immediate = self.showable(immediateList, recalled: recalled + replyNow, prefix: prefix)
+            let immediate = self.showable(immediateList, recalled: recalled + replyNow + confNow, prefix: prefix)
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
                     completion(immediate)
+                }
+            }
+
+            // 1.10: optional LLM endpoint (local llama-server/Ollama or a server). The bar above is already shown;
+            // a later answer only adds a phrase. Never for secure fields; nothing is logged or learned.
+            #if os(macOS)
+            let secureNow = IsSecureEventInputEnabled()
+            #else
+            let secureNow = RemoteLLM.inSecureField
+            #endif
+            #if canImport(FoundationModels) && os(macOS)
+            if #available(macOS 26.0, *), !secureNow, prefix.isEmpty, (trimmed.count >= 3 || (trimmed.isEmpty && incoming != nil) || !PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence).isEmpty) {
+                let basePhrases = phraseList, baseWords = wordsFinal, baseRecalled = recalled, baseReply = replyNow
+                let snap = ctxSentence
+                let topW = Array(wordMatches.prefix(6))
+                let prevTok = prevTokenForPhrases
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    guard let self, !token.isCancelled else { return }
+                    var llm = await Self.foundationContinuations(sentence: snap, incoming: incoming)
+                    guard !token.isCancelled, !llm.isEmpty else { return }
+                    if trimmed.isEmpty, let msg = incoming {
+                        llm = llm.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
+                    }
+                    let gated = self.store.relevantPhrases(
+                        llm, sentence: sentence, hasTrailingSpace: true, prefix: "",
+                        previousWord: prevTok, topWords: topW, hasConversation: incoming != nil,
+                        maxWords: 8, limit: 3, contextText: incoming ?? "")
+                    let ok = (gated.isEmpty ? llm : gated).filter { self.store.isShowablePill($0, typedPrefix: "") }
+                    guard !ok.isEmpty else { return }
+                    var seenL = Set<String>()
+                    let lead = trimmed.isEmpty ? Array(ok.prefix(2)) : Array(ok.prefix(1))
+                    let ph = Array((lead + basePhrases + ok.dropFirst(lead.count)).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(ok.prefix(3)), prefix: "")
+                    DispatchQueue.main.async {
+                        guard !token.isCancelled else { return }
+                        completion(final)
+                    }
+                }
+            }
+            #endif
+            if !secureNow, RemoteLLM.shared.isEnabled, prefix.isEmpty, trimmed.count >= 3 || (trimmed.isEmpty && incoming != nil) {
+                let basePhrases = phraseList, baseWords = wordsFinal, baseRecalled = recalled
+                RemoteLLM.shared.suggest(sentence: ctxSentence, incoming: incoming) { [weak self] llm in
+                    guard let self, !token.isCancelled, !llm.isEmpty else { return }
+                    let ok = llm.filter { self.store.isShowablePill($0, typedPrefix: "") }
+                    guard !ok.isEmpty else { return }
+                    var seenL = Set<String>()
+                    let lead = trimmed.isEmpty ? Array(ok.prefix(2)) : Array(ok.prefix(1))
+                    let ph = Array((lead + basePhrases + ok.dropFirst(lead.count)).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: "")
+                    DispatchQueue.main.async {
+                        guard !token.isCancelled else { return }
+                        completion(final)
+                    }
                 }
             }
 
@@ -566,7 +649,11 @@ final class PredictorEngine: @unchecked Sendable {
 
     private func deduplicate(_ items: [String]) -> [String] {
         var seen = Set<String>()
-        return items.filter { seen.insert($0.lowercased().replacingOccurrences(of: "’", with: "'")).inserted }
+        // 1.10: a brand form ("iPhone") is its own pill next to the literal "iphone".
+        return items.filter { x in
+            let l = x.lowercased().replacingOccurrences(of: "’", with: "'")
+            return seen.insert(PersonalHistoryStore.brandCasing[l] == x ? x : l).inserted
+        }
     }
 
     #if canImport(llama) && !targetEnvironment(simulator)
@@ -754,7 +841,7 @@ final class PredictorEngine: @unchecked Sendable {
     /// casing, recalled sentences untouched. Never empty.
     private func showable(_ items: [String], recalled: [String], prefix: String) -> [String] {
         let kept = items.filter { recalled.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix) }
-        var out = Array(self.deduplicate(kept.map { recalled.contains($0) ? $0 : self.ownCase($0) }).prefix(6))
+        var out = Array(self.deduplicate(kept.map { recalled.contains($0) || (!prefix.isEmpty && $0 == prefix) ? $0 : self.ownCase($0) }).prefix(6))
         if out.isEmpty { out = self.store.guessWords(prefix: prefix, previousWord: "", atStart: prefix.isEmpty, have: [], count: 3).filter { self.store.isShowablePill($0, typedPrefix: prefix) } }
         if out.isEmpty { out = ["the", "a", "to"] }
         return out
@@ -762,7 +849,48 @@ final class PredictorEngine: @unchecked Sendable {
 
     /// A single word he has typed before keeps his exact casing (WhatsApp, Nirun, emails).
     private func ownCase(_ item: String) -> String {
-        guard !item.contains(" "), let d = store.userDisplay(item) else { return item }
+        guard !item.contains(" "), let d = store.casedDisplay(item) else { return item }
         return d
     }
+
+#if canImport(FoundationModels) && os(macOS)
+@available(macOS 26.0, *)
+private static func foundationContinuations(sentence: String, incoming: String?) async -> [String] {
+    guard case .available = SystemLanguageModel.default.availability else { return [] }
+    let clean = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+    let style = "Style: short, direct, plain English, no emoji, no assistant talk. Prefer 2-8 words. Use proper brand casing (iPhone, iPad, WhatsApp, YouTube, GitHub, PayPal, TemkarKey, macOS, iOS)."
+    let low = clean.lowercased()
+    let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("yes correct") || low.hasPrefix("yes exactly")
+        || low.hasPrefix("that's what") || low.hasPrefix("thats what") || low.hasPrefix("yes,")
+    let instructions: String
+    let prompt: String
+    if clean.isEmpty {
+        instructions = "You write chat replies the user might send. " + style + " Output ONLY 3 reply lines, no numbering or quotes."
+        prompt = "Their last message: \(incoming ?? "")\nWrite 3 different short replies he could send:"
+    } else if isConfirm {
+        instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (1-6), one option per line, do not repeat what he already typed."
+        prompt = "Text so far: \(clean)\nContinue:"
+    } else {
+        instructions = "Finish the unfinished chat message. " + style + " Output ONLY the remaining words (1-6) that come next, one option per line, no numbering or quotes, do not repeat the typed text."
+        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Text so far: \(clean)\nContinue:"
+    }
+    do {
+        let session = LanguageModelSession(instructions: instructions)
+        let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.25, maximumResponseTokens: 36))
+        var lines = RemoteLLM.cleanLines(response.content, sentence: sentence)
+        if clean.isEmpty, let msg = incoming, !msg.isEmpty {
+            let cleaned = lines.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
+            lines = cleaned.isEmpty ? lines.filter { $0.split(separator: " ").count >= 2 } : cleaned
+        }
+        if isConfirm {
+            let conf = PersonalHistoryStore.confirmationContinuations(sentence: clean.hasSuffix(" ") || clean.hasSuffix(",") ? clean : clean + " ")
+            if !conf.isEmpty {
+                var seen = Set<String>()
+                lines = (conf + lines).filter { seen.insert($0.lowercased()).inserted }
+            }
+        }
+        return Array(lines.prefix(3))
+    } catch { return [] }
+}
+#endif
 }
