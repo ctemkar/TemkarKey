@@ -178,7 +178,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         inputView?.allowsSelfSizing = true
         layoutCandidateButtons()
         layoutPhraseButtons()
-        if captureCopiedContextIfNew() { schedulePredictions() }
+        // v1.19: no automatic clipboard read when the keyboard opens (it triggered the iOS "Allow Paste" prompt).
+        // Copied-message context is only read when he taps the paste-context button.
         showPhraseModelHintIfNeeded()
     }
 
@@ -198,25 +199,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let stamp = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
         let versionPill = "ⓘ TemkarKey v" + stamp
         updateCandidateBar(words: currentCandidates, phrases: [hint.map { $0 + " · " + stamp } ?? versionPill])
-    }
-
-    /// With Full Access, a message the user just copied (typically the other person's text) becomes
-    /// conversation context automatically for 5 minutes, the same as tapping the clipboard button.
-    /// The clipboard is only read when it changed since last time (changeCount needs no read), and
-    /// codes, links, passwords and single words are ignored. Nothing leaves the phone.
-    @discardableResult
-    private func captureCopiedContextIfNew() -> Bool {
-        guard hasFullAccess else { return false }
-        let pb = UIPasteboard.general
-        let key = "AIKeyboardLastClipChangeCount"
-        let change = pb.changeCount
-        guard UserDefaults.standard.integer(forKey: key) != change else { return false }
-        UserDefaults.standard.set(change, forKey: key)
-        guard pb.hasStrings, let clip = pb.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              Self.looksLikeMessage(clip) else { return false }
-        try? clip.write(to: Self.localContextURL(), atomically: true, encoding: .utf8)
-        pasteContextButton.tintColor = .systemBlue
-        return true
     }
 
     /// Keeps only phrases that fit: after a space the first word must be one of the top next-word

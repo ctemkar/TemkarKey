@@ -3,6 +3,9 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.19
+- iPhone paste prompt ("why does it ask me permission all the time to allow paste?"): the keyboard no longer reads the clipboard automatically when it opens (viewDidAppear called captureCopiedContextIfNew, which read UIPasteboard.general.string whenever the clipboard had changed). The clipboard is now read only when the paste-context button is tapped. Copied messages can still be used as reply context by tapping that button.
+
 ## 1.18
 - iPhone text size ("The text isn't big like the other keyboards"): letter keys 18/23/27 -> 23/25/27 pt (standard/large/extra large); 123, space and return 14 -> 16 pt on standard; shift/delete/globe icons scaled up with them.
 - iPhone word row: suggestion text 15 -> 17.5/18/19 pt; row height 34/40/46 -> 42/44/48 pt; chevron slightly larger.
