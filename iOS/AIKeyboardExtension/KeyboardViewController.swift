@@ -1706,22 +1706,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let title = idx < currentCandidates.count ? currentCandidates[idx] : ""
             let f = (btn.subviews.first(where: { $0 is UILabel }) as? UILabel)?.font ?? wordFont
             let textWidth = (title as NSString).size(withAttributes: [.font: f]).width
-            natural.append(max(44, ceil(textWidth) + 24))
+            // v1.22: slot hugs the word; ~11 pt each side so neighbouring words sit ~22-24 pt apart (Apple-like).
+            natural.append(ceil(textWidth) + 22)
         }
         let sepsW = CGFloat(wordSeparators.count) * t
         let naturalTotal = natural.reduce(0, +) + sepsW + chevW
-        var widths = natural
-        // Native bar: spread the items evenly across the row when they fit.
-        if !expandedWordMore, avail > 0, naturalTotal < avail, !wordBtns.isEmpty {
-            let slots = CGFloat(wordBtns.count)
-            let even = (avail - chevW - sepsW) / slots
-            if even >= (natural.max() ?? 0) {
-                widths = Array(repeating: even, count: wordBtns.count)
-            } else {
-                let extra = (avail - naturalTotal) / slots
-                widths = natural.map { $0 + extra }
-            }
-        }
+        // v1.22: never stretch slots across the row; lay words left to right with fixed gaps.
+        let widths = natural
+        _ = (avail, naturalTotal)
         var x: CGFloat = 0
         var sepIdx = 0
         for (idx, btn) in candidateButtons.enumerated() {
@@ -1745,7 +1737,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             if let hl = literalHighlightViews[btn.tag] {
                 let lw = ((hl.superview === btn ? (btn.subviews.first(where: { $0 is UILabel }) as? UILabel)?.text : nil) ?? "") as NSString
                 let tw = lw.size(withAttributes: [.font: wordFont]).width
-                let hw = min(w - 6, max(tw + 18, 36))
+                let hw = min(w, max(tw + 14, 28))
                 hl.frame = CGRect(x: floor((w - hw) / 2), y: 3, width: hw, height: height - 6)
             }
             x += w

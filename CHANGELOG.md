@@ -3,6 +3,11 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.22
+- iPhone word row spacing ("There is too much gap between in the letters"): word suggestions are no longer stretched evenly across the row. They are laid out left to right, each slot hugging its word (text width + 22 pt instead of at least 44 pt), so neighbouring words sit about 22-24 pt apart including the hairline divider, close to Apple's bar. Long rows still scroll and keep the chevron; font size unchanged (26 pt).
+- Literal-word highlight hugs the typed word more closely.
+- Phrase row was already packed left to right and is unchanged.
+
 ## 1.21
 - iPhone suggestion size ("Look at this size"): word-row text 19/20/21 -> 26/27/28 pt (standard/large/extra large), row height 38/40/44 -> 42/44/46 pt. Phrase-row text 18/19/20 -> 26/27/28 pt, row height 34 -> 40 pt. Phrase list mode uses the same 26/27/28 pt, list height 108 -> 132 pt.
 - Word labels no longer shrink to fit (adjustsFontSizeToFitWidth removed); long words keep full size and the row scrolls.
