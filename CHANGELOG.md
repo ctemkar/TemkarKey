@@ -3,6 +3,11 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.21
+- iPhone suggestion size ("Look at this size"): word-row text 19/20/21 -> 26/27/28 pt (standard/large/extra large), row height 38/40/44 -> 42/44/46 pt. Phrase-row text 18/19/20 -> 26/27/28 pt, row height 34 -> 40 pt. Phrase list mode uses the same 26/27/28 pt, list height 108 -> 132 pt.
+- Word labels no longer shrink to fit (adjustsFontSizeToFitWidth removed); long words keep full size and the row scrolls.
+- Letter keys unchanged (25/27/29 pt). Phrase row above word row, hairline dividers, literal highlight, chevron, visible Auto/list/paste/size buttons and no automatic clipboard read unchanged.
+
 ## 1.20
 - iPhone text size and spacing ("still not as big as the text on the apple keyboard, its got too much space around it"):
   - Letter keys 23/25/27 -> 25/27/29 pt (standard/large/extra large); 123, space and return 16 -> 17 pt on standard. Row gap between key rows 8 -> 7 pt; key area side margins 4 -> 3 pt, bottom 6 -> 4 pt.
