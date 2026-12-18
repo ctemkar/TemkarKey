@@ -469,9 +469,12 @@ final class PredictorEngine: @unchecked Sendable {
                     }
                     // v1.14: validate on-device model continuations with llmPhraseIsValid (no tiny collocation table gate)
                     // and lead the phrase row with 1-2 valid model continuations behind recalled/reply/confirmations.
-                    let expandedLLM: [String] = llm.compactMap { line in
+                    let expandedLLM: [String] = llm.compactMap { rawLine in
+                        let line = self.store.normalizeMidSentenceCasing(context: phraseCtx, phrase: rawLine)
                         if self.store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: snapPrefix) { return line }
-                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix) { return exp }
+                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix) {
+                            return self.store.normalizeMidSentenceCasing(context: phraseCtx, phrase: exp)
+                        }
                         return nil
                     }
                     let conf = PersonalHistoryStore.confirmationContinuations(sentence: snap.hasSuffix(" ") ? snap : snap + " ")
@@ -904,7 +907,7 @@ private static func foundationContinuations(sentence: String, incoming: String?,
         instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (2-6), one option per line, do not repeat what he already typed."
         prompt = "Text so far: \(clean)\nContinue:"
     } else if prefix.isEmpty {
-        instructions = "Continue the user's English sentence with the next 2 to 5 words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations, no repeating the given text. " + style + " Do not repeat any words from the prompt."
+        instructions = "Continue the user's unfinished English sentence mid-sentence with the next 2 to 5 grammatical words. Start lowercase unless a proper noun or I. Do not start a new sentence or question, and do not repeat words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations. " + style + " Do not repeat any words from the prompt."
         prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Continue: \"\(tail) \""
     } else {
         let beforePrefix = tail.lowercased().hasSuffix(prefix.lowercased())

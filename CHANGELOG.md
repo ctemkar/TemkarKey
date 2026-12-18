@@ -3,6 +3,10 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.15
+- Grammar junction guard (iPhone and Mac, applied to both rule phrases and on-device LLM continuations): enforces subject-verb agreement, modal/auxiliary/infinitive verb forms ("Should I am/can", "Can you should", "I can't to", "He has to the same", "It doesn't good enough", "Let me the details", "They are you going", "are Use PayPal", "from this Start..."), a/an article matching ("a as possible", "a update", "an video"), and blocks repeated-word LLM spam ("Getting, Getting, Getting").
+- Mid-sentence capitalization normalizer: lowercases unnecessary sentence-initial capitals on mid-sentence LLM continuations ("I have A new project" -> "a new project", "You can Open the app" -> "open the app") while preserving "I", brands (iPhone, YouTube, PayPal, TemkarKey), acronyms, days/months, and learned proper nouns.
+
 ## 1.14
 - On-device LLM continuation gate (iPhone and Mac): replaced the strict collocation-table gate for Apple FoundationModels lines with llmPhraseIsValid, so natural continuations ("clear enough", "on the screen", "later today", "message now", "if it's ready", "on YouTube") reach the phrase row and lead ahead of filler rules (behind exact recalled sentences and confirmations). Added modern words ("screenshot", "thumbnail", etc.) to protected vocabulary.
 - Mid-word LLM prompt & cleanup: fixed typed-text stripping so mid-word prefix is never stripped, stripped markdown/bullets/echoes/refusals, re-attached prefix on suffix-only returns, and added concrete examples to the prompt.

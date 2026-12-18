@@ -2703,6 +2703,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "long", "short", "big", "small", "new", "old", "same", "real", "ok", "okay", "tired", "sick",
         "better", "worse", "open", "full", "strong", "safe", "glad", "afraid"
     ]
+    static let beNegations: Set<String> = [
+        "not", "never", "aren't", "isn't", "wasn't", "weren't", "ain't",
+        "arent", "isnt", "wasnt", "werent"
+    ]
+    static let doNegations: Set<String> = [
+        "don't", "doesn't", "didn't", "dont", "doesnt", "didnt"
+    ]
     static let negationWords: Set<String> = [
         "not", "no", "never", "aren't", "isn't", "wasn't", "weren't", "ain't", "don't", "doesn't", "didn't",
         "can't", "won't", "couldn't", "wouldn't", "shouldn't", "haven't", "hasn't", "hadn't", "cannot",
@@ -2763,7 +2770,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     static func grammaticalComplements(_ prev: String, _ lead: String) -> [String]? {
         let p = prev.lowercased(), l = lead.lowercased()
-        guard negationWords.contains(p), adjectiveLike.contains(l) else { return nil }
+        guard beNegations.contains(p), adjectiveLike.contains(l) else { return nil }
         if l == "sure" || l == "ready" || l == "done" || l == "available" { return ["yet", "enough", "now"] }
         return ["enough", "yet", "anymore", "now", "today"]
     }
@@ -2893,6 +2900,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if !wordFollowsContext(grown, w, allowPersonal: !c.isEmpty) { return false }
             grown.append(w)
         }
+        guard grammarJunctionOK(context: context, phrase: phrase) else { return false }
         return phraseIsNatural(phrase)
     }
 
@@ -2902,7 +2910,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "here are", "the text ends with", "unfinished word", "write only", "output only",
         "sentence before", "completions:", "options:", "suggestions:", "sorry,",
         "i can't", "i cannot", "as an ai", "sure, here", "got it.", "i'm sorry",
-        "type a new message", "type your password", "sentence 1:", "sentence 2:", "sentence 3:", "option 1:", "option 2:"
+        "type a new message", "type your password", "sentence 1:", "sentence 2:", "sentence 3:", "sentence one:", "sentence two:", "sentence three:", "option 1:", "option 2:", "option one:", "line 1:", "line 2:"
     ]
 
     private static let llmRestartOpeners: Set<String> = [
@@ -3027,9 +3035,214 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return false
     }
 
+    // MARK: - v1.15: grammatical junction, agreement, article & mid-sentence casing
+
+    private static let imperativeVerbs: Set<String> = [
+        "use", "open", "send", "start", "try", "check", "click", "tap", "launch", "record",
+        "buy", "call", "go", "make", "take", "give", "get", "show", "tell", "ask", "appreciate", "install", "update", "create", "delete", "remove", "add", "edit", "save", "share", "copy", "paste"
+    ]
+    private static let conjugatedBe: Set<String> = ["am", "is", "are", "was", "were"]
+    private static let allModals: Set<String> = [
+        "can", "could", "will", "would", "should", "may", "might", "must",
+        "can't", "couldn't", "won't", "wouldn't", "shouldn't", "cannot"
+    ]
+    private static let thirdPersonSingularVerbs: Set<String> = [
+        "goes", "makes", "works", "shows", "seems", "takes", "gives", "comes",
+        "wants", "needs", "likes", "looks", "feels", "says", "knows", "thinks", "does", "has", "is"
+    ]
+    private static let toInfinitiveTriggers: Set<String> = [
+        "want", "wants", "wanted", "need", "needs", "needed", "have", "has", "had",
+        "going", "try", "trying", "tried", "like", "love", "hope", "plan", "decide", "decided",
+        "ready", "able", "used", "supposed", "forgot", "remember", "how", "seem", "seems", "seemed"
+    ]
+    private static let vowelSoundExceptionConsonant: [String] = [
+        "user", "use", "useful", "useless", "usual", "usually", "unit", "unique", "universal", "university", "union", "one", "once", "euro", "european"
+    ]
+    private static let consonantSoundExceptionVowel: Set<String> = [
+        "hour", "hours", "hourly", "honest", "honestly", "honor", "honour", "heir", "herb"
+    ]
+    private static let daysAndMonths: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"
+    ]
+    private static let subjectPronouns: Set<String> = ["i", "you", "he", "she", "it", "we", "they"]
+
+    private static func startsWithVowelSound(_ word: String) -> Bool {
+        let lw = word.lowercased()
+        guard let first = lw.first, first.isLetter else { return false }
+        if consonantSoundExceptionVowel.contains(lw) { return true }
+        if vowelSoundExceptionConsonant.contains(where: { lw.hasPrefix($0) }) { return false }
+        return "aeiou".contains(first)
+    }
+
+    /// Checks grammatical agreement, verb form, article (a/an), and word repetition at the
+    /// junction between context and phrase. Applied to BOTH rule phrases and LLM continuations.
+    func grammarJunctionOK(context: String, phrase: String) -> Bool {
+        let p = phrase.split(separator: " ").map {
+            String($0).lowercased().replacingOccurrences(of: "’", with: "'")
+                .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+        }.filter { !$0.isEmpty }
+        guard !p.isEmpty else { return false }
+
+        // 1. No consecutive repeated words ("been, been, been", "getting, getting, getting")
+        for i in 1..<p.count {
+            if p[i] == p[i - 1] { return false }
+        }
+        if p.count >= 3 && Set(p).count == 1 { return false }
+
+        let c = Self.phraseContextWords(context)
+        guard let lastCtx = c.last else { return true }
+        let prevCtx = c.count >= 2 ? c[c.count - 2] : nil
+        let first = p[0]
+        let second = p.count >= 2 ? p[1] : nil
+
+        // 2. Never repeat the last context word
+        if first == lastCtx { return false }
+
+        // 3. Article a / an agreement and invalid words after a/an
+        if lastCtx == "a" || lastCtx == "an" {
+            if Self.prepositionWords.contains(first) || Self.determinerWords.contains(first)
+                || Self.conjugatedBe.contains(first) || first == "as" || first == "that" { return false }
+            if first.first?.isLetter == true {
+                let vowel = Self.startsWithVowelSound(first)
+                if lastCtx == "a" && vowel { return false }
+                if lastCtx == "an" && !vowel { return false }
+            }
+        }
+
+        // 4. Determiner clashes ("the the", "this the", "this on", "from this Start a new project.")
+        if Self.determinerWords.contains(lastCtx) {
+            if Self.determinerWords.contains(first) || Self.prepositionWords.contains(first) { return false }
+            if Self.imperativeVerbs.contains(first) && phrase.trimmingCharacters(in: .whitespaces).hasSuffix(".") {
+                return false
+            }
+        }
+
+        // 5. Preposition clashes & invalid verbs after prepositions ("Thanks for Appreciate your time.")
+        if Self.prepositionWords.contains(lastCtx) {
+            if Self.prepositionWords.contains(first) { return false }
+            if Self.conjugatedBe.contains(first) || first == "did" || first == "does" || first == "appreciate" { return false }
+            if lastCtx == "for" && Self.imperativeVerbs.contains(first) { return false }
+        }
+
+        // 6. Infinitive "to" after triggers ("He has to the same", "want to going", "want to went")
+        if lastCtx == "to", let prev = prevCtx, Self.toInfinitiveTriggers.contains(prev) {
+            if Self.determinerWords.contains(first) || Self.conjugatedBe.contains(first)
+                || Self.thirdPersonSingularVerbs.contains(first)
+                || ["to", "going", "went", "did", "done"].contains(first) { return false }
+        }
+
+        // 7. "let me" / "let us" / "let's" must be followed by a bare verb, not a determiner or preposition
+        if (lastCtx == "me" || lastCtx == "us") && prevCtx == "let" || lastCtx == "let's" {
+            if Self.determinerWords.contains(first) || Self.prepositionWords.contains(first)
+                || Self.conjugatedBe.contains(first) || Self.thirdPersonSingularVerbs.contains(first) { return false }
+        }
+
+        // 8. Subject-verb agreement & modal+subject questions ("Should I am", "Should I can", "Can you should")
+        if lastCtx == "i" {
+            if let prev = prevCtx, Self.allModals.contains(prev) {
+                if Self.conjugatedBe.contains(first) || Self.allModals.contains(first)
+                    || Self.thirdPersonSingularVerbs.contains(first) || first == "did" { return false }
+            }
+            if ["is", "are", "has", "does"].contains(first) { return false }
+            if Self.allModals.contains(first), let s2 = second, Self.subjectPronouns.contains(s2) { return false }
+        } else if lastCtx == "you" || lastCtx == "we" || lastCtx == "they" {
+            if let prev = prevCtx, Self.allModals.contains(prev) {
+                if Self.conjugatedBe.contains(first) || Self.allModals.contains(first)
+                    || Self.thirdPersonSingularVerbs.contains(first) || first == "did" { return false }
+            } else {
+                if ["is", "am", "was", "has", "does"].contains(first) { return false }
+            }
+        } else if lastCtx == "he" || lastCtx == "she" || lastCtx == "it" {
+            if let prev = prevCtx, Self.allModals.contains(prev) {
+                if Self.conjugatedBe.contains(first) || Self.allModals.contains(first)
+                    || Self.thirdPersonSingularVerbs.contains(first) || first == "did" { return false }
+            } else {
+                if ["am", "are", "were", "have", "do", "don't"].contains(first) { return false }
+            }
+        }
+
+        // 9. After conjugated be ("They are you going", "The suggestions are Use PayPal.", "is are")
+        if Self.conjugatedBe.contains(lastCtx) {
+            if Self.conjugatedBe.contains(first) { return false }
+            if prevCtx != nil {
+                if first == "you" { return false }
+                if Self.imperativeVerbs.contains(first) { return false }
+            }
+        }
+
+        // 10. After do-negations ("It doesn't good enough", "It doesn't Is it broken?") & modals ("I can't to the same")
+        if Self.doNegations.contains(lastCtx) || lastCtx == "do" || lastCtx == "does" || lastCtx == "did" {
+            if Self.determinerWords.contains(first) || Self.conjugatedBe.contains(first)
+                || Self.allModals.contains(first) || Self.thirdPersonSingularVerbs.contains(first)
+                || first == "to" || first == "did" { return false }
+            if Self.doNegations.contains(lastCtx) && (Self.adjectiveLike.contains(first) || Self.subjectPronouns.contains(first)) { return false }
+            if phrase.trimmingCharacters(in: .whitespaces).hasSuffix("?") && Self.doNegations.contains(lastCtx) { return false }
+        }
+        if Self.allModals.contains(lastCtx) {
+            if first == "to" || Self.determinerWords.contains(first) || Self.conjugatedBe.contains(first)
+                || Self.allModals.contains(first) || Self.thirdPersonSingularVerbs.contains(first) { return false }
+            if Self.adjectiveLike.contains(first) { return false }
+        }
+
+        // 11. After have/has/had ("have went", "has go", "has to the same")
+        if lastCtx == "have" || lastCtx == "has" || lastCtx == "had" {
+            if ["went", "go", "is", "am", "are", "was", "were", "does", "did", "make", "take", "give", "see", "do"].contains(first) { return false }
+            if first == "to", let s2 = second, Self.determinerWords.contains(s2) { return false }
+        }
+
+        // 12. After "much" ("It is much been")
+        if lastCtx == "much" && ["been", "is", "are", "was", "were"].contains(first) { return false }
+
+        // 13. After "know" ("Let me know what about", "Let me know because you")
+        if lastCtx == "know" {
+            if first == "because" { return false }
+            if first == "what" && second == "about" { return false }
+        }
+
+        // 14. After "checking" ("Just checking Is the battery...") -> needs "if"/"in"/"on"/"the"/etc., not an unlinked question
+        if lastCtx == "checking" && ["is", "are", "was", "were", "did", "do", "does", "can", "will"].contains(first) {
+            return false
+        }
+
+        // 15. Singular "my iPhone" / "this video" + plural "aren't" / "are"
+        if first == "iphone" && (second == "aren't" || second == "are") { return false }
+
+        // 16. After object "you" ("call you ", "see you ", "thank you "): reject subject-verb continuations ("will you", "want to")
+        if lastCtx == "you", let prev = prevCtx, ["call", "see", "thank", "help", "tell", "ask", "meet", "text", "email", "message", "contact", "update", "ping", "reach", "send"].contains(prev) {
+            if Self.allModals.contains(first) || ["want", "need", "have", "are", "were", "do", "don't", "lie"].contains(first) { return false }
+        }
+        // 17. Generic filler "the same" after prepositions/verbs ("Thanks for the same", "He has to the same")
+        if p == ["the", "same"] && ["for", "to", "of", "see"].contains(lastCtx) { return false }
+
+        return true
+    }
+
+    /// Lowercases an unnecessary sentence-initial capital on a mid-sentence continuation
+    /// ("I have " + "A new project idea." -> "a new project idea."), while preserving "I",
+    /// brands (iPhone, YouTube, PayPal...), acronyms (AI, API), days/months, and learned proper nouns.
+    func normalizeMidSentenceCasing(context: String, phrase: String) -> String {
+        var out = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !out.isEmpty else { return out }
+        while out.hasSuffix(",") { out.removeLast(); out = out.trimmingCharacters(in: .whitespaces) }
+        guard !out.isEmpty else { return out }
+        let trimmedCtx = context.trimmingCharacters(in: .whitespaces)
+        guard !trimmedCtx.isEmpty else { return out }
+        if let last = trimmedCtx.last, ".!?\n".contains(last) { return out }
+        let firstTok = out.split(separator: " ").first.map(String.init) ?? ""
+        let cleanFirst = firstTok.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+        guard let ch = cleanFirst.first, ch.isUppercase else { return out }
+        let lower = cleanFirst.lowercased()
+        if lower == "i" || lower.hasPrefix("i'") || lower.hasPrefix("i’") { return out }
+        if cleanFirst.count >= 2 && cleanFirst == cleanFirst.uppercased() { return out }
+        if Self.brandCasing[lower] != nil || Self.daysAndMonths.contains(lower) { return out }
+        if let own = userDisplay(lower), let of = own.first, of.isUppercase { return out }
+        return out.prefix(1).lowercased() + out.dropFirst()
+    }
+
     /// Validates an on-device FoundationModels continuation without requiring every word pair to be
-    /// in the small collocation tables. Rejects junk, mash, prompt echoes, clear restarts, and
-    /// unrelated clause idioms ("aren't" + "good morning", "video" + "of course").
+    /// in the small collocation tables. Rejects junk, mash, prompt echoes, clear restarts,
+    /// grammatical junction errors, and unrelated clause idioms.
     func llmPhraseIsValid(context: String, phrase: String, prefix: String) -> Bool {
         let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 60 else { return false }
@@ -3066,7 +3279,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         } else {
             if p == ["the", "same"] { return false }
         }
-        return true
+        return grammarJunctionOK(context: context, phrase: trimmed)
     }
 
     /// If the model returned a single completed word mid-word (e.g. "See" for "As you can s"),

@@ -1275,9 +1275,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                         let elapsedMs = Int(Date().timeIntervalSince(t0) * 1000)
                         if Task.isCancelled { return }
                         let phraseCtx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
-                        let gatedPhrases: [String] = llmPhrases.compactMap { line in
+                        let gatedPhrases: [String] = llmPhrases.compactMap { rawLine in
+                            let line = store.normalizeMidSentenceCasing(context: phraseCtx, phrase: rawLine)
                             if store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: prefix) { return line }
-                            if let exp = store.expandSingleWordLLM(line, context: phraseCtx, prefix: prefix) { return exp }
+                            if let exp = store.expandSingleWordLLM(line, context: phraseCtx, prefix: prefix) {
+                                return store.normalizeMidSentenceCasing(context: phraseCtx, phrase: exp)
+                            }
                             return nil
                         }
                         if !llmPhrases.isEmpty {
@@ -1343,7 +1346,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (2-6), one per line, do not repeat typed text."
             prompt = "Text so far: \(cleanSentence)\nContinue:"
         } else if hasTrailingSpace {
-            instructions = "Continue the user's English sentence with the next 2 to 5 words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations, no repeating the given text. " + style + " Do not repeat any words from the prompt."
+            instructions = "Continue the user's unfinished English sentence mid-sentence with the next 2 to 5 grammatical words. Start lowercase unless a proper noun or I. Do not start a new sentence or question, and do not repeat words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations. " + style + " Do not repeat any words from the prompt."
             prompt = "Continue: \"\(tail) \""
         } else {
             let beforePrefix = tail.lowercased().hasSuffix(prefix.lowercased())
