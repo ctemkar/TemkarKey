@@ -3,6 +3,11 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.16
+- Inverted-question modal grammar: allows determiner subjects after inverted-question modals ("When will the new update be released?", "Will the app...") while blocking WH-word restarts ("When will how...") and declarative modal+determiner clashes ("I will the...").
+- Mid-word LLM cleanup & anti-spam: un-stutters hyphenated prefixes ("Ch-check..." -> "check..."), drops echoed incomplete prefix+space ("fr friends"), blocks colon/unbalanced-quote prompt echoes ("sentence: ..."), blocks comma-separated word-list spam and repeated content words, and capitalizes after sentence-ending punctuation ("Sounds good! let's..." -> "Let's...").
+- Reply & chip quality: added question/modal stopwords ("where", "should", etc.) to ownReplyCandidates so unrelated memories ("Where is the coconut oil...") no longer match "Where should we meet?", and deduplicated near-identical phrase chips sharing the same opening words.
+
 ## 1.15
 - Grammar junction guard (iPhone and Mac, applied to both rule phrases and on-device LLM continuations): enforces subject-verb agreement, modal/auxiliary/infinitive verb forms ("Should I am/can", "Can you should", "I can't to", "He has to the same", "It doesn't good enough", "Let me the details", "They are you going", "are Use PayPal", "from this Start..."), a/an article matching ("a as possible", "a update", "an video"), and blocks repeated-word LLM spam ("Getting, Getting, Getting").
 - Mid-sentence capitalization normalizer: lowercases unnecessary sentence-initial capitals on mid-sentence LLM continuations ("I have A new project" -> "a new project", "You can Open the app" -> "open the app") while preserving "I", brands (iPhone, YouTube, PayPal, TemkarKey), acronyms, days/months, and learned proper nouns.

@@ -486,8 +486,7 @@ final class PredictorEngine: @unchecked Sendable {
                         !priorityRules.contains(p) && self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
                     }
                     guard !expandedLLM.isEmpty || (priorityRules.count + otherRules.count) != basePhrases.count else { return }
-                    var seenL = Set<String>()
-                    let ph = Array((priorityRules + Array(expandedLLM.prefix(2)) + otherRules).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    let ph = PersonalHistoryStore.dedupeNearDuplicatePhrases(priorityRules + Array(expandedLLM.prefix(2)) + otherRules, limit: 3)
                     guard !ph.isEmpty else { return }
                     let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(expandedLLM.prefix(3)), prefix: snapPrefix)
                     DispatchQueue.main.async {

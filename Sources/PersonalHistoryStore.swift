@@ -2910,7 +2910,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "here are", "the text ends with", "unfinished word", "write only", "output only",
         "sentence before", "completions:", "options:", "suggestions:", "sorry,",
         "i can't", "i cannot", "as an ai", "sure, here", "got it.", "i'm sorry",
-        "type a new message", "type your password", "sentence 1:", "sentence 2:", "sentence 3:", "sentence one:", "sentence two:", "sentence three:", "option 1:", "option 2:", "option one:", "line 1:", "line 2:"
+        "type a new message", "type your password", "sentence:", "sentence 1:", "sentence 2:", "sentence 3:", "sentence one:", "sentence two:", "sentence three:", "option 1:", "option 2:", "option one:", "line 1:", "line 2:"
     ]
 
     private static let llmRestartOpeners: Set<String> = [
@@ -2974,8 +2974,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
                         }
                     }
                 }
-                // Drop degenerate "s sure..." where the model echoed the 1-letter prefix + space
-                if line.lowercased().hasPrefix(lp + " ") && lp.count == 1 && lp != "a" && lp != "i" { continue }
+                // Un-stutter hyphenated prefix ("Ch-check your iPhone settings." -> "check your iPhone settings.")
+                if line.lowercased().hasPrefix(lp + "-") {
+                    let afterDash = String(line.dropFirst(lp.count + 1))
+                    if afterDash.lowercased().hasPrefix(lp) { line = afterDash }
+                }
+                // Drop degenerate "s sure..." / "fr friends" where the model echoed an incomplete prefix + space
+                if line.lowercased().hasPrefix(lp + " ") && lp != "a" && lp != "i" && !commonEnglishWordSet.contains(lp) { continue }
                 // Re-attach prefix if model returned only the suffix ("uided" for "g" -> "guided")
                 if !line.lowercased().hasPrefix(lp) {
                     let firstTok = line.split(separator: " ").first.map(String.init) ?? ""
@@ -3066,6 +3071,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"
     ]
     private static let subjectPronouns: Set<String> = ["i", "you", "he", "she", "it", "we", "they"]
+    private static let whWords: Set<String> = ["what", "when", "where", "why", "how", "who", "which"]
 
     private static func startsWithVowelSound(_ word: String) -> Bool {
         let lw = word.lowercased()
@@ -3084,11 +3090,17 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }.filter { !$0.isEmpty }
         guard !p.isEmpty else { return false }
 
-        // 1. No consecutive repeated words ("been, been, been", "getting, getting, getting")
+        // 1. No consecutive repeated words ("been, been, been"), comma-list spam ("YouTube videos, YouTube ads, YouTube playlists."),
+        // or repeated content words inside a short continuation.
         for i in 1..<p.count {
             if p[i] == p[i - 1] { return false }
         }
         if p.count >= 3 && Set(p).count == 1 { return false }
+        if phrase.filter({ $0 == "," }).count >= 2 { return false }
+        var seenContent = Set<String>()
+        for w in p where !Self.phraseFunctionWords.contains(w) && w.count >= 3 {
+            if !seenContent.insert(w).inserted { return false }
+        }
 
         let c = Self.phraseContextWords(context)
         guard let lastCtx = c.last else { return true }
@@ -3180,8 +3192,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if phrase.trimmingCharacters(in: .whitespaces).hasSuffix("?") && Self.doNegations.contains(lastCtx) { return false }
         }
         if Self.allModals.contains(lastCtx) {
-            if first == "to" || Self.determinerWords.contains(first) || Self.conjugatedBe.contains(first)
-                || Self.allModals.contains(first) || Self.thirdPersonSingularVerbs.contains(first) { return false }
+            if first == "to" || Self.conjugatedBe.contains(first)
+                || Self.allModals.contains(first) || Self.thirdPersonSingularVerbs.contains(first)
+                || Self.whWords.contains(first) { return false }
+            // Inverted questions ("When will the new update...", "Will the app...") take a determiner subject;
+            // declarative subject+modal ("I will the...") does not.
+            let isInvertedQ = prevCtx == nil || Self.whWords.contains(prevCtx!)
+            if !isInvertedQ && Self.determinerWords.contains(first) { return false }
             if Self.adjectiveLike.contains(first) { return false }
         }
 
@@ -3227,8 +3244,14 @@ final class PersonalHistoryStore: @unchecked Sendable {
         while out.hasSuffix(",") { out.removeLast(); out = out.trimmingCharacters(in: .whitespaces) }
         guard !out.isEmpty else { return out }
         let trimmedCtx = context.trimmingCharacters(in: .whitespaces)
-        guard !trimmedCtx.isEmpty else { return out }
-        if let last = trimmedCtx.last, ".!?\n".contains(last) { return out }
+        if trimmedCtx.isEmpty || (trimmedCtx.last.map({ ".!?\n".contains($0) }) == true) {
+            // Sentence start: ensure first letter is capitalized unless brand casing starts lowercase (iPhone, iPad, macOS, iOS)
+            let firstTok0 = out.split(separator: " ").first.map(String.init) ?? ""
+            let lower0 = firstTok0.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+            if Self.brandCasing[lower0] != nil { return out }
+            if let f = out.first, f.isLowercase { return out.prefix(1).uppercased() + out.dropFirst() }
+            return out
+        }
         let firstTok = out.split(separator: " ").first.map(String.init) ?? ""
         let cleanFirst = firstTok.trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
         guard let ch = cleanFirst.first, ch.isUppercase else { return out }
@@ -3248,6 +3271,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         guard !trimmed.isEmpty, trimmed.count <= 60 else { return false }
         let low = trimmed.lowercased()
         if Self.llmEchoOrRefusalFragments.contains(where: { low.contains($0) }) { return false }
+        if trimmed.contains(":") || (trimmed.filter({ $0 == "\"" }).count % 2 == 1) { return false }
         let rawTokens = trimmed.split(separator: " ").map(String.init)
         guard rawTokens.count >= 2 && rawTokens.count <= 6 else { return false }
         for tok in rawTokens {
@@ -3280,6 +3304,32 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if p == ["the", "same"] { return false }
         }
         return grammarJunctionOK(context: context, phrase: trimmed)
+    }
+
+    /// Removes near-duplicate phrase chips that share the same first 2 words or where one is a
+    /// prefix of an earlier kept phrase ("knock on the door." + "knock on the door, please.").
+    static func dedupeNearDuplicatePhrases(_ phrases: [String], limit: Int = 3) -> [String] {
+        var out: [String] = []
+        var keptKeys: [[String]] = []
+        for p in phrases {
+            let toks = p.lowercased().split(separator: " ").map {
+                String($0).trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+            }.filter { !$0.isEmpty }
+            guard !toks.isEmpty else { continue }
+            let dup = keptKeys.contains { k in
+                if k == toks { return true }
+                let m = min(k.count, toks.count)
+                if m >= 2 && Array(k.prefix(m)) == Array(toks.prefix(m)) { return true }
+                if m >= 3 && Array(k.prefix(3)) == Array(toks.prefix(3)) { return true }
+                return false
+            }
+            if !dup {
+                keptKeys.append(toks)
+                out.append(p)
+                if out.count >= limit { break }
+            }
+        }
+        return out
     }
 
     /// If the model returned a single completed word mid-word (e.g. "See" for "As you can s"),
@@ -4813,7 +4863,9 @@ extension PersonalHistoryStore {
     private func ownReplyCandidates(to incomingLower: String, limit: Int) -> [String] {
         let stop: Set<String> = ["the", "a", "an", "to", "of", "and", "or", "is", "are", "was", "were", "be", "you", "your", "i", "me", "my",
                                  "we", "it", "this", "that", "for", "on", "in", "at", "by", "with", "can", "could", "would", "will", "do",
-                                 "did", "have", "has", "please", "so", "if", "not", "from", "up", "what", "when", "how", "hey", "hi",
+                                 "did", "have", "has", "please", "so", "if", "not", "from", "up", "what", "when", "how", "where", "why",
+                                 "who", "which", "should", "shall", "must", "might", "may", "about", "there", "here", "just", "very",
+                                 "really", "then", "than", "also", "some", "any", "hey", "hi",
                                  "got", "get", "thanks", "thank", "okay", "yes", "let", "know", "sure", "good"]
         func content(_ t: String) -> Set<String> {
             Set(t.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 && !stop.contains($0) })

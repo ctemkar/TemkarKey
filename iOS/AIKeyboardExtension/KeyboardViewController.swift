@@ -1300,9 +1300,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                             let rulesOK = uniquePhrases.filter {
                                 !priority.contains($0) && store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: true)
                             }
-                            var seenPhrases = Set<String>()
-                            let mergedPhrases = (priority + Array(gatedPhrases.prefix(2)) + rulesOK).filter { seenPhrases.insert($0.lowercased()).inserted }
-                            self.updateCandidateBar(words: Array(updatedWords.prefix(12)), phrases: Array(mergedPhrases.prefix(3)))
+                            let mergedPhrases = PersonalHistoryStore.dedupeNearDuplicatePhrases(priority + Array(gatedPhrases.prefix(2)) + rulesOK, limit: 3)
+                            self.updateCandidateBar(words: Array(updatedWords.prefix(12)), phrases: mergedPhrases)
                         }
                     }
                 }

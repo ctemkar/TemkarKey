@@ -213,5 +213,22 @@ struct PhraseRowTests {
         check("casing-mid-sentence-keeps-brand", store.normalizeMidSentenceCasing(context: "Watch it on ", phrase: "YouTube today") == "YouTube today", "")
         check("casing-start-keeps-cap", store.normalizeMidSentenceCasing(context: "", phrase: "Sounds good") == "Sounds good", "")
         check("casing-after-period-keeps-cap", store.normalizeMidSentenceCasing(context: "Done. ", phrase: "Let me know") == "Let me know", "")
+
+        // v1.16 checks: inverted-question modals, WH-restart block, stutter/comma/colon cleanup, reply stopwords, near-dup dedupe
+        check("gram-allows-when-will-the", store.grammarJunctionOK(context: "When will ", phrase: "the new update be released?"), "")
+        check("gram-blocks-when-will-how", !store.grammarJunctionOK(context: "When will ", phrase: "how can I contact support?"), "")
+        check("gram-blocks-i-will-the", !store.grammarJunctionOK(context: "I will ", phrase: "the new update"), "")
+        check("gram-blocks-comma-list-spam", !store.grammarJunctionOK(context: "Where are ", phrase: "YouTube videos, YouTube ads, YouTube playlists."), "")
+        check("gram-blocks-nonconsec-repeat", !store.grammarJunctionOK(context: "It works ", phrase: "been, Being, Been"), "")
+        check("llm-blocks-colon-echo", !store.llmPhraseIsValid(context: "Not ", phrase: "sentence: \"Sent, not", prefix: "s"), "")
+        let stut = PersonalHistoryStore.cleanLLMLines("Ch-check your iPhone settings.", sentence: "Let me ch", prefix: "ch")
+        check("llm-clean-unstutter", stut.first == "check your iPhone settings.", "\(stut)")
+        let echoFr = PersonalHistoryStore.cleanLLMLines("fr friends", sentence: "Are you fr", prefix: "fr")
+        check("llm-clean-drop-echoed-prefix", echoFr.isEmpty, "\(echoFr)")
+        check("casing-bang-capitalizes", store.normalizeMidSentenceCasing(context: "Sounds good! ", phrase: "let's start the project.") == "Let's start the project.", "")
+        let deduped = PersonalHistoryStore.dedupeNearDuplicatePhrases(["knock on the door.", "knock on the door, please.", "let me check"], limit: 3)
+        check("dedupe-near-dup", deduped == ["knock on the door.", "let me check"], "\(deduped)")
+        let repWhere = store.replySuggestions(to: "Where should we meet?")
+        check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
     }
 }
