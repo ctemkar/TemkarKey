@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.35 (202612191859)
+- Grammar guards 32-37 (Swift + Android parity): block subordinator + wh-question ("Let me know if what time is good?"), preposition + predicate-only adjective/past verb ("Thanks for glad you're here", "Thanks for held tight"), modal/do + subject + past/-ing ("Can you sent/sending"), "let me/let's" + past/-ing/adjective ("Let me checked/cheap"), "make sure" + bare imperative verb ("make sure check"), ditransitive transfer verb + object + intransitive -ing ("send you waiting"), and mental verb + "miss" ("I don't think miss the old settings").
+- Added 18 Swift phrase-row tests covering guards 32-37 and mental verb "miss".
+
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 

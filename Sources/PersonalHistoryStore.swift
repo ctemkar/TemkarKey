@@ -3458,6 +3458,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         ]
         if mentalVerbs.contains(lastCtx) {
             if bareActionVerbs.contains(first) { return false }
+            if first == "miss", let sec = second, detStarts.contains(sec) || ["it", "you", "him", "her", "them", "us", "me"].contains(sec) { return false }
             if let sec = second, Self.allModals.contains(first) || ["do", "does", "did", "am", "is", "are", "was", "were"].contains(first),
                Self.subjectPronouns.contains(sec) {
                 return false
@@ -3498,6 +3499,100 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     return false
                 }
             }
+        }
+
+        // 32. v1.35: subordinating conjunction + wh-question / inverted question
+        // ("Let me know if what time is good?", "Let me know if how can I assist?").
+        let whAuxFollow: Set<String> = ["can", "could", "will", "would", "should", "do", "does", "did", "is", "are", "was", "were", "have", "has", "had"]
+        if subordinators.contains(lastCtx), whWords.contains(first) {
+            let endsQ = phrase.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+            if endsQ || (second != nil && whAuxFollow.contains(second!)) || (first == "how" && second == "about") {
+                return false
+            }
+        }
+
+        // 33. v1.35: preposition + predicate-only adjective ("Thanks for glad you're here.")
+        // or finite past-tense verb ("Thanks for held tight.", "Thanks for went home.").
+        // Preserves pre-nominal participles ("for sent messages", "for missed calls") and idioms ("for sure", "for free").
+        let prepCtx: Set<String> = ["for", "with", "about", "from", "at", "on", "in", "by", "without", "of"]
+        let predicateOnlyAdj: Set<String> = [
+            "glad", "sorry", "ready", "aware", "afraid", "ashamed", "grateful", "thankful",
+            "pleased", "thrilled", "excited", "eager", "unable", "willing", "unwilling"
+        ]
+        let purePastVerbs: Set<String> = [
+            "went", "came", "did", "was", "were", "had", "took", "gave", "told", "said",
+            "got", "saw", "wrote", "forgot", "tried", "helped", "worked", "started", "asked", "called"
+        ]
+        let ambigPastVerbs: Set<String> = [
+            "held", "sent", "checked", "missed", "paid", "found", "made", "bought", "brought", "finished"
+        ]
+        let pastAdverbOrObj: Set<String> = [
+            "tight", "on", "up", "out", "in", "back", "again", "soon", "now", "later",
+            "today", "yesterday", "it", "me", "you", "him", "her", "us", "them"
+        ]
+        if prepCtx.contains(lastCtx) {
+            if predicateOnlyAdj.contains(first) { return false }
+            if purePastVerbs.contains(first) { return false }
+            if ambigPastVerbs.contains(first), (second == nil || pastAdverbOrObj.contains(second!)) { return false }
+        }
+
+        // 34. v1.35: modal/do-support + subject pronoun requires a bare base verb, not a past-tense verb
+        // or -ing gerund ("Can you sent again.", "Can you sending later.").
+        let pastTenseAll: Set<String> = purePastVerbs.union(ambigPastVerbs).union([
+            "left", "kept", "looked", "needed", "wanted", "used", "opened", "closed", "fixed",
+            "updated", "installed", "deleted", "saved", "created", "moved", "shared", "copied",
+            "pasted", "reviewed", "tested", "built", "ran", "pushed", "pulled", "merged", "deployed"
+        ])
+        let gerundAll: Set<String> = verbGerunds.union([
+            "meeting", "emailing", "texting", "messaging", "downloading", "fixing", "testing",
+            "building", "sharing", "opening", "closing", "writing", "reading", "buying", "paying",
+            "starting", "finishing"
+        ])
+        if let prev = prevCtx,
+           (Self.allModals.contains(prev) || ["do", "does", "did"].contains(prev)),
+           Self.subjectPronouns.contains(lastCtx) {
+            if pastTenseAll.contains(first) || gerundAll.contains(first) { return false }
+        }
+
+        // 35. v1.35: "let + object pronoun" / "let's" requires a bare base verb, not a past-tense verb,
+        // -ing gerund, or adjective ("Let me checked the bag.", "Let me cheap the meal.").
+        let letObj: Set<String> = ["me", "us", "him", "her", "them", "it"]
+        let adjAfterLet: Set<String> = Self.adjectiveLike.union([
+            "cheap", "expensive", "quick", "fast", "slow", "big", "small", "old", "new", "young",
+            "long", "short", "high", "low", "hot", "cold", "warm", "cool", "dark", "light",
+            "hard", "soft", "easy", "difficult", "simple", "smart", "funny", "weird", "strange",
+            "crazy", "awesome", "amazing", "wonderful", "perfect", "correct", "wrong", "true", "false"
+        ])
+        if (prevCtx == "let" && letObj.contains(lastCtx)) || lastCtx == "let's" || lastCtx == "lets" {
+            if pastTenseAll.contains(first) || gerundAll.contains(first) || adjAfterLet.contains(first) { return false }
+        }
+
+        // 36. v1.35: "make sure" / "be sure" cannot take a bare imperative verb without "to" or a subject
+        // ("Please make sure check the list.").
+        let sureLeads: Set<String> = ["make", "making", "made", "be", "am", "is", "are", "was", "were", "i'm", "you're", "we're", "they're"]
+        if lastCtx == "sure", let prev = prevCtx, sureLeads.contains(prev) {
+            if bareActionVerbs.contains(first) { return false }
+            if (first == "open" || first == "close"), let sec = second, detStarts.contains(sec) { return false }
+        }
+
+        // 37. v1.35: ditransitive transfer verb + object pronoun cannot be followed by an intransitive/mental -ing participle
+        // ("I'll send you waiting for reply.").
+        let transferVerbs: Set<String> = [
+            "send", "sent", "sending", "give", "gave", "giving", "bring", "brought", "bringing",
+            "email", "emailed", "text", "texted", "message", "messaged", "mail", "mailed",
+            "forward", "forwarded", "hand", "handed", "pass", "passed", "offer", "offered",
+            "lend", "lent", "owe", "owed", "pay", "paid", "buy", "bought"
+        ]
+        let badTransferIng: Set<String> = [
+            "waiting", "looking", "hoping", "trying", "going", "coming", "thinking", "asking",
+            "telling", "checking", "working", "talking", "walking", "running", "sitting", "standing",
+            "relaxing", "heading", "preparing", "wondering", "feeling", "knowing", "wanting",
+            "needing", "being", "having"
+        ]
+        if let prev = prevCtx, transferVerbs.contains(prev),
+           ["you", "me", "him", "her", "us", "them"].contains(lastCtx),
+           badTransferIng.contains(first) {
+            return false
         }
 
         return true

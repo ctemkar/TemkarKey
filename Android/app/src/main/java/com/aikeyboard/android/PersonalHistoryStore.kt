@@ -3166,6 +3166,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         )
         if (lastCtx in mentalVerbs) {
             if (first in bareActionVerbs) return false
+            if (first == "miss" && second != null && (second in detStarts || second in setOf("it", "you", "him", "her", "them", "us", "me"))) return false
             if (second != null &&
                 (first in allModals || first in setOf("do", "does", "did", "am", "is", "are", "was", "were")) &&
                 second in subjectPronouns) {
@@ -3203,6 +3204,93 @@ class PersonalHistoryStore private constructor(context: Context) :
                     return false
                 }
             }
+        }
+
+        // 32. v1.35: subordinating conjunction + wh-question / inverted question.
+        val whAuxFollow = setOf("can", "could", "will", "would", "should", "do", "does", "did", "is", "are", "was", "were", "have", "has", "had")
+        if (lastCtx in subordinators && first in whWords) {
+            val endsQ = phrase.trim().endsWith("?")
+            if (endsQ || (second != null && second in whAuxFollow) || (first == "how" && second == "about")) {
+                return false
+            }
+        }
+
+        // 33. v1.35: preposition + predicate-only adjective or finite past-tense verb.
+        val prepCtx = setOf("for", "with", "about", "from", "at", "on", "in", "by", "without", "of")
+        val predicateOnlyAdj = setOf(
+            "glad", "sorry", "ready", "aware", "afraid", "ashamed", "grateful", "thankful",
+            "pleased", "thrilled", "excited", "eager", "unable", "willing", "unwilling"
+        )
+        val purePastVerbs = setOf(
+            "went", "came", "did", "was", "were", "had", "took", "gave", "told", "said",
+            "got", "saw", "wrote", "forgot", "tried", "helped", "worked", "started", "asked", "called"
+        )
+        val ambigPastVerbs = setOf(
+            "held", "sent", "checked", "missed", "paid", "found", "made", "bought", "brought", "finished"
+        )
+        val pastAdverbOrObj = setOf(
+            "tight", "on", "up", "out", "in", "back", "again", "soon", "now", "later",
+            "today", "yesterday", "it", "me", "you", "him", "her", "us", "them"
+        )
+        if (lastCtx in prepCtx) {
+            if (first in predicateOnlyAdj) return false
+            if (first in purePastVerbs) return false
+            if (first in ambigPastVerbs && (second == null || second in pastAdverbOrObj)) return false
+        }
+
+        // 34. v1.35: modal/do-support + subject pronoun requires a bare base verb.
+        val pastTenseAll = purePastVerbs + ambigPastVerbs + setOf(
+            "left", "kept", "looked", "needed", "wanted", "used", "opened", "closed", "fixed",
+            "updated", "installed", "deleted", "saved", "created", "moved", "shared", "copied",
+            "pasted", "reviewed", "tested", "built", "ran", "pushed", "pulled", "merged", "deployed"
+        )
+        val gerundAll = verbGerunds + setOf(
+            "meeting", "emailing", "texting", "messaging", "downloading", "fixing", "testing",
+            "building", "sharing", "opening", "closing", "writing", "reading", "buying", "paying",
+            "starting", "finishing"
+        )
+        if (prevCtx != null &&
+            (prevCtx in allModals || prevCtx in setOf("do", "does", "did")) &&
+            lastCtx in subjectPronouns) {
+            if (first in pastTenseAll || first in gerundAll) return false
+        }
+
+        // 35. v1.35: "let + object pronoun" / "let's" requires a bare base verb.
+        val letObj = setOf("me", "us", "him", "her", "them", "it")
+        val adjAfterLet = adjectiveLike + setOf(
+            "cheap", "expensive", "quick", "fast", "slow", "big", "small", "old", "new", "young",
+            "long", "short", "high", "low", "hot", "cold", "warm", "cool", "dark", "light",
+            "hard", "soft", "easy", "difficult", "simple", "smart", "funny", "weird", "strange",
+            "crazy", "awesome", "amazing", "wonderful", "perfect", "correct", "wrong", "true", "false"
+        )
+        if ((prevCtx == "let" && lastCtx in letObj) || lastCtx == "let's" || lastCtx == "lets") {
+            if (first in pastTenseAll || first in gerundAll || first in adjAfterLet) return false
+        }
+
+        // 36. v1.35: "make sure" / "be sure" cannot take a bare imperative verb.
+        val sureLeads = setOf("make", "making", "made", "be", "am", "is", "are", "was", "were", "i'm", "you're", "we're", "they're")
+        if (lastCtx == "sure" && prevCtx != null && prevCtx in sureLeads) {
+            if (first in bareActionVerbs) return false
+            if ((first == "open" || first == "close") && second != null && second in detStarts) return false
+        }
+
+        // 37. v1.35: ditransitive transfer verb + object pronoun cannot take an intransitive/mental -ing participle.
+        val transferVerbs = setOf(
+            "send", "sent", "sending", "give", "gave", "giving", "bring", "brought", "bringing",
+            "email", "emailed", "text", "texted", "message", "messaged", "mail", "mailed",
+            "forward", "forwarded", "hand", "handed", "pass", "passed", "offer", "offered",
+            "lend", "lent", "owe", "owed", "pay", "paid", "buy", "bought"
+        )
+        val badTransferIng = setOf(
+            "waiting", "looking", "hoping", "trying", "going", "coming", "thinking", "asking",
+            "telling", "checking", "working", "talking", "walking", "running", "sitting", "standing",
+            "relaxing", "heading", "preparing", "wondering", "feeling", "knowing", "wanting",
+            "needing", "being", "having"
+        )
+        if (prevCtx != null && prevCtx in transferVerbs &&
+            lastCtx in setOf("you", "me", "him", "her", "us", "them") &&
+            first in badTransferIng) {
+            return false
         }
         return true
     }

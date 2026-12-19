@@ -347,5 +347,25 @@ struct PhraseRowTests {
         check("v134-g31-blocks-are-you-free-how-about", !store.grammarJunctionOK(context: "Are you free ", phrase: "how about tomorrow?"), "are you free how about")
         check("v134-g31-allows-what-time-is-it", store.grammarJunctionOK(context: "What time ", phrase: "is it now?"), "what time is it")
         check("v134-g31-allows-do-you-know-where", store.grammarJunctionOK(context: "Do you know ", phrase: "where it is?"), "do you know where")
+        // v1.35: grammar guards 32-37 + mental verb "miss" guard
+        check("v135-blocks-if-wh-question", !store.grammarJunctionOK(context: "Let me know if ", phrase: "what time is good?"), "")
+        check("v135-blocks-if-how-can", !store.grammarJunctionOK(context: "Let me know if ", phrase: "how can I assist?"), "")
+        check("v135-allows-if-you-need", store.grammarJunctionOK(context: "Let me know if ", phrase: "you need help."), "")
+        check("v135-blocks-for-glad", !store.grammarJunctionOK(context: "Thanks for ", phrase: "glad you're here."), "")
+        check("v135-blocks-for-held-tight", !store.grammarJunctionOK(context: "Thanks for ", phrase: "held tight."), "")
+        check("v135-allows-for-sent-messages", store.grammarJunctionOK(context: "Thanks for ", phrase: "sent messages"), "")
+        check("v135-allows-for-sure", store.grammarJunctionOK(context: "I will be there for ", phrase: "sure tonight."), "")
+        check("v135-blocks-can-you-sent", !store.grammarJunctionOK(context: "Can you ", phrase: "sent again."), "")
+        check("v135-blocks-can-you-sending", !store.grammarJunctionOK(context: "Can you ", phrase: "sending later."), "")
+        check("v135-allows-can-you-send", store.grammarJunctionOK(context: "Can you ", phrase: "send now?"), "")
+        check("v135-blocks-let-me-checked", !store.grammarJunctionOK(context: "Let me ", phrase: "checked the bag."), "")
+        check("v135-blocks-let-me-cheap", !store.grammarJunctionOK(context: "Let me ", phrase: "cheap the meal."), "")
+        check("v135-allows-let-me-check", store.grammarJunctionOK(context: "Let me ", phrase: "check the price."), "")
+        check("v135-blocks-make-sure-check", !store.grammarJunctionOK(context: "Please make sure ", phrase: "check the list."), "")
+        check("v135-allows-make-sure-to-check", store.grammarJunctionOK(context: "Please make sure ", phrase: "to check the list."), "")
+        check("v135-blocks-send-you-waiting", !store.grammarJunctionOK(context: "I'll send you ", phrase: "waiting for reply."), "")
+        check("v135-allows-send-you-the-email", store.grammarJunctionOK(context: "I'll send you ", phrase: "the email now."), "")
+        check("v135-blocks-think-miss-the", !store.grammarJunctionOK(context: "I don't think ", phrase: "miss the old settings."), "")
+
     }
 }
