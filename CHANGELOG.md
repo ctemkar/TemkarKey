@@ -3,6 +3,10 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.25
+- iPhone auto-capitalization fixes: standalone "i" and lowercase i-contractions (i'm, i'll, i've, i'd) become "I"/"I'm" on space; chat apps using the .twitter keyboard type keep sentence auto-cap; returning from 123 to ABC re-applies sentence-start shift; swiped words at a sentence start are capitalized; after Send / clearing the field the keyboard no longer trusts its cached copy of the sent text for 0.8 s (only 0.15 s right after its own insert), so the next message starts with a capital.
+- iPhone empty chat with no copied conversation: the phrase row no longer repeats a remembered one-off sentence from history; the word row still shows starters (I / Hi / The).
+
 ## 1.23
 - Android parity with the Swift v1.13-v1.16 phrase fixes (Android had stayed at the v1.11 phrase logic):
   - Phrase chips have to continue the words already typed. A remembered or built phrase that only shares its first word with a word pill no longer shows. Where no pill can be extended, the grammatical continuation is offered ("aren't good" -> "enough now"; "to do it qui" -> "quickly as possible").

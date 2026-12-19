@@ -900,6 +900,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         case "ABC":
             keyboardMode = .letters
             rebuildKeyRows()
+            updateAutoShift()   // v1.25: re-apply sentence-start shift after returning from 123 / #+=
         case "😀":
             keyboardMode = (keyboardMode == .emoji) ? .letters : .emoji
             rebuildKeyRows()
@@ -1283,6 +1284,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                     uniquePhrases = Array((replyNow + uniquePhrases).filter { seenR.insert($0.lowercased()).inserted }.prefix(3))
                 }
             }
+            // v1.25: empty field with nothing to reply to: never show a remembered one-off sentence from his history
+            // (it repeated "Where is the coconut oil for the body" in every empty chat). Phrase row keeps only the
+            // version pill; the word row still shows starters (I / Hi / The ...).
+            if trimmedNow.isEmpty && !hasConversation { uniquePhrases = [] }
             let shownPhrases = uniquePhrases
             if Task.isCancelled { return }
             await MainActor.run {
@@ -1444,6 +1449,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                let mod = attrs[.modificationDate] as? Date, Date().timeIntervalSince(mod) < 300 {
                 incoming = (try? String(contentsOf: ctxURL, encoding: .utf8))
             }
+            let hadIncoming = !(incoming ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let basePhrases = phrases
             let baseWords = words
             RemoteLLM.shared.suggest(sentence: sent, incoming: incoming) { [weak self] llm in
@@ -1451,6 +1457,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 DispatchQueue.main.async {
                     guard self.lastSentenceContext == snapshot else { return }
                     let ctx = sent
+                    // v1.25: an empty field with no copied message gets no generated phrases either.
+                    if ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hadIncoming { return }
                     let ok = llm.filter { self.sharedStore.phraseContinuesContext(context: ctx, phrase: $0, trustLead: false) }
                     guard !ok.isEmpty else { return }
                     var sc = Set<String>()
@@ -1825,7 +1833,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let keys = swipedKeys.joined()
             resetSwipeVisuals()
             guard keys.count >= 2 else { return }
-            let wasShifted = isShifted
+            let wasShifted = isShifted || shouldAutoCapitalize()   // v1.25: sentence start even if the shift UI lagged
             let matches = sharedStore.swipeMatches(keys: keys, limit: 8)
             guard !matches.isEmpty else { return }
             let formatted = matches.map { word -> String in
@@ -1968,7 +1976,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func ctxBefore() -> String {
         let proxy = textDocumentProxy.documentContextBeforeInput ?? ""
-        if let sh = shadowBefore, Date().timeIntervalSince(sh.at) < 0.8 { return sh.text }
+        if let sh = shadowBefore {
+            let age = Date().timeIntervalSince(sh.at)
+            if proxy.isEmpty {
+                // v1.25: an empty proxy right after our own insert is host lag, so trust the shadow only briefly.
+                // After Send / clearing the field the proxy is empty for good; the old 0.8 s shadow kept the sent
+                // text and the next message started lowercase with stale suggestions.
+                if age < 0.15, !sh.text.isEmpty { return sh.text }
+                return proxy
+            }
+            if age < 0.8 { return sh.text }
+        }
         return proxy
     }
     private func proxyInsert(_ text: String) {
@@ -1993,7 +2011,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     static func effectiveAutocap(type: UITextAutocapitalizationType?, keyboardType: UIKeyboardType?, secure: Bool) -> UITextAutocapitalizationType {
         if secure { return .none }
-        if let k = keyboardType, [.URL, .emailAddress, .webSearch, .twitter].contains(k) { return type == .none || type == nil ? .none : type! }
+        // v1.25: .twitter is used by chat/social message boxes, so it keeps sentence auto-cap.
+        if let k = keyboardType, [.URL, .emailAddress, .webSearch].contains(k) { return type == .none || type == nil ? .none : type! }
         guard let t = type, t != .none else { return .sentences }
         return t
     }
@@ -2082,9 +2101,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         for ch in before.reversed() {
             if ch.isLetter || ch == "'" || ch == "’" { word.insert(ch, at: word.startIndex) } else { break }
         }
-        guard word.count >= 2, !word.contains("'"), !word.contains("’"), word.allSatisfy({ $0.isASCII }) else { dbg("C"); return nil }
         let head = before.dropLast(word.count)
         if let prevChar = head.last, !(prevChar.isWhitespace || "\"(“".contains(prevChar)) { dbg("D"); return nil }
+        // v1.25: standalone "i" and lowercase i-contractions ("i'm", "i'll", "i've", "i'd") become "I" / "I'm" ...
+        let iLower = word.replacingOccurrences(of: "’", with: "'")
+        if word.first == "i", ["i", "i'm", "i'll", "i've", "i'd"].contains(iLower) {
+            let replacement = "I" + word.dropFirst()
+            for _ in 0..<word.count { proxyDelete() }
+            proxyInsert(replacement)
+            return (original: word, corrected: replacement)
+        }
+        guard word.count >= 2, !word.contains("'"), !word.contains("’"), word.allSatisfy({ $0.isASCII }) else { dbg("C"); return nil }
         if word.count > 1 && word == word.uppercased() { dbg("E"); return nil }
         let brand = sharedStore.brandFix(for: word)   // 1.10: brand before mid-caps bail
         if brand == nil && word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
