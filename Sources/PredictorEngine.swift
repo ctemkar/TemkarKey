@@ -895,7 +895,7 @@ final class PredictorEngine: @unchecked Sendable {
 private static func foundationContinuations(sentence: String, incoming: String?, prefix: String) async -> [String] {
     guard case .available = SystemLanguageModel.default.availability else { return [] }
     let clean = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-    let style = "Style: short, direct, plain English, no emoji, no assistant talk. Prefer 2-6 words. Use proper brand casing (iPhone, iPad, WhatsApp, YouTube, GitHub, PayPal, TemkarKey, macOS, iOS)."
+    let style = "Style: short, direct, plain everyday English, no emoji, no assistant talk. Prefer 2-5 words."
     let low = clean.lowercased()
     let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("yes correct") || low.hasPrefix("yes exactly")
         || low.hasPrefix("that's what") || low.hasPrefix("thats what") || low.hasPrefix("yes,")
@@ -915,8 +915,17 @@ private static func foundationContinuations(sentence: String, incoming: String?,
         let beforePrefix = tail.lowercased().hasSuffix(prefix.lowercased())
             ? String(tail.dropLast(prefix.count)).trimmingCharacters(in: .whitespaces)
             : tail
-        instructions = "Finish the last unfinished word starting with '\(prefix)' and add 1 to 4 more words to continue the sentence. Each line must start with the completed word beginning with '\(prefix)'. Output 1 to 3 options, one per line. No quotes, no numbering, no markdown, no explanations. " + style + " Do not add labels or commentary."
-        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Sentence before unfinished word: \"\(beforePrefix)\"\nUnfinished word starts with: \"\(prefix)\"\nCompletions:"
+        let prevW = beforePrefix.split(separator: " ").last.map(String.init)
+        let hints = PersonalHistoryStore.shared.prefixMatches(prefix: prefix, previousWord: prevW, limit: 6)
+            .filter { w in
+                let lw = w.lowercased()
+                return lw.hasPrefix(prefix.lowercased()) && lw.count > prefix.count
+                    && w.allSatisfy({ $0.isLetter || $0 == "'" })
+            }
+            .prefix(3)
+        let hintStr = hints.isEmpty ? "" : " Likely words starting with '\(prefix)': \(hints.joined(separator: ", "))."
+        instructions = "Complete the unfinished word at the end of the sentence (starting with '\(prefix)') into a real English word, then add 1 to 3 more natural words. Each line must start with the full completed word (never the fragment '\(prefix)' alone). Output 3 short options, one per line. No quotes, no numbering, no markdown, no explanations. " + style
+        prompt = (incoming.map { "Their message: \($0)\n" } ?? "") + "Unfinished sentence: \(beforePrefix) \(prefix)...\(hintStr)\nComplete from '\(prefix)':"
     }
     do {
         let session = LanguageModelSession(instructions: instructions)

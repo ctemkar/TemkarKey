@@ -3115,37 +3115,94 @@ class PersonalHistoryStore private constructor(context: Context) :
             if ((first == "open" || first == "close") && second != null && second in detStarts) return false
         }
 
-        // 27. v1.33: two bare transitive/imperative verbs in a row without "and"/"to"/subject.
+        // 27. v1.33/v1.34: two bare transitive/imperative verbs in a row without "and"/"to"/subject.
         val leadActionVerbs = setOf(
             "check", "see", "send", "tell", "ask", "find", "get", "take", "give", "show",
             "open", "close", "read", "write", "call", "email", "text", "message", "fix", "update",
             "install", "download", "delete", "remove", "save", "click", "tap", "buy", "pay",
-            "use", "bring", "leave", "keep", "put", "start", "finish", "try"
+            "use", "bring", "leave", "keep", "put", "start", "finish", "try",
+            "move", "schedule", "cancel", "review", "test", "build", "run", "push", "pull",
+            "merge", "deploy", "share", "copy", "paste"
         )
         val followImperativeVerbs = setOf(
             "check", "look", "tap", "click", "install", "restart", "download", "delete", "remove",
             "create", "save", "send", "tell", "ask", "find", "show", "try", "use", "go", "come",
             "want", "need", "know", "think", "see", "have", "do", "make", "take", "give", "get",
-            "buy", "pay", "write", "read"
+            "buy", "pay", "write", "read",
+            "launch", "shift", "move", "review", "schedule", "cancel", "share", "copy", "paste",
+            "add", "edit", "start", "stop", "run", "test", "build", "push", "pull", "update", "fix",
+            "call", "email", "text", "message"
         )
         if (lastCtx in leadActionVerbs) {
             if (first in followImperativeVerbs) return false
             if ((first == "open" || first == "close") && second != null && second in detStarts) return false
         }
 
-        // 28. v1.33: (a) "can"/"can't"/"cannot" + stative "want"/"need";
-        // (b) determiner + verb-gerund + preposition ("on the preparing for the project").
+        // 28. v1.33/v1.34: (a) "can"/"can't"/"cannot" + stative "want"/"need";
+        // (b) determiner + verb-gerund + prep/determiner/object pronoun.
         if (lastCtx in listOf("can", "can't", "cant", "cannot") && (first == "want" || first == "need")) return false
         val verbGerunds = setOf(
             "preparing", "getting", "going", "trying", "checking", "looking", "coming", "making",
             "taking", "using", "doing", "saying", "being", "having", "sending", "wanting", "needing",
             "hoping", "asking", "telling", "showing", "calling", "putting", "keeping", "leaving",
             "bringing", "giving", "helping", "waiting", "watching", "talking", "walking", "running",
-            "sitting", "standing", "working"
+            "sitting", "standing", "working", "searching", "reviewing", "updating", "installing",
+            "thinking", "relaxing", "heading"
+        )
+        val gerundBadFollow = setOf(
+            "for", "to", "on", "in", "at", "with", "about", "from", "after", "before",
+            "the", "a", "an", "my", "your", "our", "their", "his", "her", "this", "that",
+            "it", "me", "you", "him", "us", "them"
         )
         if (lastCtx in determinerWords && first in verbGerunds &&
-            second != null && second in listOf("for", "to", "on", "in", "at", "with", "about", "from")) {
+            second != null && second in gerundBadFollow) {
             return false
+        }
+
+        // 29. v1.34: mental/complement verbs cannot be followed directly by a bare verb or inverted question.
+        val mentalVerbs = setOf(
+            "think", "believe", "hope", "guess", "suppose", "assume", "know", "feel",
+            "mean", "wish", "realize", "notice", "wonder", "doubt"
+        )
+        if (lastCtx in mentalVerbs) {
+            if (first in bareActionVerbs) return false
+            if (second != null &&
+                (first in allModals || first in setOf("do", "does", "did", "am", "is", "are", "was", "were")) &&
+                second in subjectPronouns) {
+                return false
+            }
+        }
+
+        // 30. v1.34: two finite past-tense verbs directly in a row ("Sorry I missed forgot the meeting").
+        val pastTransitiveVerbs = setOf(
+            "missed", "forgot", "sent", "checked", "called", "asked", "told", "saw", "heard",
+            "found", "got", "took", "gave", "made", "left", "lost", "finished", "started",
+            "tried", "used", "wrote", "bought", "paid"
+        )
+        val pastFollowVerbs = setOf(
+            "forgot", "missed", "went", "did", "said", "got", "took", "gave", "made", "came",
+            "saw", "found", "sent", "told", "asked", "checked", "called", "tried", "used",
+            "started", "finished", "left", "lost", "bought", "paid"
+        )
+        if (lastCtx in pastTransitiveVerbs && first in pastFollowVerbs) return false
+
+        // 31. v1.34: smashed double questions (short wh-question + wh-word; yes/no question + new question).
+        val whWords = setOf("what", "where", "when", "who", "why", "how", "which")
+        if (first in whWords) {
+            if (c.isNotEmpty() && c[0] in whWords && c.size <= 3) return false
+            if (c.size >= 2) {
+                val startsYN = c[0] in setOf("are", "is", "do", "does", "did", "can", "could", "will", "would", "have", "has", "were", "was") &&
+                    c[1] in setOf("you", "it", "he", "she", "we", "they", "i")
+                val whClauseTriggers = setOf(
+                    "know", "tell", "me", "us", "see", "ask", "remember", "wonder", "explain",
+                    "check", "find", "guess", "imagine", "understand", "hear", "believe", "think",
+                    "say", "show", "care", "matter", "mind", "about", "for", "of", "on", "in", "at", "to"
+                )
+                if (startsYN && lastCtx !in whClauseTriggers &&
+                    (phrase.trim().endsWith("?") || (first == "how" && second == "about"))) {
+                    return false
+                }
+            }
         }
         return true
     }

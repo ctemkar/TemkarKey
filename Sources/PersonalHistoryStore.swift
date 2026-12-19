@@ -3409,32 +3409,95 @@ final class PersonalHistoryStore: @unchecked Sendable {
             "check", "see", "send", "tell", "ask", "find", "get", "take", "give", "show",
             "open", "close", "read", "write", "call", "email", "text", "message", "fix", "update",
             "install", "download", "delete", "remove", "save", "click", "tap", "buy", "pay",
-            "use", "bring", "leave", "keep", "put", "start", "finish", "try"
+            "use", "bring", "leave", "keep", "put", "start", "finish", "try",
+            "move", "schedule", "cancel", "review", "test", "build", "run", "push", "pull",
+            "merge", "deploy", "share", "copy", "paste"
         ]
         let followImperativeVerbs: Set<String> = [
             "check", "look", "tap", "click", "install", "restart", "download", "delete", "remove",
             "create", "save", "send", "tell", "ask", "find", "show", "try", "use", "go", "come",
             "want", "need", "know", "think", "see", "have", "do", "make", "take", "give", "get",
-            "buy", "pay", "write", "read"
+            "buy", "pay", "write", "read",
+            "launch", "shift", "move", "review", "schedule", "cancel", "share", "copy", "paste",
+            "add", "edit", "start", "stop", "run", "test", "build", "push", "pull", "update", "fix",
+            "call", "email", "text", "message"
         ]
         if leadActionVerbs.contains(lastCtx) {
             if followImperativeVerbs.contains(first) { return false }
             if (first == "open" || first == "close"), let sec = second, detStarts.contains(sec) { return false }
         }
 
-        // 28. v1.33: (a) "can"/"can't"/"cannot" + stative "want"/"need" ("I can want to grab something",
-        // "I can need a moment"); (b) determiner + verb-gerund + preposition ("on the preparing for the project").
+        // 28. v1.33/v1.34: (a) "can"/"can't"/"cannot" + stative "want"/"need" ("I can want to grab something",
+        // "I can need a moment"); (b) determiner + verb-gerund + prep/determiner/object pronoun
+        // ("on the preparing for the project", "on my checking my calendar", "on my relaxing after work").
         if ["can", "can't", "cant", "cannot"].contains(lastCtx), (first == "want" || first == "need") { return false }
         let verbGerunds: Set<String> = [
             "preparing", "getting", "going", "trying", "checking", "looking", "coming", "making",
             "taking", "using", "doing", "saying", "being", "having", "sending", "wanting", "needing",
             "hoping", "asking", "telling", "showing", "calling", "putting", "keeping", "leaving",
             "bringing", "giving", "helping", "waiting", "watching", "talking", "walking", "running",
-            "sitting", "standing", "working"
+            "sitting", "standing", "working", "searching", "reviewing", "updating", "installing",
+            "thinking", "relaxing", "heading"
+        ]
+        let gerundBadFollow: Set<String> = [
+            "for", "to", "on", "in", "at", "with", "about", "from", "after", "before",
+            "the", "a", "an", "my", "your", "our", "their", "his", "her", "this", "that",
+            "it", "me", "you", "him", "us", "them"
         ]
         if Self.determinerWords.contains(lastCtx), verbGerunds.contains(first),
-           let sec = second, ["for", "to", "on", "in", "at", "with", "about", "from"].contains(sec) {
+           let sec = second, gerundBadFollow.contains(sec) {
             return false
+        }
+
+        // 29. v1.34: mental/complement verbs ("think", "believe", "hope", "guess", "suppose", "know", "feel", ...)
+        // cannot be followed directly by a bare verb ("I don't think want to use...") or an inverted question
+        // ("I don't think should I try..."). Allows "I don't think so", "I don't think it will", "I don't think I can".
+        let mentalVerbs: Set<String> = [
+            "think", "believe", "hope", "guess", "suppose", "assume", "know", "feel",
+            "mean", "wish", "realize", "notice", "wonder", "doubt"
+        ]
+        if mentalVerbs.contains(lastCtx) {
+            if bareActionVerbs.contains(first) { return false }
+            if let sec = second, Self.allModals.contains(first) || ["do", "does", "did", "am", "is", "are", "was", "were"].contains(first),
+               Self.subjectPronouns.contains(sec) {
+                return false
+            }
+        }
+
+        // 30. v1.34: two finite past-tense verbs directly in a row ("Sorry I missed forgot the meeting").
+        let pastTransitiveVerbs: Set<String> = [
+            "missed", "forgot", "sent", "checked", "called", "asked", "told", "saw", "heard",
+            "found", "got", "took", "gave", "made", "left", "lost", "finished", "started",
+            "tried", "used", "wrote", "bought", "paid"
+        ]
+        let pastFollowVerbs: Set<String> = [
+            "forgot", "missed", "went", "did", "said", "got", "took", "gave", "made", "came",
+            "saw", "found", "sent", "told", "asked", "checked", "called", "tried", "used",
+            "started", "finished", "left", "lost", "bought", "paid"
+        ]
+        if pastTransitiveVerbs.contains(lastCtx) && pastFollowVerbs.contains(first) { return false }
+
+        // 31. v1.34: smashed double questions:
+        // (a) short wh-question ("What time", "How much") + another wh-word ("what hour is it?", "how late is it?");
+        // (b) yes/no question ("Are you free") + new question word ("how about tomorrow?") unless ending in a wh-clause trigger.
+        let whWords: Set<String> = ["what", "where", "when", "who", "why", "how", "which"]
+        if whWords.contains(first) {
+            if let firstCtx = c.first, whWords.contains(firstCtx), c.count <= 3 {
+                return false
+            }
+            if c.count >= 2 {
+                let startsYN = ["are", "is", "do", "does", "did", "can", "could", "will", "would", "have", "has", "were", "was"].contains(c[0])
+                    && ["you", "it", "he", "she", "we", "they", "i"].contains(c[1])
+                let whClauseTriggers: Set<String> = [
+                    "know", "tell", "me", "us", "see", "ask", "remember", "wonder", "explain",
+                    "check", "find", "guess", "imagine", "understand", "hear", "believe", "think",
+                    "say", "show", "care", "matter", "mind", "about", "for", "of", "on", "in", "at", "to"
+                ]
+                if startsYN && !whClauseTriggers.contains(lastCtx) &&
+                   (phrase.trimmingCharacters(in: .whitespaces).hasSuffix("?") || (first == "how" && second == "about")) {
+                    return false
+                }
+            }
         }
 
         return true
@@ -3954,10 +4017,14 @@ final class PersonalHistoryStore: @unchecked Sendable {
         // v1.12: the frequency list itself contains missing-apostrophe spellings ("havent"), so check first.
         let missingApos0: Set<String> = ["havent", "dont", "cant", "wont", "didnt", "isnt", "arent", "wasnt", "doesnt", "couldnt", "shouldnt", "wouldnt", "hasnt", "hadnt", "aint", "thats", "whats", "youre", "theyre", "lets"]
         if missingApos0.contains(lw) { return true }
-        // A known word with one stray letter stuck on the end ("Yesm"), unless it is itself a real word.
+        // A known word with one stray letter stuck on the end ("Yesm"), unless it is itself a real word
+        // or a dictionary-verified regular plural / past inflection ("emails", "projects", "saved").
         if lw.count >= 4, !Self.commonEnglishWordSet.contains(lw), !Self.protectedWords.contains(lw), (TypoCorrector.shared.rank(of: lw) ?? 99999) > 5000 {
-            let stem = String(lw.dropLast())
-            if Self.commonEnglishWordSet.contains(stem) || (TypoCorrector.shared.rank(of: stem) ?? 99999) < 500 { return true }
+            let isDictInflection = TypoCorrector.shared.contains(lw) && (lw.hasSuffix("s") || lw.hasSuffix("d"))
+            if !isDictInflection {
+                let stem = String(lw.dropLast())
+                if Self.commonEnglishWordSet.contains(stem) || (TypoCorrector.shared.rank(of: stem) ?? 99999) < 500 { return true }
+            }
         }
         if Self.commonEnglishWordSet.contains(lw) || Self.protectedWords.contains(lw) { return false }
         // A rare list entry that is one slip away from a very common word ("stil" -> "still").
