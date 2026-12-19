@@ -3085,6 +3085,68 @@ class PersonalHistoryStore private constructor(context: Context) :
         // 23. v1.29: preposition + standalone "a lot" / "a little" ("Thanks for a lot", "Thanks for a little").
         if (lastCtx in listOf("for", "to", "of", "with", "about", "from", "at", "on", "in") &&
             (p == listOf("a", "lot") || p == listOf("a", "little"))) return false
+
+        // 25. v1.33: conjugated/negative "be" + bare base verb ("aren't check the software version",
+        // "is install the app", "was go home").
+        val bareActionVerbs = setOf(
+            "check", "install", "send", "tell", "ask", "give", "take", "make", "find", "show",
+            "try", "use", "leave", "bring", "turn", "click", "tap", "fix", "update", "restart",
+            "download", "delete", "remove", "create", "save", "buy", "pay", "eat", "drink", "sleep",
+            "come", "go", "want", "need", "know", "think", "see", "hear", "feel", "say", "do",
+            "have", "get", "keep", "remember", "forget", "explain", "confirm", "verify", "submit",
+            "cancel", "finish", "decide", "choose", "prefer", "enjoy", "hope", "wish", "expect",
+            "believe", "understand", "agree", "disagree", "wait", "listen", "speak", "talk", "walk",
+            "sit", "stand", "write", "learn", "teach", "spend", "afford", "manage", "avoid", "allow",
+            "require", "suggest", "recommend", "mention", "notice", "realize", "assume", "suppose",
+            "consider", "include", "involve", "contain", "depend", "belong", "exist", "happen",
+            "occur", "seem", "appear", "become", "remain", "stay"
+        )
+        val beForms = setOf(
+            "am", "is", "are", "was", "were", "isn't", "aren't", "wasn't", "weren't",
+            "isnt", "arent", "wasnt", "werent", "i'm", "he's", "she's", "it's", "we're", "they're", "you're"
+        )
+        if (lastCtx in beForms && first in bareActionVerbs) return false
+
+        // 26. v1.33: subordinating conjunction + bare imperative verb without a subject.
+        val subordinators = setOf("if", "because", "unless", "although", "though", "whenever", "whereas")
+        val detStarts = setOf("the", "a", "an", "your", "my", "this", "that", "our", "their", "his", "her")
+        if (lastCtx in subordinators) {
+            if (first in bareActionVerbs) return false
+            if ((first == "open" || first == "close") && second != null && second in detStarts) return false
+        }
+
+        // 27. v1.33: two bare transitive/imperative verbs in a row without "and"/"to"/subject.
+        val leadActionVerbs = setOf(
+            "check", "see", "send", "tell", "ask", "find", "get", "take", "give", "show",
+            "open", "close", "read", "write", "call", "email", "text", "message", "fix", "update",
+            "install", "download", "delete", "remove", "save", "click", "tap", "buy", "pay",
+            "use", "bring", "leave", "keep", "put", "start", "finish", "try"
+        )
+        val followImperativeVerbs = setOf(
+            "check", "look", "tap", "click", "install", "restart", "download", "delete", "remove",
+            "create", "save", "send", "tell", "ask", "find", "show", "try", "use", "go", "come",
+            "want", "need", "know", "think", "see", "have", "do", "make", "take", "give", "get",
+            "buy", "pay", "write", "read"
+        )
+        if (lastCtx in leadActionVerbs) {
+            if (first in followImperativeVerbs) return false
+            if ((first == "open" || first == "close") && second != null && second in detStarts) return false
+        }
+
+        // 28. v1.33: (a) "can"/"can't"/"cannot" + stative "want"/"need";
+        // (b) determiner + verb-gerund + preposition ("on the preparing for the project").
+        if (lastCtx in listOf("can", "can't", "cant", "cannot") && (first == "want" || first == "need")) return false
+        val verbGerunds = setOf(
+            "preparing", "getting", "going", "trying", "checking", "looking", "coming", "making",
+            "taking", "using", "doing", "saying", "being", "having", "sending", "wanting", "needing",
+            "hoping", "asking", "telling", "showing", "calling", "putting", "keeping", "leaving",
+            "bringing", "giving", "helping", "waiting", "watching", "talking", "walking", "running",
+            "sitting", "standing", "working"
+        )
+        if (lastCtx in determinerWords && first in verbGerunds &&
+            second != null && second in listOf("for", "to", "on", "in", "at", "with", "about", "from")) {
+            return false
+        }
         return true
     }
 

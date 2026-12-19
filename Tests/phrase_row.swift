@@ -288,5 +288,41 @@ struct PhraseRowTests {
         for w in ["backspace", "marketer", "emulator", "inimitable", "keyboard", "separate"] {
             check("v132-keeps-legit-\(w)", !store.looksLikeLearnedCorruption(w), "")
         }
+
+        // v1.33: grammar guards 25-28 & FoundationModels cleanup/time-colon validation
+        for (c, ph) in [
+            ("The suggestions on my iPhone aren't ", "check the software version."),
+            ("It is ", "install the app."),
+            ("Let me know if ", "check your email inbox."),
+            ("Let me know if ", "open the support chat."),
+            ("I'll check ", "open the email."),
+            ("I'll check ", "look at the notifications."),
+            ("I'll check ", "tap the settings icon."),
+            ("As you can see ", "check your settings."),
+            ("As you can see ", "install the latest version."),
+            ("I can ", "want to grab something"),
+            ("I can ", "need a moment"),
+            ("I'm working on the ", "preparing for the project.")
+        ] {
+            check("v133-gram-blocks [\(c)] + [\(ph)]", !store.grammarJunctionOK(context: c, phrase: ph), "")
+        }
+        for (c, ph) in [
+            ("The report is ", "done now."),
+            ("We are ", "ready to go."),
+            ("Let me know if ", "you need help with this."),
+            ("I will ", "need a moment."),
+            ("I might ", "need some help."),
+            ("I would ", "want to see it."),
+            ("We are at the ", "meeting at noon."),
+            ("I'll check ", "open tickets later.")
+        ] {
+            check("v133-gram-allows [\(c)] + [\(ph)]", store.grammarJunctionOK(context: c, phrase: ph), "")
+        }
+        check("v133-llm-allows-clock-time", store.llmPhraseIsValid(context: "I will be there ", phrase: "at 7:00 am.", prefix: ""), "")
+        check("v133-llm-blocks-label-colon", !store.llmPhraseIsValid(context: "I will be there ", phrase: "Option 1: at noon", prefix: ""), "")
+        let echoCleaned = PersonalHistoryStore.cleanLLMLines("Sentence starting with \"sent\": \"sent messages on iPhone.\"", sentence: "As you can s", prefix: "s")
+        check("v133-llm-drops-sentence-starting-with", echoCleaned.isEmpty, "\(echoCleaned)")
+        let tailCleaned = PersonalHistoryStore.cleanLLMLines("this screen is very clear", sentence: "As you can see from this ", prefix: "")
+        check("v133-llm-strips-single-tail-echo", tailCleaned == ["screen is very clear"], "\(tailCleaned)")
     }
 }

@@ -2922,7 +2922,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "here are", "the text ends with", "unfinished word", "write only", "output only",
         "sentence before", "completions:", "options:", "suggestions:", "sorry,",
         "i can't", "i cannot", "as an ai", "sure, here", "got it.", "i'm sorry",
-        "type a new message", "type your password", "sentence:", "sentence 1:", "sentence 2:", "sentence 3:", "sentence one:", "sentence two:", "sentence three:", "option 1:", "option 2:", "option one:", "line 1:", "line 2:"
+        "type a new message", "type your password", "sentence:", "sentence 1:", "sentence 2:", "sentence 3:", "sentence one:", "sentence two:", "sentence three:", "option 1:", "option 2:", "option one:", "line 1:", "line 2:", "sentence starting with"
     ]
 
     private static let llmRestartOpeners: Set<String> = [
@@ -3008,13 +3008,23 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     let rest = String(line.dropFirst(cleanSentence.count)).trimmingCharacters(in: .whitespaces)
                     if !rest.isEmpty { line = rest }
                 } else if tailWords.count >= 2 {
+                    var strippedTail = false
                     for k in stride(from: min(8, tailWords.count), through: 2, by: -1) {
                         let sub = tailWords.suffix(k).joined(separator: " ")
                         if line.lowercased().hasPrefix(sub.lowercased() + " ") {
                             let rest = String(line.dropFirst(sub.count)).trimmingCharacters(in: .whitespaces)
-                            if !rest.isEmpty { line = rest; break }
+                            if !rest.isEmpty { line = rest; strippedTail = true; break }
                         }
                     }
+                    if !strippedTail, let lastTail = tailWords.last, !lastTail.isEmpty,
+                       line.lowercased().hasPrefix(lastTail.lowercased() + " ") {
+                        let rest = String(line.dropFirst(lastTail.count)).trimmingCharacters(in: .whitespaces)
+                        if rest.split(separator: " ").count >= 2 { line = rest }
+                    }
+                } else if let lastTail = tailWords.last, !lastTail.isEmpty,
+                          line.lowercased().hasPrefix(lastTail.lowercased() + " ") {
+                    let rest = String(line.dropFirst(lastTail.count)).trimmingCharacters(in: .whitespaces)
+                    if rest.split(separator: " ").count >= 2 { line = rest }
                 }
             }
 
@@ -3359,6 +3369,74 @@ final class PersonalHistoryStore: @unchecked Sendable {
         if ["for", "to", "of", "with", "about", "from", "at", "on", "in"].contains(lastCtx),
            (p == ["a", "lot"] || p == ["a", "little"]) { return false }
 
+        // 25. v1.33: conjugated/negative "be" + bare base verb ("aren't check the software version",
+        // "is install the app", "was go home"). Predicate adjectives/participles like "open", "ready",
+        // "done", "free", "clean", "clear", "set" are intentionally excluded.
+        let bareActionVerbs: Set<String> = [
+            "check", "install", "send", "tell", "ask", "give", "take", "make", "find", "show",
+            "try", "use", "leave", "bring", "turn", "click", "tap", "fix", "update", "restart",
+            "download", "delete", "remove", "create", "save", "buy", "pay", "eat", "drink", "sleep",
+            "come", "go", "want", "need", "know", "think", "see", "hear", "feel", "say", "do",
+            "have", "get", "keep", "remember", "forget", "explain", "confirm", "verify", "submit",
+            "cancel", "finish", "decide", "choose", "prefer", "enjoy", "hope", "wish", "expect",
+            "believe", "understand", "agree", "disagree", "wait", "listen", "speak", "talk", "walk",
+            "sit", "stand", "write", "learn", "teach", "spend", "afford", "manage", "avoid", "allow",
+            "require", "suggest", "recommend", "mention", "notice", "realize", "assume", "suppose",
+            "consider", "include", "involve", "contain", "depend", "belong", "exist", "happen",
+            "occur", "seem", "appear", "become", "remain", "stay"
+        ]
+        let beForms: Set<String> = [
+            "am", "is", "are", "was", "were", "isn't", "aren't", "wasn't", "weren't",
+            "isnt", "arent", "wasnt", "werent", "i'm", "he's", "she's", "it's", "we're", "they're", "you're"
+        ]
+        if beForms.contains(lastCtx) && bareActionVerbs.contains(first) { return false }
+
+        // 26. v1.33: subordinating conjunction + bare imperative verb without a subject
+        // ("Let me know if check your email", "if open the support chat"). Allows "if you need help",
+        // "if needed", "if possible", and elliptical "if open, come in".
+        let subordinators: Set<String> = ["if", "because", "unless", "although", "though", "whenever", "whereas"]
+        let detStarts: Set<String> = ["the", "a", "an", "your", "my", "this", "that", "our", "their", "his", "her"]
+        if subordinators.contains(lastCtx) {
+            if bareActionVerbs.contains(first) { return false }
+            if (first == "open" || first == "close"), let sec = second, detStarts.contains(sec) { return false }
+        }
+
+        // 27. v1.33: two bare transitive/imperative verbs in a row without "and"/"to"/subject
+        // ("I'll check open the email", "I'll check look at", "As you can see check your settings",
+        // "As you can see install the latest version"). Allows "go get", "come see", "help fix", "let go",
+        // "check open tickets", and "check update status".
+        let leadActionVerbs: Set<String> = [
+            "check", "see", "send", "tell", "ask", "find", "get", "take", "give", "show",
+            "open", "close", "read", "write", "call", "email", "text", "message", "fix", "update",
+            "install", "download", "delete", "remove", "save", "click", "tap", "buy", "pay",
+            "use", "bring", "leave", "keep", "put", "start", "finish", "try"
+        ]
+        let followImperativeVerbs: Set<String> = [
+            "check", "look", "tap", "click", "install", "restart", "download", "delete", "remove",
+            "create", "save", "send", "tell", "ask", "find", "show", "try", "use", "go", "come",
+            "want", "need", "know", "think", "see", "have", "do", "make", "take", "give", "get",
+            "buy", "pay", "write", "read"
+        ]
+        if leadActionVerbs.contains(lastCtx) {
+            if followImperativeVerbs.contains(first) { return false }
+            if (first == "open" || first == "close"), let sec = second, detStarts.contains(sec) { return false }
+        }
+
+        // 28. v1.33: (a) "can"/"can't"/"cannot" + stative "want"/"need" ("I can want to grab something",
+        // "I can need a moment"); (b) determiner + verb-gerund + preposition ("on the preparing for the project").
+        if ["can", "can't", "cant", "cannot"].contains(lastCtx), (first == "want" || first == "need") { return false }
+        let verbGerunds: Set<String> = [
+            "preparing", "getting", "going", "trying", "checking", "looking", "coming", "making",
+            "taking", "using", "doing", "saying", "being", "having", "sending", "wanting", "needing",
+            "hoping", "asking", "telling", "showing", "calling", "putting", "keeping", "leaving",
+            "bringing", "giving", "helping", "waiting", "watching", "talking", "walking", "running",
+            "sitting", "standing", "working"
+        ]
+        if Self.determinerWords.contains(lastCtx), verbGerunds.contains(first),
+           let sec = second, ["for", "to", "on", "in", "at", "with", "about", "from"].contains(sec) {
+            return false
+        }
+
         return true
     }
 
@@ -3398,7 +3476,16 @@ final class PersonalHistoryStore: @unchecked Sendable {
         guard !trimmed.isEmpty, trimmed.count <= 60 else { return false }
         let low = trimmed.lowercased()
         if Self.llmEchoOrRefusalFragments.contains(where: { low.contains($0) }) { return false }
-        if trimmed.contains(":") || (trimmed.filter({ $0 == "\"" }).count % 2 == 1) { return false }
+        let hasNonTimeColon: Bool = {
+            let chars = Array(trimmed)
+            for i in chars.indices where chars[i] == ":" {
+                let prevDigit = i > 0 && chars[i - 1].isASCII && chars[i - 1].isNumber
+                let nextDigit = i + 1 < chars.count && chars[i + 1].isASCII && chars[i + 1].isNumber
+                if !(prevDigit && nextDigit) { return true }
+            }
+            return false
+        }()
+        if hasNonTimeColon || (trimmed.filter({ $0 == "\"" }).count % 2 == 1) { return false }
         let rawTokens = trimmed.split(separator: " ").map(String.init)
         guard rawTokens.count >= 2 && rawTokens.count <= 6 else { return false }
         for tok in rawTokens {

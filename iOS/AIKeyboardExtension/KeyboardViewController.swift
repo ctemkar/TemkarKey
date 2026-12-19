@@ -1395,21 +1395,29 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (2-6), one per line, do not repeat typed text."
             prompt = "Text so far: \(cleanSentence)\nContinue:"
         } else if hasTrailingSpace {
-            instructions = "Continue the user's unfinished English sentence mid-sentence with the next 2 to 5 grammatical words. Start lowercase unless a proper noun or I. Do not start a new sentence or question, and do not repeat words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations. " + style + " Do not repeat any words from the prompt."
-            prompt = "Continue: \"\(tail) \""
+            let incomingLine = conversationContext.split(whereSeparator: { $0.isNewline }).last.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            let incomingPrefix = incomingLine.isEmpty ? "" : "Their message: \(String(incomingLine.prefix(160)))\n"
+            instructions = "Continue the user's unfinished English sentence mid-sentence with the next 2 to 5 grammatical words. Start lowercase unless a proper noun or I. Finish a complete natural phrase; never end on a dangling article, preposition, or possessive like 'the', 'a', 'with', 'of', 'at', 'for'. Do not start a new sentence or question, and do not repeat words. Only output the next words, one option per line (up to 3 options). No quotes, no numbering, no markdown, no explanations. " + style + " Do not repeat any words from the prompt."
+            prompt = incomingPrefix + "Continue: \"\(tail) \""
         } else {
+            let incomingLine = conversationContext.split(whereSeparator: { $0.isNewline }).last.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            let incomingPrefix = incomingLine.isEmpty ? "" : "Their message: \(String(incomingLine.prefix(160)))\n"
             let beforePrefix = tail.lowercased().hasSuffix(prefix.lowercased())
                 ? String(tail.dropLast(prefix.count)).trimmingCharacters(in: .whitespaces)
                 : tail
             instructions = "Finish the last unfinished word starting with '\(prefix)' and add 1 to 4 more words to continue the sentence. Each line must start with the completed word beginning with '\(prefix)'. Output 1 to 3 options, one per line. No quotes, no numbering, no markdown, no explanations. " + style + " Do not add labels or commentary."
-            prompt = "Sentence before unfinished word: \"\(beforePrefix)\"\nUnfinished word starts with: \"\(prefix)\"\nCompletions:"
+            prompt = incomingPrefix + "Sentence before unfinished word: \"\(beforePrefix)\"\nUnfinished word starts with: \"\(prefix)\"\nCompletions:"
         }
         do {
             let session = LanguageModelSession(instructions: instructions)
             let options = GenerationOptions(temperature: 0.3, maximumResponseTokens: 48)
             let response = try await session.respond(to: prompt, options: options)
             if Task.isCancelled { return [] }
-            let results = PersonalHistoryStore.cleanLLMLines(response.content, sentence: sentence, prefix: hasTrailingSpace ? "" : prefix)
+            var results = PersonalHistoryStore.cleanLLMLines(response.content, sentence: sentence, prefix: hasTrailingSpace ? "" : prefix)
+            if cleanSentence.isEmpty, !conversationContext.isEmpty {
+                let cleaned = results.compactMap { PersonalHistoryStore.cleanModelReply($0, to: conversationContext) }
+                if !cleaned.isEmpty { results = cleaned }
+            }
             if results.isEmpty {
                 UserDefaults.standard.set("ok raw=0 kept=0 ms=0", forKey: "phraseModelStatus")
             }
