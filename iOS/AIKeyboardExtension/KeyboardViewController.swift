@@ -915,6 +915,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             schedulePredictions()
         case "return":
             if isSearchField, textDocumentProxy.isSecureTextEntry != true { AppSuggester.shared.recordTyped(ctxBefore() + (textDocumentProxy.documentContextAfterInput ?? "")) }
+            // v1.32: remember the text being sent when Return acts as Send, so a host that still reports the
+            // old text for a moment after clearing the field cannot resurrect it as stale context/prefix.
+            let beforeReturn = ctxBefore()
+            if textDocumentProxy.returnKeyType == .send, !beforeReturn.isEmpty { pendingSendText = (beforeReturn, Date()) }
             _ = applyAutocorrectIfNeeded()
             lastAutocorrection = nil
             commitCurrentWord(isReturn: true)
@@ -1974,11 +1978,38 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var capsLock = false
     private var lastShiftTap = Date.distantPast
 
+    /// v1.32: text that was in the field when Return/Send was pressed (chat fields only).
+    private var pendingSendText: (text: String, at: Date)?
+
     private func ctxBefore() -> String {
-        let proxy = textDocumentProxy.documentContextBeforeInput ?? ""
+        var proxy = textDocumentProxy.documentContextBeforeInput ?? ""
+        if let ps = pendingSendText {
+            let sent = ps.text
+            if Date().timeIntervalSince(ps.at) > 3.0 {
+                pendingSendText = nil
+            } else if proxy.isEmpty {
+                pendingSendText = nil
+                shadowBefore = nil
+            } else if proxy == sent {
+                // The host has not cleared the sent message yet: treat the field as empty.
+                return ""
+            } else if proxy.hasPrefix(sent), proxy.count > sent.count {
+                let rest = String(proxy.dropFirst(sent.count))
+                if rest.hasPrefix("\n") {
+                    pendingSendText = nil   // Return inserted a newline: same field, keep the text
+                } else {
+                    return rest             // new typing already appended after the stale sent text
+                }
+            } else {
+                pendingSendText = nil
+            }
+        }
         if let sh = shadowBefore {
             let age = Date().timeIntervalSince(sh.at)
             if proxy.isEmpty {
+                // v1.32: a shadow that ends with the newline Return inserted is never host lag for new typing;
+                // an empty proxy then means the field was cleared (Send).
+                if sh.text.hasSuffix("\n") { return proxy }
                 // v1.25: an empty proxy right after our own insert is host lag, so trust the shadow only briefly.
                 // After Send / clearing the field the proxy is empty for good; the old 0.8 s shadow kept the sent
                 // text and the next message started lowercase with stale suggestions.

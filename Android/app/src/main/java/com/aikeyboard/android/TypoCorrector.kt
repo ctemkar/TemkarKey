@@ -228,4 +228,83 @@ class TypoCorrector(wordList: List<String>) {
             TypoCorrector(emptyList())
         }
     }
+
+    // v1.32: learned corruptions of dictionary words
+    private fun editDistance(a: ByteArray, b: ByteArray): Int {
+        if (a.isEmpty()) return b.size
+        if (b.isEmpty()) return a.size
+        var prev = IntArray(b.size + 1) { it }
+        for (i in 1..a.size) {
+            val cur = IntArray(b.size + 1)
+            cur[0] = i
+            for (j in 1..b.size) {
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            prev = cur
+        }
+        return prev[b.size]
+    }
+
+    private fun similarity(a: ByteArray, b: ByteArray): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        var prev = IntArray(b.size + 1)
+        for (i in 1..a.size) {
+            val cur = IntArray(b.size + 1)
+            for (j in 1..b.size) {
+                cur[j] = if (a[i - 1] == b[j - 1]) prev[j - 1] + 1 else maxOf(prev[j], cur[j - 1])
+            }
+            prev = cur
+        }
+        return 2.0 * prev[b.size] / (a.size + b.size)
+    }
+
+    private fun rankOfBytes(b: ByteArray): Int? = rankByWord[String(b, Charsets.US_ASCII)]
+
+    private fun stemInDictionary(stem: ByteArray): Boolean {
+        if (stem.size < 3) return false
+        val cands = ArrayList<ByteArray>()
+        cands.add(stem)
+        cands.add(stem + byteArrayOf('e'.code.toByte()))
+        if (stem.size > 2 && stem[stem.size - 1] == stem[stem.size - 2]) cands.add(stem.copyOf(stem.size - 1))
+        if (stem.last() == 'i'.code.toByte()) cands.add(stem.copyOf(stem.size - 1) + byteArrayOf('y'.code.toByte()))
+        return cands.any { c -> val r = rankOfBytes(c); r != null && r < 30000 }
+    }
+
+    fun isInflectionOrCompound(word: String): Boolean {
+        val w = word.lowercase().toByteArray(Charsets.US_ASCII)
+        val suffixes = listOf("s", "es", "d", "ed", "ing", "er", "ers", "ly", "ion", "ions", "al", "able", "ings", "ment", "y", "ies", "est", "ness", "ful", "less", "or", "ist", "ive")
+        for (suf in suffixes) {
+            val sb = suf.toByteArray(Charsets.US_ASCII)
+            if (w.size - sb.size >= 3 && w.size > sb.size && w.copyOfRange(w.size - sb.size, w.size).contentEquals(sb) &&
+                stemInDictionary(w.copyOf(w.size - sb.size))) return true
+        }
+        if (w.size >= 6) {
+            for (k in 3..(w.size - 3)) {
+                val ra = rankOfBytes(w.copyOfRange(0, k))
+                val rb = rankOfBytes(w.copyOfRange(k, w.size))
+                if (ra != null && rb != null && ra < 20000 && rb < 20000) return true
+            }
+        }
+        return false
+    }
+
+    /** v1.32: non-dictionary word that is an edit-distance 2-3 corruption of a frequent dictionary word. */
+    fun isCorruptionOfDictionaryWord(raw: String): Boolean {
+        val w = raw.lowercase().toByteArray(Charsets.US_ASCII)
+        if (w.size < 7 || w.size >= 30) return false
+        if (isInflectionOrCompound(raw)) return false
+        val mask = letterMask(w)
+        for (length in maxOf(1, w.size - 2)..minOf(32, w.size + 2)) {
+            for (idx in indicesByLength[length]) {
+                if (idx >= 25000 || !targetable[idx]) continue
+                val b = bytes[idx]
+                if (b.size < 3 || b[0] != w[0] || b[1] != w[1] || b[b.size - 1] != w[w.size - 1]) continue
+                if (Integer.bitCount(mask xor masks[idx]) > 6) continue
+                val d = editDistance(w, b)
+                if (d < 2 || d > 3) continue
+                if (similarity(w, b) >= 0.75) return true
+            }
+        }
+        return false
+    }
 }

@@ -3,6 +3,12 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.32
+- Stale context after Send: on iPhone, when Return acts as Send the text being sent is remembered for up to 3 s; if the host still reports that sent text (or the sent text followed by new typing) it is treated as cleared, and a shadow ending in the Return newline is no longer trusted when the field reports empty. On Mac, a readable caret at position 0 (field emptied or cursor at start) no longer falls back to the rolling buffer that still held the sent message. Android gets the same Send-pending check for suggestion context (not for deletions).
+- Grammar guard 24 (Swift + Android): a third-person singular subject "it" / "he" / "she" followed by a bare base-form verb is rejected ("it fix it.", "he go home", "she want to go"), including when the phrase itself starts with the pronoun. "it fixes", "it fixed", "it can/did/will fix", "did it fix", "can it work", "make it work", "let it go" and imperatives stay allowed.
+- Learned typo filter (Swift + Android): a learned non-dictionary word of 7+ letters that is an edit-distance 2-3 corruption of a frequent dictionary word with the same first two letters and last letter is hidden from word suggestions ("iterebary" for "itinerary"). Dictionary words, brands, capitalised names, words used 3+ times, inflections ("marketer", "completions") and compounds ("backspace") are kept; on Apple platforms a word the system spell checker accepts ("inimitable") is kept.
+- Tests: phrase_row v1.32 grammar and learned-typo checks; Android LearnedCorruptionTest.
+
 ## 1.31
 - Mac Electron/Chromium autocorrect when selectedRange() is NSNotFound: live logs on v1.30 confirmed Electron/Chromium apps (Grok Bot Desktop, Chrome, WhatsApp) return selectedRange().location == NSNotFound in addition to length() == 0 and nil attributedSubstring. Added an ordered FIFO CGEvent backspace+type replacer (tagged with eventSourceUserData and a short synthetic-event counter so handle() passes the synthetic events straight through in strict WindowServer order without racing insertText). Immediate Backspace undo also uses this path when selectedRange() is NSNotFound.
 

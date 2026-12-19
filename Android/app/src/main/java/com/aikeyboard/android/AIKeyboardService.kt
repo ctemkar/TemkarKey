@@ -659,6 +659,17 @@ class AIKeyboardService : InputMethodService() {
                 commitCurrentWord(isReturn = true)
                 // Remember what was sent in this conversation (per app, memory only).
                 val sentText = (ic.getTextBeforeCursor(1000, 0)?.toString().orEmpty() + ic.getTextAfterCursor(1000, 0)?.toString().orEmpty())
+                // v1.32: if Return sends (chat action), remember the text so a host that still reports it for a
+                // moment after clearing the field cannot resurrect it as a stale prefix/context.
+                run {
+                    val imeA = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+                    val multi = (currentInputEditorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
+                    val beforeSend = ic.getTextBeforeCursor(1000, 0)?.toString().orEmpty()
+                    if (!multi && imeA != EditorInfo.IME_ACTION_NONE && imeA != EditorInfo.IME_ACTION_UNSPECIFIED && beforeSend.isNotEmpty()) {
+                        pendingSendText = beforeSend
+                        pendingSendAt = android.os.SystemClock.uptimeMillis()
+                    }
+                }
                 if (!isSecureField()) ConversationMemory.recordSent(currentInputEditorInfo?.packageName, sentText)
                 val info = currentInputEditorInfo
                 val imeAction = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
@@ -1122,7 +1133,8 @@ class AIKeyboardService : InputMethodService() {
     private var currentRecalled: String? = null
 
     private fun getCurrentWordPrefix(): String {
-        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString() ?: return ""
+        val icp = currentInputConnection ?: return ""
+        val before = textBeforeCursorForContext(icp, 64)
         if (before.isEmpty() || before.endsWith(" ")) return ""
         return before.split(" ").last()
     }
@@ -1181,11 +1193,32 @@ class AIKeyboardService : InputMethodService() {
         schedulePredictions()
     }
 
-    private fun readCurrentSentence(): String {
-        val ic = currentInputConnection ?: return ""
-        val raw = ic.getTextBeforeCursor(400, 0)?.toString()
+    // v1.32: stale text after Send. Only used for suggestion context, never for deletions.
+    private var pendingSendText: String? = null
+    private var pendingSendAt = 0L
+    private fun textBeforeCursorForContext(ic: InputConnection, n: Int): String {
+        val raw = ic.getTextBeforeCursor(n, 0)?.toString()
             ?: ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString()
             ?: ""
+        val sent = pendingSendText ?: return raw
+        if (android.os.SystemClock.uptimeMillis() - pendingSendAt > 3000L) { pendingSendText = null; return raw }
+        if (raw.isEmpty()) { pendingSendText = null; return raw }
+        if (raw == sent) return ""
+        if (raw == sent) return ""
+        if (raw.startsWith(sent) && raw.length > sent.length) {
+            val rest = raw.substring(sent.length)
+            if (rest.startsWith("\n")) { pendingSendText = null; return raw }
+            return rest
+        }
+        // The 400-char window may be a suffix of the sent text when the sent text is longer than n.
+        if (n < sent.length && sent.endsWith(raw)) return ""
+        pendingSendText = null
+        return raw
+    }
+
+    private fun readCurrentSentence(): String {
+        val ic = currentInputConnection ?: return ""
+        val raw = textBeforeCursorForContext(ic, 400)
         val lastBreak = raw.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
         val curr = if (lastBreak >= 0) raw.substring(lastBreak + 1) else raw
         return curr.trimStart()

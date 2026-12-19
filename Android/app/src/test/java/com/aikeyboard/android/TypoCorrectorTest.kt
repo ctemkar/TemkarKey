@@ -85,3 +85,23 @@ class TypoCorrectorTest {
         assertTrue("wrong extra-letter corrections: " + wrong, wrong.isEmpty())
     }
 }
+
+class LearnedCorruptionTest {
+    private val corrector: TypoCorrector by lazy {
+        val candidates = listOf("src/main/assets/en_words_freq.txt", "app/src/main/assets/en_words_freq.txt")
+        val file = candidates.map { File(it) }.first { it.exists() }
+        TypoCorrector(file.readLines())
+    }
+
+    @Test
+    fun flagsLearnedCorruptionOfDictionaryWord() {
+        assertTrue(corrector.isCorruptionOfDictionaryWord("iterebary"))
+    }
+
+    @Test
+    fun keepsRealWordsInflectionsAndCompounds() {
+        for (w in listOf("itinerary", "backspace", "marketer", "emulator", "keyboard", "separate", "completions", "headings")) {
+            assertFalse(w, corrector.isCorruptionOfDictionaryWord(w))
+        }
+    }
+}

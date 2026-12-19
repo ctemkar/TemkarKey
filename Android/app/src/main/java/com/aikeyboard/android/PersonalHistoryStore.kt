@@ -2181,6 +2181,33 @@ class PersonalHistoryStore private constructor(context: Context) :
 
     /** True when a pill is made only of complete real words (dictionary or learned): never a typed
      *  fragment ("qui", "th") or a misspelling ("quicly"). Digits and contractions are fine. */
+    // v1.32: learned non-words that are clear corruptions (edit distance 2-3) of a dictionary word, sharing its
+    // first two letters and last letter ("iterebary" -> "itinerary"). Dictionary words, protected words, brands,
+    // capitalised names he typed, words used 3+ times, inflections ("completions") and compounds ("backspace") stay.
+    private val corruptionCache = HashMap<String, Boolean>()
+    fun isLearnedCorruption(word: String): Boolean {
+        val lw = word.lowercase()
+        if (lw.length < 7 || !lw.all { it in 'a'..'z' }) return false
+        synchronized(corruptionCache) { corruptionCache[lw]?.let { return it } }
+        val r = computeLearnedCorruption(lw)
+        synchronized(corruptionCache) { if (corruptionCache.size > 2000) corruptionCache.clear(); corruptionCache[lw] = r }
+        return r
+    }
+
+    private fun vocabCountAndDisplay(lw: String): Pair<Int, String?> =
+        readableDatabase.rawQuery("SELECT count, display FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(lw)).use {
+            if (it.moveToFirst()) Pair(it.getInt(0), it.getString(1)) else Pair(0, null)
+        }
+
+    private fun computeLearnedCorruption(lw: String): Boolean {
+        if (typoCorrector.contains(lw) || commonEnglishWordSet.contains(lw) || protectedWords.contains(lw)) return false
+        if (BRAND_CASING.containsKey(lw)) return false
+        val (cnt, disp) = vocabCountAndDisplay(lw)
+        if (disp != null && disp.firstOrNull()?.isUpperCase() == true) return false
+        if (cnt >= 3) return false
+        return typoCorrector.isCorruptionOfDictionaryWord(lw)
+    }
+
     fun isShowablePill(item: String, typedPrefix: String): Boolean {
         val t = item.trim()
         if (t.isEmpty()) return false
@@ -2189,6 +2216,8 @@ class PersonalHistoryStore private constructor(context: Context) :
         if (tokens.size == 1) {
             val lw = t.lowercase().trim { !it.isLetterOrDigit() && it != '\'' && it != '\u2019' }
             if (lw.isEmpty()) return false
+            // v1.32: a learned typo/corruption ("iterebary") is never a word suggestion, even if it is in his history.
+            if (lw.length >= 3 && isLearnedCorruption(lw)) return false
             if (userVocabHas(lw)) return true
             if (lw.any { it.isDigit() }) return false
             if (lw.contains('\'') || lw.contains('\u2019')) return true
@@ -2205,6 +2234,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             val lw = tok.lowercase().trim { !it.isLetterOrDigit() && it != '\'' && it != '\u2019' }
             if (lw.length == 1 && lw != "a" && lw != "i") return false
             if (lw.isEmpty() || lw.length == 1 || lw.any { it.isDigit() } || lw.contains('\'') || lw.contains('\u2019') || tok.contains('@')) continue
+            if (isLearnedCorruption(lw)) return false
             if (userVocabHas(lw)) continue
             if (!isPresentableWord(lw)) return false
         }
@@ -2717,6 +2747,34 @@ class PersonalHistoryStore private constructor(context: Context) :
     private val consonantSoundExceptionVowel = setOf("hour", "hours", "hourly", "honest", "honestly", "honor", "honour", "heir", "herb")
     private val subjectPronouns = setOf("i", "you", "he", "she", "it", "we", "they")
     private val whWords = setOf("what", "when", "where", "why", "how", "who", "which")
+    // v1.32: words before "it"/"he"/"she" after which a bare verb is grammatical.
+    private val bareVerbLicensers = setOf(
+        "do", "does", "did", "don't", "doesn't", "didn't", "to",
+        "let", "lets", "make", "makes", "made", "making", "help", "helps", "helped", "helping",
+        "see", "sees", "saw", "seen", "watch", "watched", "hear", "heard", "feel", "felt",
+        "notice", "noticed", "have", "has", "had", "having"
+    )
+    // v1.32: base-form verbs that need -s/-es after the subject "it" / "he" / "she".
+    private val thirdPersonBareVerbs = setOf(
+        "fix", "make", "go", "want", "need", "know", "think", "say", "get", "take", "come", "give", "see", "look",
+        "seem", "become", "happen", "work", "feel", "try", "ask", "tell", "call", "help", "send", "show", "mean",
+        "keep", "begin", "start", "hear", "play", "run", "move", "live", "believe", "bring", "write", "sit",
+        "stand", "lose", "pay", "meet", "include", "continue", "learn", "change", "understand", "follow",
+        "stop", "speak", "read", "spend", "grow", "open", "walk", "win", "offer", "remember", "love", "consider",
+        "appear", "buy", "wait", "serve", "expect", "build", "stay", "fall", "reach", "remain",
+        "suggest", "raise", "pass", "sell", "require", "decide", "pull", "break", "receive", "agree", "eat",
+        "cover", "choose", "cause", "hope", "develop", "carry", "thank", "accept", "arrive",
+        "depend", "describe", "explain", "forget", "enjoy", "check", "pick", "wear", "prefer", "drive", "sing",
+        "sleep", "teach", "throw", "wake", "wish", "worry", "apply", "belong", "contain", "exist", "matter",
+        "sound", "fit", "cost", "hurt", "allow", "answer", "avoid", "borrow",
+        "charge", "collect", "compare", "complain", "confirm", "connect", "copy", "count", "deliver", "download",
+        "earn", "enter", "fail", "fill", "finish", "handle", "hate", "improve", "install", "join",
+        "laugh", "listen", "manage", "miss", "notice", "own", "prepare", "protect", "provide",
+        "push", "realize", "refuse", "remove", "repeat", "replace", "reply", "report", "return",
+        "save", "share", "sign", "solve", "study", "succeed", "support", "suppose", "travel", "trust",
+        "turn", "upload", "use", "visit", "watch", "wonder", "like", "deserve", "mention", "recommend",
+        "update", "verify", "load", "restart", "reset", "sync", "scroll"
+    )
 
     private fun normTok(t: String): String = t.lowercase().replace('\u2019', '\'').trim { c -> !c.isLetterOrDigit() && c != '\'' }
 
@@ -2883,6 +2941,27 @@ class PersonalHistoryStore private constructor(context: Context) :
         for (w in p) if (w !in phraseFunctionWords && w.length >= 3 && !seenContent.add(w)) return false
 
         val c = phraseContextWords(context)
+        // 24. v1.32 (parity with Swift): third-person singular subject "it" / "he" / "she" needs an agreeing verb,
+        // not a bare base-form verb ("it " + "fix it.", "he go home", "she want to go"). Also checked when the
+        // context is empty and the phrase itself starts with the pronoun. Fine: "it fixes", "it fixed",
+        // "it can/did/will fix", questions/do-support ("did it fix"), causatives ("make it work"), imperatives.
+        run {
+            val toks = c + p
+            if (toks.size >= 2) {
+                for (i in 0 until toks.size - 1) {
+                    val subj = toks[i]
+                    if (subj !in listOf("it", "he", "she")) continue
+                    val verb = toks[i + 1]
+                    if (verb !in thirdPersonBareVerbs) continue
+                    if (i + 1 < c.size) continue
+                    if (i > 0) {
+                        val b = toks[i - 1]
+                        if (b in allModals || b in bareVerbLicensers) continue
+                    }
+                    return false
+                }
+            }
+        }
         val lastCtx = c.lastOrNull() ?: return true
         val prevCtx = if (c.size >= 2) c[c.size - 2] else null
         val first = p[0]

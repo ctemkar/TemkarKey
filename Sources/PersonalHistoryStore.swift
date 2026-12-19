@@ -1,5 +1,10 @@
 import Foundation
 import SQLite3
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -3090,6 +3095,36 @@ final class PersonalHistoryStore: @unchecked Sendable {
     ]
     private static let subjectPronouns: Set<String> = ["i", "you", "he", "she", "it", "we", "they"]
     private static let whWords: Set<String> = ["what", "when", "where", "why", "how", "who", "which"]
+    /// v1.32: words before "it"/"he"/"she" after which a bare verb is grammatical
+    /// (do-support and questions "did it fix", "to" infinitives, causatives "make it work", "let it be").
+    private static let bareVerbLicensers: Set<String> = [
+        "do", "does", "did", "don't", "doesn't", "didn't", "to",
+        "let", "lets", "make", "makes", "made", "making", "help", "helps", "helped", "helping",
+        "see", "sees", "saw", "seen", "watch", "watched", "hear", "heard", "feel", "felt",
+        "notice", "noticed", "have", "has", "had", "having"
+    ]
+    /// v1.32: base-form verbs that need an -s/-es ending after the subject "it" / "he" / "she". Words that are
+    /// commonly nouns, adjectives or adverbs after a pronoun ("it home", "it back", "he there") are left out.
+    private static let thirdPersonBareVerbs: Set<String> = [
+        "fix", "make", "go", "want", "need", "know", "think", "say", "get", "take", "come", "give", "see", "look",
+        "seem", "become", "happen", "work", "feel", "try", "ask", "tell", "call", "help", "send", "show", "mean",
+        "keep", "begin", "start", "hear", "play", "run", "move", "live", "believe", "bring", "write", "sit",
+        "stand", "lose", "pay", "meet", "include", "continue", "learn", "change", "understand", "follow",
+        "stop", "speak", "read", "spend", "grow", "open", "walk", "win", "offer", "remember", "love", "consider",
+        "appear", "buy", "wait", "serve", "expect", "build", "stay", "fall", "reach", "remain",
+        "suggest", "raise", "pass", "sell", "require", "decide", "pull", "break", "receive", "agree", "eat",
+        "cover", "choose", "cause", "hope", "develop", "carry", "thank", "accept", "arrive",
+        "depend", "describe", "explain", "forget", "enjoy", "check", "pick", "wear", "prefer", "drive", "sing",
+        "sleep", "teach", "throw", "wake", "wish", "worry", "apply", "belong", "contain", "exist", "matter",
+        "sound", "fit", "cost", "hurt", "allow", "answer", "avoid", "borrow",
+        "charge", "collect", "compare", "complain", "confirm", "connect", "copy", "count", "deliver", "download",
+        "earn", "enter", "fail", "fill", "finish", "handle", "hate", "improve", "install", "join",
+        "laugh", "listen", "manage", "miss", "notice", "own", "prepare", "protect", "provide",
+        "push", "realize", "refuse", "remove", "repeat", "replace", "reply", "report", "return",
+        "save", "share", "sign", "solve", "study", "succeed", "support", "suppose", "travel", "trust",
+        "turn", "upload", "use", "visit", "watch", "wonder", "like", "deserve", "mention", "recommend",
+        "update", "verify", "load", "restart", "reset", "sync", "scroll"
+    ]
 
     private static func startsWithVowelSound(_ word: String) -> Bool {
         let lw = word.lowercased()
@@ -3121,6 +3156,29 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
 
         let c = Self.phraseContextWords(context)
+        // 24. v1.32 (also checked when the context is empty and the phrase itself starts with the pronoun): third-person singular subject "it" / "he" / "she" needs an agreeing verb, not a bare
+        // base-form verb ("it " + "fix it.", "he go home", "she want to go"). Fine: "it fixes", "it fixed",
+        // "it can/did/will fix", "it is", questions and do-support ("did it fix", "can he go"), causatives
+        // ("let it be", "make it work", "saw her go"), and imperatives with no subject ("please fix it").
+        do {
+            let toks = c + p
+            if toks.count >= 2 {
+                for i in 0..<(toks.count - 1) {
+                    let subj = toks[i]
+                    guard ["it", "he", "she"].contains(subj) else { continue }
+                    let verb = toks[i + 1]
+                    guard Self.thirdPersonBareVerbs.contains(verb) else { continue }
+                    // Only the junction or the inside of the phrase matters; earlier context is already written.
+                    if i + 1 < c.count { continue }
+                    if i > 0 {
+                        let b = toks[i - 1]
+                        if Self.allModals.contains(b) || Self.bareVerbLicensers.contains(b) { continue }
+                    }
+                    return false
+                }
+            }
+        }
+
         guard let lastCtx = c.last else { return true }
         let prevCtx = c.count >= 2 ? c[c.count - 2] : nil
         let first = p[0]
@@ -3836,7 +3894,42 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if run >= 3 { return true }
         }
         if !lw.contains(where: { "aeiouy".contains($0) }) { return true }
+        // v1.32: a learned non-word that is a clear corruption (edit distance 2-3) of a dictionary word,
+        // sharing its first two letters and last letter, and not a normal inflection or compound
+        // ("iterebary" -> "itinerary"). Names he capitalised, brands, and words he uses often are kept.
+        if looksLikeLearnedCorruption(lw) { return true }
         return false
+    }
+
+    /// v1.32: see isLearnedFragmentOrTypo. Conservative: only longer words (>= 7 letters), never a word in the
+    /// dictionary, never a capitalised name, never a word he typed 3+ times, never an inflection
+    /// ("completions", "marketer") or compound ("backspace") of dictionary words.
+    func looksLikeLearnedCorruption(_ lw: String) -> Bool {
+        guard lw.count >= 7, lw.allSatisfy({ $0.isASCII && $0.isLetter }) else { return false }
+        if TypoCorrector.shared.contains(lw) || Self.commonEnglishWordSet.contains(lw) || Self.protectedWords.contains(lw) { return false }
+        if Self.brandCasing[lw] != nil { return false }
+        if let d = userDisplay(lw), let f = d.first, f.isUppercase { return false }
+        if userWordCount(lw) >= 3 { return false }
+        guard TypoCorrector.shared.isCorruptionOfDictionaryWord(lw) else { return false }
+        // A real but uncommon English word the system spell checker accepts ("inimitable") is kept.
+        if Self.systemDictionaryAccepts(lw) { return false }
+        return true
+    }
+
+    private static let spellLock = NSLock()
+    nonisolated(unsafe) private static var spellCache: [String: Bool] = [:]
+    static func systemDictionaryAccepts(_ lw: String) -> Bool {
+        spellLock.lock(); defer { spellLock.unlock() }
+        if let c = spellCache[lw] { return c }
+        var ok = false
+        #if canImport(UIKit) && !os(watchOS)
+        ok = UITextChecker().rangeOfMisspelledWord(in: lw, range: NSRange(location: 0, length: lw.utf16.count), startingAt: 0, wrap: false, language: "en_US").location == NSNotFound
+        #elseif canImport(AppKit)
+        ok = NSSpellChecker.shared.checkSpelling(of: lw, startingAt: 0).location == NSNotFound
+        #endif
+        if spellCache.count > 2000 { spellCache.removeAll() }
+        spellCache[lw] = ok
+        return ok
     }
 
     /// v1.12: a real completed word (dictionary, brand, or a word he typed as a full word), not a fragment.
@@ -4507,6 +4600,85 @@ final class TypoCorrector: @unchecked Sendable {
         }
         if best.rank > 20000 && best.distance > 0.6 { confident = false }
         return (best.word, confident, best.distance, best.rank, margin)
+    }
+
+    // MARK: - v1.32: learned corruptions of dictionary words
+
+    private static func editDistance(_ a: [UInt8], _ b: [UInt8]) -> Int {
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var prev = Array(0...b.count)
+        for i in 1...a.count {
+            var cur = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            prev = cur
+        }
+        return prev[b.count]
+    }
+
+    /// Ratio like difflib: 2 * matching characters / total length, using the longest common subsequence.
+    private static func similarity(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        if a.isEmpty || b.isEmpty { return 0 }
+        var prev = Array(repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            var cur = Array(repeating: 0, count: b.count + 1)
+            for j in 1...b.count {
+                cur[j] = a[i - 1] == b[j - 1] ? prev[j - 1] + 1 : max(prev[j], cur[j - 1])
+            }
+            prev = cur
+        }
+        return 2.0 * Double(prev[b.count]) / Double(a.count + b.count)
+    }
+
+    private func stemInDictionary(_ stem: [UInt8]) -> Bool {
+        guard stem.count >= 3 else { return false }
+        var cands = [stem, stem + [101]]
+        if stem.count > 2, stem[stem.count - 1] == stem[stem.count - 2] { cands.append(Array(stem.dropLast())) }
+        if stem.last == 105 { cands.append(Array(stem.dropLast()) + [121]) }
+        return cands.contains { c in
+            guard let r = rankByWord[String(decoding: c, as: UTF8.self)] else { return false }
+            return r < 30000
+        }
+    }
+
+    /// A normal inflection ("completions", "marketer", "headings") or a compound of two common words ("backspace").
+    func isInflectionOrCompound(_ word: String) -> Bool {
+        let w = Array(word.lowercased().utf8)
+        let suffixes = ["s", "es", "d", "ed", "ing", "er", "ers", "ly", "ion", "ions", "al", "able", "ings", "ment", "y", "ies", "est", "ness", "ful", "less", "or", "ist", "ive"]
+        for suf in suffixes {
+            let sb = Array(suf.utf8)
+            if w.count - sb.count >= 3, w.count > sb.count, Array(w.suffix(sb.count)) == sb, stemInDictionary(Array(w.dropLast(sb.count))) { return true }
+        }
+        if w.count >= 6 {
+            for k in 3...(w.count - 3) {
+                let a = String(decoding: w[..<k], as: UTF8.self), b = String(decoding: w[k...], as: UTF8.self)
+                if let ra = rankByWord[a], let rb = rankByWord[b], ra < 20000, rb < 20000 { return true }
+            }
+        }
+        return false
+    }
+
+    /// v1.32: true when a non-dictionary word looks like a corruption (edit distance 2-3) of a dictionary word:
+    /// same first two letters and last letter, similar overall (ratio >= 0.75), target among the 25,000 most
+    /// frequent lowercase entries. Inflections and compounds are not corruptions.
+    func isCorruptionOfDictionaryWord(_ raw: String) -> Bool {
+        let w = Array(raw.lowercased().utf8)
+        guard w.count >= 7, w.count < 30 else { return false }
+        if isInflectionOrCompound(raw) { return false }
+        let mask = Self.letterMask(w)
+        for length in max(1, w.count - 2)...min(32, w.count + 2) {
+            for idx in indicesByLength[length] where idx < 25000 && targetable[idx] {
+                let b = wordBytes[idx]
+                guard b.count >= 3, b[0] == w[0], b[1] == w[1], b[b.count - 1] == w[w.count - 1] else { continue }
+                if (mask ^ masks[idx]).nonzeroBitCount > 6 { continue }
+                let d = Self.editDistance(w, b)
+                guard d >= 2, d <= 3 else { continue }
+                if Self.similarity(w, b) >= 0.75 { return true }
+            }
+        }
+        return false
     }
 
     private static func letterMask(_ bytes: [UInt8]) -> UInt32 {

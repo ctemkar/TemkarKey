@@ -262,5 +262,31 @@ struct PhraseRowTests {
         check("reply-birthday-thanks", repBday.contains { $0.lowercased().contains("thank") }, "\(repBday)")
         let repCont = PersonalHistoryStore.replyContinuation("It's okay", typed: "I ")
         check("reply-word-boundary-no-ts-okay", repCont == nil, "\(String(describing: repCont))")
+
+        // v1.32: third-person singular subject + bare verb is rejected; agreeing, modal, do-support,
+        // causative and imperative forms stay allowed.
+        check("v132-gram-blocks-it-fix-it", !store.grammarJunctionOK(context: "it ", phrase: "fix it."), "")
+        check("v132-gram-blocks-phrase-it-fix-it", !store.grammarJunctionOK(context: "", phrase: "it fix it."), "")
+        check("v132-gram-blocks-he-go", !store.grammarJunctionOK(context: "he ", phrase: "go home."), "")
+        check("v132-gram-blocks-she-want", !store.grammarJunctionOK(context: "she ", phrase: "want to go."), "")
+        check("v132-gram-blocks-it-make", !store.grammarJunctionOK(context: "it ", phrase: "make sense."), "")
+        check("v132-gram-blocks-if-it-work", !store.grammarJunctionOK(context: "if it ", phrase: "work"), "")
+        for (c, ph) in [("it ", "fixes it."), ("it ", "fixed it."), ("it ", "can fix it."), ("it ", "did fix it."),
+                        ("it ", "will fix it."), ("it ", "is fine."), ("it ", "works now."), ("he ", "said hi."),
+                        ("did it ", "fix the bug?"), ("can it ", "work now?"), ("make it ", "work please"),
+                        ("let it ", "go now"), ("please ", "fix it."), ("I ", "fix it."), ("you ", "fix it."),
+                        ("they ", "go home."), ("it ", "does work."), ("she ", "has gone."), ("it ", "back again.")] {
+            check("v132-gram-allows [\(c)] + [\(ph)]", store.grammarJunctionOK(context: c, phrase: ph), "")
+        }
+        // v1.32: a learned corruption of a dictionary word is not a showable word; real words and
+        // inflections/compounds of dictionary words stay.
+        store.recordSentence("short iterebary")
+        store.recordSentence("please check the backspace key")
+        store.flush()
+        check("v132-learned-corruption-iterebary-hidden", !store.isShowablePill("iterebary", typedPrefix: "") && store.isLearnedFragmentOrTypo("iterebary"), "")
+        check("v132-itinerary-still-showable", store.isShowablePill("itinerary", typedPrefix: "it"), "")
+        for w in ["backspace", "marketer", "emulator", "inimitable", "keyboard", "separate"] {
+            check("v132-keeps-legit-\(w)", !store.looksLikeLearnedCorruption(w), "")
+        }
     }
 }

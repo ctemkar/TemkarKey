@@ -847,6 +847,14 @@ final class AIKeyboardController: IMKInputController {
 
     private func resolveParagraphContext(from client: IMKTextInput) -> (previousSentences: String, currentSentence: String) {
         let sel = client.selectedRange()
+        // v1.32: a readable caret at position 0 means there is no text before the cursor (field emptied by
+        // Send, or cursor moved to the start). Do not fall back to the rolling buffer, which may still hold
+        // the message that was just sent ("Fix it" -> stale prefix "it").
+        if sel.location == 0 {
+            rollingBuffer = ""
+            lastWordPrefix = ""
+            return (rollingPreviousSentences, "")
+        }
         if sel.location != NSNotFound, sel.location > 0 {
             let lookback = min(sel.location, 400)
             let range = NSRange(location: sel.location - lookback, length: lookback)
