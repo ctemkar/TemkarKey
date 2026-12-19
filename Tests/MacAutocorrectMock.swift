@@ -110,7 +110,35 @@ struct MockTest {
         runRolling("Electron blind quicly->quickly", "do it quicly", "quicly", "com.anysphere.sand", expect: "do it quickly ")
         runRolling("Chrome blind becasue->because", "I said becasue", "becasue", "com.google.Chrome", expect: "I said because ")
         runRolling("Electron blind punctuation iphone.", "my iphone", "iphone", "com.anysphere.sand", sep: ".", expect: "my iPhone.")
-        runRolling("Electron no-sel safely skipped", "my iphone", "iphone", "com.anysphere.sand", mode: "chromium_nosel", expect: nil)
+        // Electron / Chromium where selectedRange() == NSNotFound: exercises FIFO CGEvent backspace+type hook
+        do {
+            let c = MockClient(text: "my iphone", bundle: "com.anysphere.sand", mode: "chromium_nosel")
+            var gotBS = 0, gotText = ""
+            AIKeyboardController.blindReplaceHook = { bs, txt in
+                gotBS = bs; gotText = txt
+                c.text = String(c.text.dropLast(bs)) + txt
+                return true
+            }
+            defer { AIKeyboardController.blindReplaceHook = nil }
+            let plan = AIKeyboardController.planAutocorrection(word: "iphone", before: "my iphone")!
+            let applied = AIKeyboardController.applyPlannedAutocorrect(client: c, plan: plan, before: "my iphone", separator: " ", allowBlindReplace: true)
+            let ok = applied != nil && gotBS == 6 && gotText == "iPhone " && c.text == "my iPhone "
+            print(ok ? "PASS" : "FAIL", "Electron no-sel FIFO CGEvent iphone->iPhone ->", c.text.debugDescription, "bs=\(gotBS)")
+        }
+        do {
+            let c = MockClient(text: "do it quicly", bundle: "com.google.Chrome", mode: "chromium_nosel")
+            var gotBS = 0, gotText = ""
+            AIKeyboardController.blindReplaceHook = { bs, txt in
+                gotBS = bs; gotText = txt
+                c.text = String(c.text.dropLast(bs)) + txt
+                return true
+            }
+            defer { AIKeyboardController.blindReplaceHook = nil }
+            let plan = AIKeyboardController.planAutocorrection(word: "quicly", before: "do it quicly")!
+            let applied = AIKeyboardController.applyPlannedAutocorrect(client: c, plan: plan, before: "do it quicly", separator: " ", allowBlindReplace: true)
+            let ok = applied != nil && gotBS == 6 && gotText == "quickly " && c.text == "do it quickly "
+            print(ok ? "PASS" : "FAIL", "Chrome no-sel FIFO CGEvent quicly->quickly ->", c.text.debugDescription, "bs=\(gotBS)")
+        }
         runRolling("Terminal blind skipped", "my iphone", "iphone", "com.apple.Terminal", expect: nil)
         runRolling("VS Code blind skipped", "do it quicly", "quicly", "com.microsoft.VSCode", expect: nil)
         runRolling("URL token blind skipped", "https://iphone", "iphone", "com.google.Chrome", expect: nil)

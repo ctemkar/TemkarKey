@@ -3,6 +3,9 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.31
+- Mac Electron/Chromium autocorrect when selectedRange() is NSNotFound: live logs on v1.30 confirmed Electron/Chromium apps (Grok Bot Desktop, Chrome, WhatsApp) return selectedRange().location == NSNotFound in addition to length() == 0 and nil attributedSubstring. Added an ordered FIFO CGEvent backspace+type replacer (tagged with eventSourceUserData and a short synthetic-event counter so handle() passes the synthetic events straight through in strict WindowServer order without racing insertText). Immediate Backspace undo also uses this path when selectedRange() is NSNotFound.
+
 ## 1.30
 - Mac autocorrect in Electron and Chromium apps (Grok Bot Desktop, Chrome, Slack, etc.): added a rolling-buffer fallback when the app does not expose attributedSubstring or length() over IMK, reusing the same selectedRange + insertText(replacementRange:) replacement path that suggestion acceptance uses. Keeps all safety guards (skips terminals, code editors/IDEs, password managers, search launchers, secure fields, marked text, and URL/path/code tokens) and allows immediate Backspace undo when attributedSubstring is unavailable.
 - Mac suggestion bar highlight: only the single pill that pressing Tab will actually accept is highlighted in blue (controlAccentColor). Removed the duplicate blue highlight on the first word pill so non-Tab suggestions use the subtle neutral style; arrow-key navigation keeps the blue highlight strictly on the one active item.

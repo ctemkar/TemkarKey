@@ -53,6 +53,18 @@ final class AIKeyboardController: IMKInputController {
             return false
         }
 
+        if let cg = event.cgEvent, cg.getIntegerValueField(.eventSourceUserData) == Self.autocorrectEventTag {
+            if Self.synthesizingRemaining > 0 { Self.synthesizingRemaining -= 1 }
+            return false
+        }
+        if Self.synthesizingRemaining > 0 {
+            if CFAbsoluteTimeGetCurrent() < Self.synthesizingUntil {
+                Self.synthesizingRemaining -= 1
+                return false
+            } else {
+                Self.synthesizingRemaining = 0
+            }
+        }
         let keyCode = event.keyCode
         var chars = event.characters ?? ""
         let isBarVisible = CandidatePanel.shared.isVisiblePanel
@@ -560,12 +572,57 @@ final class AIKeyboardController: IMKInputController {
             return (original: plan.original, corrected: plan.corrected, before: before)
         }
 
-        // selectedRange unavailable: cannot safely replace without racing HID deletes against
-        // insertText inside handle(). candidateSelected has the same limitation. Log and skip.
-        if allowBlindReplace {
-            Self.testKeyLog("autocorrect-rolling no-sel loc=\(sel.location) len=\(sel.length) doc=\(client.length())")
+        guard allowBlindReplace else { return nil }
+        // Electron / Chromium (Grok Bot Desktop, Chrome, WhatsApp, Slack) report selectedRange() == NSNotFound,
+        // length() == 0, attributedSubstring == nil over IMK. Post backspaces + replacement text in one FIFO
+        // CGEvent stream so WindowServer delivers them strictly in order (no race with insertText).
+        let textToType = plan.corrected + separator
+        if let hook = Self.blindReplaceHook {
+            guard hook(wordLen, textToType) else { return nil }
+            return (original: plan.original, corrected: plan.corrected, before: before)
         }
-        return nil
+        guard Self.postBackspaceAndType(backspaces: wordLen, text: textToType) else {
+            Self.testKeyLog("autocorrect-rolling cgevent-failed loc=\(sel.location)")
+            return nil
+        }
+        Self.testKeyLog("autocorrect-rolling cgevent-ok bs=\(wordLen)")
+        return (original: plan.original, corrected: plan.corrected, before: before)
+    }
+
+    static let autocorrectEventTag: Int64 = 0x544B4143  // "TKAC"
+    nonisolated(unsafe) static var synthesizingRemaining: Int = 0
+    nonisolated(unsafe) static var synthesizingUntil: CFAbsoluteTime = 0
+    /// Test hook so mock tests can verify the FIFO backspace+type fallback without posting HID events.
+    nonisolated(unsafe) static var blindReplaceHook: ((Int, String) -> Bool)? = nil
+
+    static func postBackspaceAndType(backspaces: Int, text: String) -> Bool {
+        guard backspaces > 0, backspaces <= 40, !text.isEmpty, text.utf16.count <= 64 else { return false }
+        guard CGPreflightPostEventAccess() else { return false }
+        guard let src = CGEventSource(stateID: .hidSystemState) else { return false }
+        let units = Array(text.utf16)
+        synthesizingRemaining += backspaces + units.count
+        synthesizingUntil = CFAbsoluteTimeGetCurrent() + 0.75
+        for _ in 0..<backspaces {
+            guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0x33, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: src, virtualKey: 0x33, keyDown: false) else { return false }
+            down.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
+            up.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        }
+        for u in units {
+            var ch = u
+            let vk: CGKeyCode = (u == 0x20) ? 0x31 : 0
+            guard let down = CGEvent(keyboardEventSource: src, virtualKey: vk, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: src, virtualKey: vk, keyDown: false) else { return false }
+            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch)
+            up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch)
+            down.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
+            up.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        }
+        return true
     }
 
     /// Native Cocoa text apps honour IMK replacement ranges exactly; they skip the read-back check.
@@ -675,14 +732,20 @@ final class AIKeyboardController: IMKInputController {
     private func undoAutocorrect(_ undo: (original: String, corrected: String, separator: String), client: IMKTextInput) -> Bool {
         let tail = undo.corrected + undo.separator
         let len = tail.utf16.count
+        guard let bundleID = client.bundleIdentifier(), Self.autocorrectAllowed(bundleID: bundleID), len > 0, len <= 48 else { return false }
         let sel = client.selectedRange()
-        guard let bundleID = client.bundleIdentifier(), Self.autocorrectAllowed(bundleID: bundleID),
-              sel.location != NSNotFound, sel.length == 0, sel.location >= len, len <= 48 else { return false }
-        if let got = client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string,
-           got != tail { return false }
-        client.insertText(undo.original, replacementRange: NSRange(location: sel.location - len, length: len))
-        PersonalHistoryStore.shared.rejectAutocorrection(original: undo.original)
-        return true
+        if sel.location != NSNotFound, sel.length == 0, sel.location >= len {
+            if let got = client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string,
+               got != tail { return false }
+            client.insertText(undo.original, replacementRange: NSRange(location: sel.location - len, length: len))
+            PersonalHistoryStore.shared.rejectAutocorrection(original: undo.original)
+            return true
+        }
+        if sel.location == NSNotFound, Self.postBackspaceAndType(backspaces: len, text: undo.original) {
+            PersonalHistoryStore.shared.rejectAutocorrection(original: undo.original)
+            return true
+        }
+        return false
     }
 
     /// The candidate index that pressing Tab (without arrow navigation) will accept.
