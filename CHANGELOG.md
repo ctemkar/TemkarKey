@@ -3,6 +3,12 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.27
+- On-device LLM (FoundationModels) phrase continuations: rejected cut-off phrases ending on dangling articles, prepositions, conjunctions, or possessives ("meet someone at the", "your patience with"), tightened the prompt against dangling endings, and normalized brand casing in cleaned LLM output ("youtube screen" -> "YouTube screen").
+- Phrase grammar guard (Swift + Android): blocked ungrammatical bare preposition + subject pronoun + finite verb continuations ("Thanks for you want", "from you are") while preserving valid continuations ("waiting for you to call").
+- Extra-letter typo dictionary fix (Swift + Android): removed corrupted misspelling "carefull" from en_words_freq.txt so "carefull" now corrects/suggests "careful" on all platforms.
+- Android parity with Swift/iOS v1.24-v1.26: added v1.25 standalone "i" / i-contraction ("i'm", "i'll", "i've", "i'd") auto-capitalization on space/punctuation, re-applied auto-shift when returning from 123 to ABC, suppressed repeated history sentences in empty chats without incoming conversation context, aligned isShowablePill partial-of-typed/extra-letter typo filtering, and expanded Android unit tests.
+
 ## 1.26
 - Merged v1.25 iPhone hotfix (auto-capitalization fixes and empty-chat phrase-row fix) with the verified v1.24 extra-letter typo-guessing fix for Mac, iPhone, and Android.
 - Extra-letter typo guessing: a typo correction shorter than what was typed that prefixes the typed letters ("untill" -> "until", "usefull" -> "useful") was previously dropped twice (as a shorter word and as a partial of what was typed); the typo correction now stays in the word row while keeping other shorter words and partials hidden.

@@ -549,11 +549,21 @@ class AIKeyboardService : InputMethodService() {
         var start = before.length
         while (start > 0 && (before[start - 1].isLetter() || before[start - 1] == '\'' || before[start - 1] == '’')) start--
         val word = before.substring(start)
-        if (word.length < 2 || word.contains('\'') || word.contains('’') || !word.all { it.code < 128 }) return null
         if (start > 0) {
             val pc = before[start - 1]
             if (!(pc.isWhitespace() || pc == '"' || pc == '(' || pc == '“')) return null
         }
+        // v1.27 (parity with iOS v1.25): standalone "i" and lowercase i-contractions become "I" / "I'm" ...
+        val iLower = word.replace('’', '\'')
+        if (word.firstOrNull() == 'i' && iLower in setOf("i", "i'm", "i'll", "i've", "i'd")) {
+            val replacement = "I" + word.drop(1)
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(word.length, 0)
+            ic.commitText(replacement, 1)
+            ic.endBatchEdit()
+            return word to replacement
+        }
+        if (word.length < 2 || word.contains('\'') || word.contains('’') || !word.all { it.code < 128 }) return null
         if (word.length > 1 && word == word.uppercase()) return null
         val head = before.substring(0, start).trimEnd()
         val atSentenceStart = head.isEmpty() || head.last() in ".!?\n"
@@ -618,6 +628,7 @@ class AIKeyboardService : InputMethodService() {
             "123", "ABC" -> {
                 isNumbersMode = !isNumbersMode
                 rebuildKeyRows()
+                if (!isNumbersMode) updateAutoShift()   // v1.27 (parity with iOS v1.25): re-apply sentence-start shift on ABC
             }
             "space" -> {
                 ic.finishComposingText()
@@ -894,8 +905,9 @@ class AIKeyboardService : InputMethodService() {
             val recalled = if (isSecureField()) null else store.recalledSentence(sentence)
             currentRecalled = recalled
 
-            val hasConversation = screenContext.isNotBlank() || pastedContext.isNotBlank() || afterCursor.isNotBlank() ||
-                notifContext.isNotBlank() || ownRecent.isNotEmpty()
+            val hasIncomingConversation = screenContext.isNotBlank() || pastedContext.isNotBlank() || afterCursor.isNotBlank() ||
+                notifContext.isNotBlank()
+            val hasConversation = hasIncomingConversation || ownRecent.isNotEmpty()
             // Never suggest something already sent in this conversation.
             val alreadySent = ownRecent.map { it.lowercase().trim() }.toSet()
             val rawPhrases = phrases.filter { seen.add(it.lowercase()) && (ctxSentence + it).lowercase().trim() !in alreadySent && it.lowercase().trim() !in alreadySent }
@@ -923,8 +935,15 @@ class AIKeyboardService : InputMethodService() {
                 val merged = (listOfNotNull(recalled) + topicP + historyOwn + extPhrases + rest).filter { seenP.add(it.lowercase()) }
                 uniquePhrases = merged.filter { p -> merged.none { q -> q.length > p.length && q.lowercase().startsWith(p.lowercase() + " ") } }
             }
-            // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
-            if (ctxSentence.isBlank()) uniquePhrases = uniquePhrases.take(2) + ("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
+            // v1.27 (parity with iOS v1.25): empty field with no incoming conversation never repeats a remembered
+            // one-off history sentence; phrase row keeps only the version pill while the word row shows starters.
+            if (ctxSentence.isBlank()) {
+                uniquePhrases = if (hasIncomingConversation) {
+                    uniquePhrases.take(2) + ("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
+                } else {
+                    listOf("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
+                }
+            }
 
             val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(uniqueWordsNb, uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
             // 1.7: after align (which keeps phrases that extend word pills), put reply-to-message phrases first.

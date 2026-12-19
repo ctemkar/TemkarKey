@@ -68,4 +68,20 @@ class TypoCorrectorTest {
             assertTrue(p, corrector.isPrefixOfLongerWord(p))
         }
     }
+
+    @Test
+    fun extraLetterTyposAreCorrected() {
+        // v1.27 (parity with Swift v1.24/v1.26/v1.27): extra-letter typos including "carefull" (removed bogus entry)
+        val extra = mapOf(
+            "untill" to "until",
+            "usefull" to "useful",
+            "carefull" to "careful",
+            "allways" to "always",
+            "allready" to "already",
+            "beautifull" to "beautiful",
+            "wonderfull" to "wonderful"
+        )
+        val wrong = extra.filter { (typo, want) -> autoFix(typo) != want }.map { it.key + "->" + autoFix(it.key) }
+        assertTrue("wrong extra-letter corrections: " + wrong, wrong.isEmpty())
+    }
 }

@@ -2193,6 +2193,12 @@ class PersonalHistoryStore private constructor(context: Context) :
             if (lw.any { it.isDigit() }) return false
             if (lw.contains('\'') || lw.contains('\u2019')) return true
             if (typed.isNotEmpty() && lw == typed) return isPresentableWord(lw) && shouldEchoTypedWord(lw)
+            // v1.27 (parity with Swift v1.11 + v1.24/v1.26): never show a shorter partial of what he is typing
+            // ("sugges" while typing "suggesti"), unless it is the correction of an extra-letter typo ("untill" -> "until").
+            if (typed.isNotEmpty() && lw.length < typed.length && typed.startsWith(lw)) {
+                val fix = (typoCorrection(typed, isPartial = true) ?: typoCorrection(typed))?.lowercase()
+                if (lw != fix) return false
+            }
             return isPresentableWord(lw)
         }
         for (tok in tokens) {
@@ -2900,6 +2906,14 @@ class PersonalHistoryStore private constructor(context: Context) :
             if (first in prepositionWords) return false
             if (first in conjugatedBe || first == "did" || first == "does" || first == "appreciate") return false
             if (lastCtx == "for" && first in imperativeVerbs) return false
+            // v1.27: bare preposition + subject pronoun + finite verb ("Thanks for you want", "from you are")
+            if (second != null &&
+                lastCtx in setOf("for", "from", "with", "of", "at", "by", "into", "about") &&
+                first in subjectPronouns &&
+                second in setOf("want", "wants", "need", "needs", "know", "knows", "think", "thinks", "like", "likes",
+                    "am", "is", "are", "was", "were", "have", "has", "can", "will", "would", "could", "should",
+                    "do", "does", "did", "got")
+            ) return false
         }
         if (lastCtx == "to" && prevCtx != null && prevCtx in toInfinitiveTriggers) {
             if (first in determinerWords || first in conjugatedBe || first in thirdPersonSingularVerbs || first in listOf("to", "going", "went", "did", "done")) return false

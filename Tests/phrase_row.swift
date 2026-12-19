@@ -230,5 +230,14 @@ struct PhraseRowTests {
         check("dedupe-near-dup", deduped == ["knock on the door.", "let me check"], "\(deduped)")
         let repWhere = store.replySuggestions(to: "Where should we meet?")
         check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
+
+        // v1.27: dangling-end LLM guard, brand casing in LLM cleanup, prep+pronoun+verb grammar, and carefull->careful
+        check("llm-blocks-dangling-the", !store.llmPhraseIsValid(context: "Are you going to ", phrase: "meet someone at the", prefix: ""), "")
+        check("llm-blocks-dangling-with", !store.llmPhraseIsValid(context: "Thanks for ", phrase: "your patience with", prefix: ""), "")
+        let cb = PersonalHistoryStore.cleanLLMLines("youtube screen", sentence: "As you can see from ", prefix: "")
+        check("llm-clean-brand-casing", cb.first == "YouTube screen", "\(cb)")
+        check("gram-blocks-prep-pronoun-verb", !store.grammarJunctionOK(context: "Thanks for ", phrase: "you want"), "")
+        check("gram-allows-prep-you-to", store.grammarJunctionOK(context: "waiting for ", phrase: "you to call"), "")
+        check("typo-carefull-to-careful", store.typoCorrection(for: "carefull", isPartial: false)?.lowercased() == "careful", "\(String(describing: store.typoCorrection(for: "carefull", isPartial: false)))")
     }
 }

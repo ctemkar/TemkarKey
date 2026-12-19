@@ -3009,6 +3009,17 @@ final class PersonalHistoryStore: @unchecked Sendable {
             // Strip stray leading punctuation
             while let f = line.first, ",:;-–—".contains(f) { line.removeFirst(); line = line.trimmingCharacters(in: .whitespaces) }
             guard !line.isEmpty, line.count <= 60 else { continue }
+            // v1.27: enforce proper brand casing ("youtube screen" -> "YouTube screen", "iphone" -> "iPhone").
+            line = line.split(separator: " ", omittingEmptySubsequences: false).map { rawTok -> String in
+                let s = String(rawTok)
+                let lead = String(s.prefix(while: { $0.isPunctuation }))
+                let tail = String(s.reversed().prefix(while: { $0.isPunctuation }).reversed())
+                let coreEnd = s.count - tail.count
+                guard lead.count < coreEnd else { return s }
+                let core = String(s.dropFirst(lead.count).dropLast(tail.count))
+                if let brand = brandCasing[core.lowercased()] { return lead + brand + tail }
+                return s
+            }.joined(separator: " ")
             let lowFinal = line.lowercased()
             if llmEchoOrRefusalFragments.contains(where: { lowFinal.contains($0) }) { continue }
             if seen.insert(lowFinal).inserted {
@@ -3135,6 +3146,15 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if Self.prepositionWords.contains(first) { return false }
             if Self.conjugatedBe.contains(first) || first == "did" || first == "does" || first == "appreciate" { return false }
             if lastCtx == "for" && Self.imperativeVerbs.contains(first) { return false }
+            // v1.27: bare preposition + subject pronoun + finite verb ("Thanks for you want", "from you are")
+            if let s2 = second,
+               ["for", "from", "with", "of", "at", "by", "into", "about"].contains(lastCtx),
+               Self.subjectPronouns.contains(first),
+               ["want", "wants", "need", "needs", "know", "knows", "think", "thinks", "like", "likes",
+                "am", "is", "are", "was", "were", "have", "has", "can", "will", "would", "could", "should",
+                "do", "does", "did", "got"].contains(s2) {
+                return false
+            }
         }
 
         // 6. Infinitive "to" after triggers ("He has to the same", "want to going", "want to went")
@@ -3279,6 +3299,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
         let p = rawTokens.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols)) }.filter { !$0.isEmpty }
         guard p.count >= 2 else { return false }
+        // v1.27: reject cut-off LLM continuations ending on a dangling article, preposition, conjunction, or possessive
+        // ("meet someone at the", "your patience with").
+        if let lastTok = p.last,
+           ["a", "an", "the", "of", "with", "from", "at", "into", "for", "by", "without", "and", "or", "but",
+            "my", "your", "our", "their", "his", "her"].contains(lastTok) {
+            return false
+        }
         let first = p[0]
         let lp = prefix.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if !lp.isEmpty {
