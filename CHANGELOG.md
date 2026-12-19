@@ -3,6 +3,11 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.26
+- Merged v1.25 iPhone hotfix (auto-capitalization fixes and empty-chat phrase-row fix) with the verified v1.24 extra-letter typo-guessing fix for Mac, iPhone, and Android.
+- Extra-letter typo guessing: a typo correction shorter than what was typed that prefixes the typed letters ("untill" -> "until", "usefull" -> "useful") was previously dropped twice (as a shorter word and as a partial of what was typed); the typo correction now stays in the word row while keeping other shorter words and partials hidden.
+- Measured on 96 common misspellings (typed alone and after "I am"): top-6 hit rate improved 86/96 -> 94/96 and top-1 hit rate improved 61/96 -> 67/96; phrase-row checks 88/88 and correction-learning checks 13/13 unchanged. Android already preserved the typo correction.
+
 ## 1.25
 - iPhone auto-capitalization fixes: standalone "i" and lowercase i-contractions (i'm, i'll, i've, i'd) become "I"/"I'm" on space; chat apps using the .twitter keyboard type keep sentence auto-cap; returning from 123 to ABC re-applies sentence-start shift; swiped words at a sentence start are capitalized; after Send / clearing the field the keyboard no longer trusts its cached copy of the sent text for 0.8 s (only 0.15 s right after its own insert), so the next message starts with a capital.
 - iPhone empty chat with no copied conversation: the phrase row no longer repeats a remembered one-off sentence from history; the word row still shows starters (I / Hi / The).

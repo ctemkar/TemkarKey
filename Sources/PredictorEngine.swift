@@ -345,8 +345,11 @@ final class PredictorEngine: @unchecked Sendable {
             let guessPrev = prefix.isEmpty ? prevTokenForPhrases : (ctxSentence.split(separator: " ").dropLast().last.map(String.init) ?? "")
             let lpx = prefix.lowercased()
             // No words shorter than what he already typed that don't continue it ("be" for "beca").
+            // v1.24: an extra-letter typo's correction can be shorter than what was typed ("untill" -> "until",
+            // "usefull" -> "useful"); keep that correction instead of dropping it as a shorter word.
+            let typoFixLower = typoFix?.lowercased()
             let wordPills0 = self.store.guessWords(prefix: prefix, previousWord: guessPrev, atStart: atStartNow, have: Array(wordMatches.prefix(6)), count: 6)
-                .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count }
+                .filter { w in lpx.count < 3 || w.lowercased().hasPrefix(lpx) || w.count >= lpx.count || w.lowercased() == typoFixLower }
             var wordPills = self.store.preferExtensionOverEcho(wordPills0, prefix: prefix, previousWord: guessPrev)
             wordPills = self.store.preferCommonPrefixOrder(wordPills, prefix: prefix)
             wordPills = self.store.refineWordRow(wordPills, prefix: prefix, sentence: ctxSentence)

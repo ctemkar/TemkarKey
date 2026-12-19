@@ -3703,7 +3703,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if !typed.isEmpty && lw == typed { return true }
             // v1.11: outside the literal slot, never show a partial of what he is typing ("sugges" while
             // typing "suggesti") or a learned fragment/misspelling, even if it slipped into his history.
-            if !typed.isEmpty && lw.count < typed.count && typed.hasPrefix(lw) { return false }
+            // v1.24: unless it is the correction of an extra-letter typo ("untill" -> "until", "usefull" -> "useful").
+            if !typed.isEmpty && lw.count < typed.count && typed.hasPrefix(lw),
+               lw != (typoCorrection(for: typed, isPartial: true) ?? typoCorrection(for: typed))?.lowercased() { return false }
             if lw.contains(",") || lw.contains(";") { return false }
             if isLearnedFragmentOrTypo(lw) { return false }
             if userVocabHas(lw) { return true }
