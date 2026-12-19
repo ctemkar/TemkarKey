@@ -186,12 +186,13 @@ final class AIKeyboardController: IMKInputController {
                     self.currentCandidates = suggestions
                 self.searchApps = false
                     Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
-                    self.selectedIndex = 0
+                    let initSel = self.initialTabIndex(for: suggestions)
+                    self.selectedIndex = initSel
                     self.hasNavigatedCandidates = false
                     if suggestions.isEmpty {
                         CandidatePanel.shared.hidePanel()
                     } else {
-                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: 0, client: self.client()) { [weak self] idx in
+                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
                             guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                             self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                         }
@@ -242,9 +243,10 @@ final class AIKeyboardController: IMKInputController {
                             self.currentCandidates = suggestions
                 self.searchApps = false
                             Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
-                            self.selectedIndex = 0
+                            let initSel = self.initialTabIndex(for: suggestions)
+                            self.selectedIndex = initSel
                             self.hasNavigatedCandidates = false
-                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: 0, client: self.client()) { [weak self] idx in
+                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
                                 guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                                 self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                             }
@@ -326,12 +328,13 @@ final class AIKeyboardController: IMKInputController {
                 self.currentCandidates = suggestions
                 self.searchApps = false
                 Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
-                self.selectedIndex = 0
+                let initSel = self.initialTabIndex(for: suggestions)
+                self.selectedIndex = initSel
                 self.hasNavigatedCandidates = false
                 if suggestions.isEmpty {
                     CandidatePanel.shared.hidePanel()
                 } else {
-                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: 0, client: self.client()) { [weak self] idx in
+                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
                         guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                         self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                     }
@@ -417,9 +420,46 @@ final class AIKeyboardController: IMKInputController {
     }
 
     private func applyAutocorrect(client: IMKTextInput, separator: String) -> Bool {
-        guard let r = Self.performAutocorrect(client: client, separator: separator) else { return false }
-        lastAutocorrection = (original: r.original, corrected: r.corrected, separator: separator)
-        rollingBuffer = String(r.before.dropLast(r.original.count)) + r.corrected + separator
+        if let r = Self.performAutocorrect(client: client, separator: separator) {
+            lastAutocorrection = (original: r.original, corrected: r.corrected, separator: separator)
+            rollingBuffer = String(r.before.dropLast(r.original.count)) + r.corrected + separator
+            return true
+        }
+        // Electron / Chromium (Grok Bot Desktop, Chrome, Slack…): IMK often cannot expose
+        // attributedSubstring / length, so the verified path returns nil. Suggestions already
+        // track the typed word in rollingBuffer / lastWordPrefix — reuse that and the same
+        // insertText(replacementRange:) path as candidateSelected.
+        return applyAutocorrectUsingRollingWord(client: client, separator: separator)
+    }
+
+    /// Autocorrect when the client will not give us the field text. Uses lastWordPrefix /
+    /// rollingBuffer for the word, then replaces via selectedRange (preferred) or HID deletes.
+    private func applyAutocorrectUsingRollingWord(client: IMKTextInput, separator: String) -> Bool {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "AIKeyboardMacAutocorrect") != nil && !defaults.bool(forKey: "AIKeyboardMacAutocorrect") { return false }
+        guard let bundleID = client.bundleIdentifier(), Self.autocorrectAllowed(bundleID: bundleID) else { return false }
+        let marked = client.markedRange()
+        if marked.location != NSNotFound && marked.length > 0 { return false }
+
+        var word = lastWordPrefix
+        var before = rollingBuffer
+        if word.isEmpty {
+            guard !before.isEmpty, !before.hasSuffix(" ") else { return false }
+            word = before.split(separator: " ").map(String.init).last ?? ""
+        }
+        guard word.count >= 2 else { return false }
+        if !before.hasSuffix(word) {
+            // Keep the known word only when the rolling sentence clearly ends with it.
+            if before.isEmpty || before.hasSuffix(" ") { before += word } else { return false }
+        }
+        guard let plan = Self.planAutocorrection(word: word, before: before) else { return false }
+        guard let applied = Self.applyPlannedAutocorrect(client: client, plan: plan, before: before, separator: separator, allowBlindReplace: true) else {
+            return false
+        }
+        lastAutocorrection = (original: applied.original, corrected: applied.corrected, separator: separator)
+        rollingBuffer = String(before.dropLast(applied.original.count)) + applied.corrected + separator
+        lastWordPrefix = ""
+        Self.testKeyLog("autocorrect-rolling ok")
         return true
     }
 
@@ -443,13 +483,31 @@ final class AIKeyboardController: IMKInputController {
         for ch in before.reversed() {
             if ch.isLetter || ch == "'" || ch == "’" { word.insert(ch, at: word.startIndex) } else { break }
         }
+        guard let plan = Self.planAutocorrection(word: word, before: before) else { return nil }
+        let wordLen = plan.original.utf16.count
+        guard wordLen <= 40, sel.location >= wordLen else { return nil }
+        let range = NSRange(location: sel.location - wordLen, length: wordLen)
+        // Only replace the exact last word, verified against the app's own text right before the
+        // caret; if anything does not line up, do nothing.
+        guard client.attributedSubstring(from: range)?.string == plan.original else { return nil }
+        if range.location > 0 {
+            guard let prevChar = client.attributedSubstring(from: NSRange(location: range.location - 1, length: 1))?.string,
+                  prevChar.count == 1, prevChar.first.map({ $0.isWhitespace || "\"(“".contains($0) }) == true else { return nil }
+        }
+        guard client.selectedRange().location == sel.location else { return nil }
+        return Self.applyPlannedAutocorrect(client: client, plan: plan, before: before, separator: separator, allowBlindReplace: false)
+    }
+
+    /// Shared correction decision for the verified IMK path and the rolling-buffer Electron fallback.
+    static func planAutocorrection(word: String, before: String) -> (original: String, corrected: String)? {
         guard word.count >= 2, !word.contains("'"), !word.contains("’"), word.allSatisfy({ $0.isASCII }) else { return nil }
+        guard before.hasSuffix(word) else { return nil }
         let head = before.dropLast(word.count)
         if Self.looksLikeURLOrCode(before) { return nil }
         if let prev = head.last, !(prev.isWhitespace || "\"(“".contains(prev)) { return nil }
         if word == word.uppercased() { return nil }
         let store = PersonalHistoryStore.shared
-        let brand = store.brandFix(for: word)   // 1.10: brand before mid-caps bail
+        let brand = store.brandFix(for: word)   // brand before mid-caps bail
         if brand == nil && word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
         let trimmedHead = head.trimmingCharacters(in: .whitespaces)
         let atSentenceStart = trimmedHead.isEmpty || ".!?\n".contains(trimmedHead.last!)
@@ -464,38 +522,50 @@ final class AIKeyboardController: IMKInputController {
         if brand == nil, word.first?.isUppercase == true, let first = replacement.first {
             replacement = first.uppercased() + replacement.dropFirst()
         }
-        let wordLen = word.utf16.count
-        guard wordLen <= 40, sel.location >= wordLen else { return nil }
-        let range = NSRange(location: sel.location - wordLen, length: wordLen)
-        // Only replace the exact last word, verified against the app's own text right before the
-        // caret; if anything does not line up, do nothing.
-        guard client.attributedSubstring(from: range)?.string == word else { return nil }
-        if range.location > 0 {
-            guard let prevChar = client.attributedSubstring(from: NSRange(location: range.location - 1, length: 1))?.string,
-                  prevChar.count == 1, prevChar.first.map({ $0.isWhitespace || "\"(“".contains($0) }) == true else { return nil }
-        }
-        guard client.selectedRange().location == sel.location else { return nil }
-        // v1.28 snapshot for the read-back check (non-Cocoa apps only): the paragraph up to 600 chars each way.
-        let native = Self.nativeTextApps.contains(bundleID)
-        let snapBefore = native ? nil : Self.snapshotAroundCaret(client, caret: sel.location, docLength: docLength)
-        client.insertText(replacement + separator, replacementRange: range)
-        if !native, let snap = snapBefore {
-            switch Self.verifyReplacement(client: client, snapshot: snap, range: range, inserted: replacement + separator, original: word, docLengthBefore: docLength) {
-            case .ok, .unknown:
-                break
-            case .unchanged:
-                // The app ignored the replacement range and inserted nothing: let the key through normally.
-                return nil
-            case .damaged:
-                // The app mishandled the replacement (e.g. replaced more than the word). Put the snapshot back
-                // once if the app still lets us address the same span, and never autocorrect in this app again.
-                Self.autocorrectMisbehavingApps.insert(bundleID)
-                Self.restoreSnapshot(client: client, snapshot: snap, range: range, inserted: replacement + separator,
-                                     separatorLength: (separator as NSString).length)
+        return (original: word, corrected: replacement)
+    }
+
+    /// Insert the planned correction. When allowBlindReplace is true (Electron fallback), skip
+    /// the post-replacement read-back that needs attributedSubstring — use the candidateSelected
+    /// replace-range path, or HID backspaces if selectedRange is unavailable.
+    static func applyPlannedAutocorrect(client: IMKTextInput, plan: (original: String, corrected: String), before: String, separator: String, allowBlindReplace: Bool) -> (original: String, corrected: String, before: String)? {
+        guard let bundleID = client.bundleIdentifier() else { return nil }
+        let wordLen = plan.original.utf16.count
+        guard wordLen > 0, wordLen <= 40 else { return nil }
+        let sel = client.selectedRange()
+        if sel.location != NSNotFound, sel.length == 0, sel.location >= wordLen, sel.location < 10_000_000 {
+            let range = NSRange(location: sel.location - wordLen, length: wordLen)
+            if allowBlindReplace, let got = client.attributedSubstring(from: range)?.string, got != plan.original {
+                // Client can read text and it does not match our rolling word — do not guess.
                 return nil
             }
+            let native = Self.nativeTextApps.contains(bundleID)
+            let docLength = client.length()
+            let snapBefore = (!allowBlindReplace && !native && docLength >= sel.location)
+                ? Self.snapshotAroundCaret(client, caret: sel.location, docLength: docLength) : nil
+            client.insertText(plan.corrected + separator, replacementRange: range)
+            if let snap = snapBefore {
+                switch Self.verifyReplacement(client: client, snapshot: snap, range: range, inserted: plan.corrected + separator, original: plan.original, docLengthBefore: docLength) {
+                case .ok, .unknown:
+                    break
+                case .unchanged:
+                    return nil
+                case .damaged:
+                    Self.autocorrectMisbehavingApps.insert(bundleID)
+                    Self.restoreSnapshot(client: client, snapshot: snap, range: range, inserted: plan.corrected + separator,
+                                         separatorLength: (separator as NSString).length)
+                    return nil
+                }
+            }
+            return (original: plan.original, corrected: plan.corrected, before: before)
         }
-        return (original: word, corrected: replacement, before: before)
+
+        // selectedRange unavailable: cannot safely replace without racing HID deletes against
+        // insertText inside handle(). candidateSelected has the same limitation. Log and skip.
+        if allowBlindReplace {
+            Self.testKeyLog("autocorrect-rolling no-sel loc=\(sel.location) len=\(sel.length) doc=\(client.length())")
+        }
+        return nil
     }
 
     /// Native Cocoa text apps honour IMK replacement ranges exactly; they skip the read-back check.
@@ -607,11 +677,20 @@ final class AIKeyboardController: IMKInputController {
         let len = tail.utf16.count
         let sel = client.selectedRange()
         guard let bundleID = client.bundleIdentifier(), Self.autocorrectAllowed(bundleID: bundleID),
-              sel.location != NSNotFound, sel.length == 0, sel.location >= len, len <= 48,
-              client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string == tail else { return false }
+              sel.location != NSNotFound, sel.length == 0, sel.location >= len, len <= 48 else { return false }
+        if let got = client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string,
+           got != tail { return false }
         client.insertText(undo.original, replacementRange: NSRange(location: sel.location - len, length: len))
         PersonalHistoryStore.shared.rejectAutocorrection(original: undo.original)
         return true
+    }
+
+    /// The candidate index that pressing Tab (without arrow navigation) will accept.
+    private func initialTabIndex(for suggestions: [String]) -> Int {
+        guard suggestions.count > 1, !lastWordPrefix.isEmpty,
+              suggestions[0] == lastWordPrefix,
+              !suggestions[1].lowercased().elementsEqual(lastWordPrefix.lowercased()) else { return 0 }
+        return 1
     }
 
     override func candidates(_ sender: Any!) -> [Any]! {

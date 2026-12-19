@@ -26,14 +26,18 @@ final class MockClient: NSObject, IMKTextInput {
         }
     }
     func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) { writes.append("marked") }
-    func selectedRange() -> NSRange { NSRange(location: ns.length, length: 0) }
+    func selectedRange() -> NSRange {
+        if mode == "chromium_nosel" { return NSRange(location: NSNotFound, length: 0) }
+        return NSRange(location: ns.length, length: 0)
+    }
     func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
     func attributedSubstring(from range: NSRange) -> NSAttributedString! {
+        if mode == "chromium_blind" || mode == "chromium_nosel" { return nil }
         if lying { return NSAttributedString(string: ns.substring(with: NSRange(location: 0, length: min(range.length, ns.length)))) }
         guard range.location >= 0, range.location + range.length <= ns.length else { return nil }
         return NSAttributedString(string: ns.substring(with: range))
     }
-    func length() -> Int { ns.length }
+    func length() -> Int { (mode == "chromium_blind" || mode == "chromium_nosel") ? 0 : ns.length }
     func characterIndex(for point: NSPoint, tracking mappingMode: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
     func attributes(forCharacterIndex index: Int, lineHeightRectangle lineRect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable : Any]! { [:] }
     func validAttributesForMarkedText() -> [Any]! { [] }
@@ -88,6 +92,29 @@ struct MockTest {
         run("Disabled app stays skipped", "my iphone", "com.anysphere.sand", expect: nil)
         run("Lying client in allow-listed app", "first words then becasue", "com.apple.TextEdit", lying: true, expect: nil)
         run("Mid-word (no space before)", "foo.becasue", "com.apple.TextEdit", expect: nil)
+        AIKeyboardController.autocorrectMisbehavingApps.remove("com.anysphere.sand")
+        // v1.30: Electron/Chromium blind client (length()==0, attributedSubstring==nil, selectedRange valid)
+        func runRolling(_ name: String, _ text: String, _ word: String, _ bundle: String, sep: String = " ", mode: String = "chromium_blind", expect: String?) {
+            let c = MockClient(text: text, bundle: bundle, mode: mode)
+            var applied: (original: String, corrected: String, before: String)? = nil
+            if AIKeyboardController.autocorrectAllowed(bundleID: bundle),
+               let plan = AIKeyboardController.planAutocorrection(word: word, before: text) {
+                applied = AIKeyboardController.applyPlannedAutocorrect(client: c, plan: plan, before: text, separator: sep, allowBlindReplace: true)
+            }
+            let ok: Bool
+            if let expect { ok = c.text == expect && applied != nil } else { ok = c.writes.isEmpty && c.text == text && applied == nil }
+            print(ok ? "PASS" : "FAIL", name, "->", c.text.debugDescription, c.writes, applied.map { "\($0.original)->\($0.corrected)" } ?? "nil")
+        }
+        runRolling("Electron blind iphone->iPhone", "my iphone", "iphone", "com.anysphere.sand", expect: "my iPhone ")
+        runRolling("Chrome blind iphone->iPhone", "my iphone", "iphone", "com.google.Chrome", expect: "my iPhone ")
+        runRolling("Electron blind quicly->quickly", "do it quicly", "quicly", "com.anysphere.sand", expect: "do it quickly ")
+        runRolling("Chrome blind becasue->because", "I said becasue", "becasue", "com.google.Chrome", expect: "I said because ")
+        runRolling("Electron blind punctuation iphone.", "my iphone", "iphone", "com.anysphere.sand", sep: ".", expect: "my iPhone.")
+        runRolling("Electron no-sel safely skipped", "my iphone", "iphone", "com.anysphere.sand", mode: "chromium_nosel", expect: nil)
+        runRolling("Terminal blind skipped", "my iphone", "iphone", "com.apple.Terminal", expect: nil)
+        runRolling("VS Code blind skipped", "do it quicly", "quicly", "com.microsoft.VSCode", expect: nil)
+        runRolling("URL token blind skipped", "https://iphone", "iphone", "com.google.Chrome", expect: nil)
+        runRolling("Path token blind skipped", "src/becasue", "becasue", "com.anysphere.sand", expect: nil)
         UserDefaults.standard.set(false, forKey: "AIKeyboardMacAutocorrect")
         run("Kill switch off", "I said becasue", "com.apple.TextEdit", expect: nil)
         UserDefaults.standard.removeObject(forKey: "AIKeyboardMacAutocorrect")

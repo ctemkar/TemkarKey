@@ -3,6 +3,10 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.30
+- Mac autocorrect in Electron and Chromium apps (Grok Bot Desktop, Chrome, Slack, etc.): added a rolling-buffer fallback when the app does not expose attributedSubstring or length() over IMK, reusing the same selectedRange + insertText(replacementRange:) replacement path that suggestion acceptance uses. Keeps all safety guards (skips terminals, code editors/IDEs, password managers, search launchers, secure fields, marked text, and URL/path/code tokens) and allows immediate Backspace undo when attributedSubstring is unavailable.
+- Mac suggestion bar highlight: only the single pill that pressing Tab will actually accept is highlighted in blue (controlAccentColor). Removed the duplicate blue highlight on the first word pill so non-Tab suggestions use the subtle neutral style; arrow-key navigation keeps the blue highlight strictly on the one active item.
+
 ## 1.29
 - Phrase-row grammar guards (Swift + Android parity): blocked verb + object pronoun + new clause verb ("Can we meet you want" / "meet me know"), modal/do + "not" + adjective or intensifier+adjective ("I could not sure yet", "I could not really good" while keeping "I am not sure yet" and "I could not really help"), "cannot"/"can't" + preposition/determiner ("I cannot of the same"), linking "be" + adjective + singular noun without article ("The meeting is good idea"), question-to-you infinitive + "you" ("Do you want to tell you" -> "tell me", while keeping "I wanted to tell you"), and preposition + standalone "a lot"/"a little" ("Thanks for a lot", "Thanks for a little").
 - Dangling tail prepositions (Swift + Android): rejected standalone cut-off phrases ending in "after", "into", "about", "without", "during", "until", or "between" (e.g. "See you soon after") in both phraseIsNatural and FoundationModels validation.

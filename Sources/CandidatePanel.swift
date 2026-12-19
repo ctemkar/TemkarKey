@@ -129,6 +129,7 @@ final class CandidatePanel: NSPanel {
     func updateSelection(_ index: Int) {
         guard !candidates.isEmpty else { return }
         selectedIndex = min(max(index, 0), candidates.count - 1)
+        lastShowSelected = selectedIndex
         for pill in pillViews {
             pill.setSelected(pill.originalIndex == selectedIndex)
         }
@@ -168,12 +169,11 @@ final class CandidatePanel: NSPanel {
             var currentHeight: CGFloat = 0
 
             for (origIdx, text) in group {
-                let isLit = !text.contains(" ") && text == typedLiteral
                 let pill = CandidatePillView(
                     originalIndex: origIdx,
                     text: text,
                     maxWidth: maxContentWidth,
-                    isSelected: origIdx == selectedIndex || isLit
+                    isSelected: origIdx == selectedIndex
                 ) { [weak self] clickedIdx in
                     self?.onSelect?(clickedIdx)
                 }
