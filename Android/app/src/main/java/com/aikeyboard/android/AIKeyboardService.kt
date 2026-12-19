@@ -949,7 +949,9 @@ class AIKeyboardService : InputMethodService() {
             val finalWords = store.withLiteralAndPossessives(aligned.first, prefix)
             var moreWords = if (prefix.isNotEmpty()) store.moreCompletions(finalWords, prefix) else finalWords
             if (prefix.isNotEmpty()) moreWords = store.preferCommonPrefixOrder(moreWords, prefix)
-            updateCandidateBar(moreWords, aligned.second.take(3).ifEmpty { aligned.second })
+            // v1.23 (parity with Swift v1.16): drop near-duplicate phrase chips sharing the same opening words.
+            val dedupPhrases = store.dedupeNearDuplicatePhrases(aligned.second, 3)
+            updateCandidateBar(moreWords, dedupPhrases.ifEmpty { aligned.second })
         }
         debounceRunnable = runnable
         mainHandler.postDelayed(runnable, 90L)

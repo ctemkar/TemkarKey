@@ -1642,6 +1642,8 @@ class PersonalHistoryStore private constructor(context: Context) :
         val lp = prefix.lowercase()
         var ctxBase = context
         if (prefix.isNotEmpty() && ctxBase.lowercase().endsWith(lp)) ctxBase = ctxBase.dropLast(prefix.length)
+        if (lp.isNotEmpty() && isRepeatedLetterMash(lp)) return Pair(words, emptyList())
+        val junctionCtxA = if (ctxBase.isEmpty() || ctxBase.endsWith(" ")) ctxBase else "$ctxBase "
         fun shownOf(l: List<String>) = l.filter { !it.contains(' ') && !it.startsWith("ⓘ") }
         if (lp.isEmpty() && ctxBase.isNotBlank()) {
             val shownKeys = shownOf(ws).take(6).map { pKey(it) }.toMutableList()
@@ -1669,7 +1671,11 @@ class PersonalHistoryStore private constructor(context: Context) :
         for (p in phrases) {
             val k = pKey(p)
             if (!seenP.add(k)) continue
-            if (k in recSet || pFirst(p) in shown6) out.add(p)
+            if (k in recSet || pFirst(p) in shown6) {
+                // v1.23 (parity with Swift v1.13): sharing the first word with a pill is not enough.
+                if (k !in recSet && !phraseContinuesContext(junctionCtxA, p, trustLead = true)) continue
+                out.add(p)
+            }
         }
         for (lead in top) {
             val lk = pKey(lead)
@@ -1680,6 +1686,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             for (c in cands) {
                 val np = naturalPrefix(c) ?: continue
                 if (np.trim().split(Regex("\\s+")).size < 2 || pFirst(np) != lk || !phraseIsNatural(np)) continue
+                if (!phraseContinuesContext(junctionCtxA, np, trustLead = true)) continue
                 val nk = pKey(np)
                 if (out.any { pKey(it).startsWith(nk + " ") || nk.startsWith(pKey(it) + " ") }) continue
                 if (seenP.add(nk)) { out.add(np); break }
@@ -1702,6 +1709,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                         val n = naturalPrefix(c) ?: continue
                         val nt = n.trim().split(Regex("\\s+"))
                         if (nt.size < 2 || pFirst(n) != lk || !phraseIsNatural(n)) continue
+                        if (!phraseContinuesContext(junctionCtxA, n, trustLead = true)) continue
                         if (nt.last().lowercase() in dangling && n.last().isLetter()) continue
                         val pvT = ctxBase.trim().split(Regex("\\s+")).lastOrNull()?.lowercase() ?: ""
                         if (pvT.isNotEmpty() && nt[1].lowercase() == pvT) continue
@@ -1716,7 +1724,23 @@ class PersonalHistoryStore private constructor(context: Context) :
         val rec = out.filter { pKey(it) in recSet }
         val rest = out.filter { pKey(it) !in recSet }
         // 1.5: a phrase from what he just wrote ("the internal test") comes first.
-        val ordered = rest.withIndex().sortedWith(compareBy({ if (ownRecentFragment(it.value)) -1 else { val i = topKeys.indexOf(pFirst(it.value)); if (i < 0) 9 else i } }, { it.index })).map { it.value }
+        var ordered = rest.withIndex().sortedWith(compareBy({ if (ownRecentFragment(it.value)) -1 else { val i = topKeys.indexOf(pFirst(it.value)); if (i < 0) 9 else i } }, { it.index })).map { it.value }
+        // v1.23 (parity with Swift v1.13): no pill could be extended from the words already typed; offer the
+        // grammatical continuation of those words ("aren't good" -> "enough now").
+        if (ordered.isEmpty() && junctionCtxA.isNotBlank()) {
+            val cw = phraseContextWords(junctionCtxA)
+            if (cw.size >= 2) {
+                grammaticalComplements(cw[cw.size - 2], cw[cw.size - 1])?.let { comps ->
+                    for (comp in comps) {
+                        val cp = contextPhrase(junctionCtxA, comp, 3)
+                        if (cp != null && phraseContinuesContext(junctionCtxA, cp, trustLead = false) && seenP.add(pKey(cp))) {
+                            ordered = ordered + cp
+                            break
+                        }
+                    }
+                }
+            }
+        }
         return Pair(ws, (rec + ordered).take(4))
     }
 
@@ -1943,23 +1967,43 @@ class PersonalHistoryStore private constructor(context: Context) :
         readableDatabase.rawQuery("SELECT COALESCE(SUM(count), 0) FROM ngrams WHERE prev_word = ? AND lower(word) = ?;", arrayOf(a, b)).use { it.moveToFirst() && it.getInt(0) >= 5 }
 
     /** A phrase reads naturally: every word pair and triple is backed by his sentences or curated English. */
+    private fun phrasePairOK(a: String, b: String): Boolean {
+        if (phraseCollocations[a]?.any { it.lowercase() == b } == true) return true
+        if (a in adjectiveLike && b in listOf("enough", "yet", "anymore", "really")) return true
+        if (a in listOf("enough", "yet") && b in listOf("now", "today")) return true
+        if (a in modalVerbs && b in modalComplements) return true
+        if (b in prepositionWords && a !in phraseFunctionWords) return true
+        if (a in prepositionWords && b in determinerWords) return true
+        if (b in determinerWords && a in listOf("see", "get", "send", "check", "call", "want", "know", "tell", "find", "use", "read", "watch")) return true
+        return false
+    }
+
     fun phraseIsNatural(phrase: String): Boolean {
-        val t = ctxTokens(phrase).map { it.lowercase() }
+        val t = ctxTokens(phrase).map { it.lowercase().replace("’", "\'") }
         if (t.size < 2) return false
+        // v1.23 (parity with Swift v1.13): a phrase never stops on a dangling function word ("quickly as").
+        val lastCh = phrase.lastOrNull()
+        if (t.last() in alignDanglingK && lastCh != null && lastCh.isLetterOrDigit()) return false
         val rows = ownRows()
         val cur = BooleanArray(t.size - 1)
         for (k in 0 until t.size - 1) {
-            cur[k] = isStrongBigram(t[k], t[k + 1])
+            cur[k] = isStrongBigram(t[k], t[k + 1]) || phrasePairOK(t[k], t[k + 1])
             if (!cur[k] && (t[k] + " " + t[k + 1]) !in rows.bigrams) return false
         }
         for (k in 0 until t.size - 2) {
             val tri = t[k] + " " + t[k + 1] + " " + t[k + 2]
             if (tri in rows.trigrams || tri in extraTrigrams) continue
-            if (cur[k] && commonTwoWordNextWords[t[k] + " " + t[k + 1]]?.any { it.equals(t[k + 2], true) } == true) continue
+            val pairKey = t[k] + " " + t[k + 1]
+            if (cur[k] && commonTwoWordNextWords[pairKey]?.any { it.equals(t[k + 2], true) } == true) continue
+            if (cur[k] && phraseCollocations[pairKey]?.any { it.equals(t[k + 2], true) } == true) continue
+            if (t[k + 1] == "as" && t[k + 2] == "possible") continue
+            if (t[k + 1] in prepositionWords && t[k + 2] in determinerWords) continue
             return false
         }
         return true
     }
+
+    private val alignDanglingK = setOf("and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its")
 
     /** The longest leading part (2+ words) of a phrase that reads naturally, without a dangling tail word. */
     fun naturalPrefix(phrase: String): String? {
@@ -1979,14 +2023,23 @@ class PersonalHistoryStore private constructor(context: Context) :
     /** Extends a lead word with the words that most often follow it in this context. */
     fun contextPhrase(context: String, lead: String, maxWords: Int = 4): String? {
         val toks = arrayListOf(lead)
-        var s = (if (context.endsWith(" ") || context.isEmpty()) context else "$context ") + lead + " "
+        val ctx = ArrayList(phraseContextWords(context))
+        val fresh = ctx.isEmpty()
+        ctx.add(lead.lowercase())
         while (toks.size < maxWords) {
             val used = toks.map { it.lowercase() }.toSet()
-            val nx = contextNextWordsScored(s).firstOrNull { it.strong && it.word.lowercase() !in used } ?: break
-            toks.add(nx.word); s += nx.word + " "
+            val nx = phraseNextWordsK(ctx, allowPersonal = !fresh).firstOrNull { it.lowercase() !in used } ?: break
+            val trial = toks + nx
+            if (trial.size >= 3 && !phraseIsNatural(trial.joinToString(" "))) break
+            toks.add(nx)
+            ctx.add(nx.lowercase())
         }
         while (toks.size > 2 && toks.last().lowercase() in phraseTailStopR9) toks.removeAt(toks.size - 1)
-        return if (toks.size >= 2) toks.joinToString(" ") else null
+        if (toks.size < 2) return null
+        val phrase = toks.joinToString(" ")
+        val cont = phraseContinuesContext(context, phrase, trustLead = true)
+        if (!cont) return null
+        return phrase
     }
 
 
@@ -2058,14 +2111,16 @@ class PersonalHistoryStore private constructor(context: Context) :
         val seen = HashSet<String>()
         (exclude + words).forEach { seen.add(it.lowercase().trim()) }
         val leads = words.map { it.trim() }.filter { it.isNotEmpty() && !it.contains(' ') && !it.startsWith("ⓘ") && isShowablePill(it, prefix) }.take(3)
+        if (prefix.isNotEmpty() && isRepeatedLetterMash(prefix)) return emptyList()
         val out = ArrayList<String>()
         var ctxBase = context
         if (prefix.isNotEmpty() && ctxBase.lowercase().endsWith(prefix.lowercase())) ctxBase = ctxBase.dropLast(prefix.length)
+        val junctionCtxE = if (ctxBase.isEmpty() || ctxBase.endsWith(" ")) ctxBase else "$ctxBase "
         for (variant in 0..1) for (lead in leads) {
             if (out.size >= limit) return out
             val built = if (variant == 0) (contextPhrase(ctxBase, lead, maxWords) ?: buildPhrase(lead, 0, maxWords)) else buildPhrase(lead, variant, maxWords)
             val p = built?.let { naturalPrefix(it) }
-            if (p != null && seen.add(p.lowercase())) out.add(p)
+            if (p != null && phraseContinuesContext(junctionCtxE, p, trustLead = true) && seen.add(p.lowercase())) out.add(p)
         }
         // A request ("can you send me the ...") with nothing better: finish the noun politely ("details please").
         if (out.isEmpty()) {
@@ -2167,6 +2222,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         val atStart = sentence.isBlank()
         val typed = prefix.lowercase()
         val prev = previousWord.lowercase()
+        if (typed.isNotEmpty() && isRepeatedLetterMash(typed)) return null
         for (raw in candidates) {
             val phrase = raw.trim()
             val tokens = phrase.split(Regex("\\s+")).map { it.lowercase().trim { c -> !c.isLetterOrDigit() && c != '\'' } }.filter { it.isNotEmpty() }
@@ -2179,9 +2235,19 @@ class PersonalHistoryStore private constructor(context: Context) :
                 val letters = t.filter { it.isLetter() }
                 letters.isEmpty() || typoCorrection(letters) == null
             }
-            if (clean) return phrase
+            val phraseCtx = when {
+                atStart -> ""
+                typed.isNotEmpty() && sentence.lowercase().endsWith(typed) -> sentence.dropLast(typed.length)
+                else -> sentence
+            }
+            if (clean && phraseContinuesContext(phraseCtx, phrase, trustLead = false)) return phrase
         }
-        if (atStart) return starterPhrases.first()
+        if (atStart) {
+            topWords.firstOrNull { it.lowercase() in phraseOpeners }?.let { lead ->
+                contextPhrase("", lead, 3)?.let { return it }
+            }
+            return "I am"
+        }
         // Never build a phrase on a misspelled partial word ("quicly the").
         var lead: String? = topWords.firstOrNull { w ->
             val lw = w.lowercase()
@@ -2193,10 +2259,15 @@ class PersonalHistoryStore private constructor(context: Context) :
         }
         if (lead == null && typed.isNotEmpty() && typoCorrection(typed) == null && isKnownWord(typed)) lead = prefix
         val leadWord = lead?.trim() ?: return null
+        val phraseCtx = if (typed.isNotEmpty() && sentence.lowercase().endsWith(typed)) sentence.dropLast(typed.length) else sentence
+        contextPhrase(phraseCtx, leadWord, 3)?.let { return it }
         val l = leadWord.lowercase()
-        val next = contextualNextWords(l).firstOrNull() ?: commonNextWordBigrams[l]?.firstOrNull()
-        if (next != null && next.lowercase() != l) return "$leadWord $next"
-        return leadWord + " " + (defaultNextWord[l] ?: "and")
+        val next = phraseNextWordsK(phraseContextWords(phraseCtx) + l).firstOrNull()
+        if (next != null && next.lowercase() != l) {
+            val built = "$leadWord $next"
+            if (phraseContinuesContext(phraseCtx, built, trustLead = true)) return built
+        }
+        return null
     }
 
     private fun isStrongBigram(prev: String, word: String): Boolean {
@@ -2263,6 +2334,14 @@ class PersonalHistoryStore private constructor(context: Context) :
                 }
             }
             if (!clean) continue
+            // v1.23 (parity with Swift v1.13/v1.15): the phrase has to continue the words already typed.
+            val phraseCtx = when {
+                atStart -> ""
+                midWord && typed.isNotEmpty() && sentence.lowercase().endsWith(typed) -> sentence.dropLast(typed.length)
+                else -> sentence
+            }
+            val leadIsPill = first in agree || (midWord && first.startsWith(typed))
+            if (!phraseContinuesContext(phraseCtx, phrase, leadIsPill)) continue
             out.add(phrase)
             if (out.size == limit) break
         }
@@ -2452,7 +2531,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             val k = w.lowercase().replace(curly, apos)
             if (seen.add(k)) out.add(w)
         }
-        add(raw)
+        if (!isRepeatedLetterMash(raw)) add(raw)   // literal first, even if a fragment; never a held-key mash
         casedDisplay(raw)?.let { b -> if (b != raw && b.equals(raw, ignoreCase = true)) out.add(b) }
         val cap = raw.firstOrNull()?.isUpperCase() == true
         fun cased(w: String): String {
@@ -2564,6 +2643,346 @@ class PersonalHistoryStore private constructor(context: Context) :
     }
 
 
+    // ---- v1.23 Android parity with Swift v1.13-v1.16: phrases continue the words already typed,
+    // grammar junction guard, held-key mash filtering, near-duplicate phrase dedupe. ----
+    private val clauseIdioms = setOf(
+        "good morning", "good afternoon", "good evening", "good night", "good day", "good grief",
+        "see you", "thank you", "thanks so", "of course", "right now", "right away",
+        "long time", "long story", "no problem", "no worries", "just asking", "just checking",
+        "you were", "you are", "next time", "how are", "nice to", "sounds good"
+    )
+    private val adjectiveLike = setOf(
+        "good", "bad", "sure", "ready", "able", "free", "clear", "fine", "great", "nice", "right", "wrong",
+        "late", "early", "hard", "easy", "busy", "available", "possible", "true", "happy", "sorry", "done",
+        "long", "short", "big", "small", "new", "old", "same", "real", "ok", "okay", "tired", "sick",
+        "better", "worse", "open", "full", "strong", "safe", "glad", "afraid"
+    )
+    private val beNegations = setOf("not", "never", "aren't", "isn't", "wasn't", "weren't", "ain't", "arent", "isnt", "wasnt", "werent")
+    private val doNegations = setOf("don't", "doesn't", "didn't", "dont", "doesnt", "didnt")
+    private val negationWords = setOf(
+        "not", "no", "never", "aren't", "isn't", "wasn't", "weren't", "ain't", "don't", "doesn't", "didn't",
+        "can't", "won't", "couldn't", "wouldn't", "shouldn't", "haven't", "hasn't", "hadn't", "cannot",
+        "arent", "isnt", "wasnt", "werent", "dont", "doesnt", "didnt", "cant", "wont"
+    )
+    private val looseLinkers = setOf("and", "but", "so", "then", "or", "because", "if", "when", "also")
+    private val prepositionWords = setOf("of", "from", "to", "for", "with", "on", "in", "at", "by", "about", "into", "over", "after", "before")
+    private val determinerWords = setOf("the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "our", "their", "its")
+    private val modalVerbs = setOf("can", "could", "will", "would", "should", "may", "might", "must")
+    private val modalComplements = setOf("see", "do", "get", "go", "be", "call", "check", "send", "help", "make", "let", "have", "know", "try", "find", "tell")
+    private val phraseOpeners = setOf(
+        "i", "hi", "hello", "hey", "the", "thanks", "thank", "yes", "no", "ok", "okay", "can", "could",
+        "sure", "please", "sorry", "let", "we", "you", "it", "this", "that", "how", "what", "when", "where",
+        "why", "just", "so", "and", "but", "oh", "well", "maybe", "i'm", "i'll", "it's"
+    )
+    private val phraseCollocations = mapOf(
+        "on my" to listOf("way", "phone", "end", "side"),
+        "on the" to listOf("way", "phone", "other", "same"),
+        "from the" to listOf("start", "beginning", "same", "other", "last"),
+        "from this" to listOf("one", "point", "moment", "side"),
+        "in the" to listOf("morning", "meantime", "office", "end"),
+        "you can" to listOf("see", "do", "get", "call", "check", "send"),
+        "can see" to listOf("the", "it", "that", "how"),
+        "as you" to listOf("can", "know", "said", "wish", "want"),
+        "to the" to listOf("same", "office", "store", "next", "other"),
+        "of the" to listOf("same", "other", "way", "one"),
+        "see the" to listOf("same", "other", "rest"),
+        "the same" to listOf("one", "way", "thing"),
+        "good enough" to listOf("now", "today"),
+        "sure yet" to listOf("about"),
+        "my phone" to listOf("number"),
+        "my way" to listOf("there", "home", "over")
+    )
+    private val imperativeVerbs = setOf(
+        "use", "open", "send", "start", "try", "check", "click", "tap", "launch", "record",
+        "buy", "call", "go", "make", "take", "give", "get", "show", "tell", "ask", "appreciate", "install", "update", "create", "delete", "remove", "add", "edit", "save", "share", "copy", "paste"
+    )
+    private val conjugatedBe = setOf("am", "is", "are", "was", "were")
+    private val allModals = setOf("can", "could", "will", "would", "should", "may", "might", "must", "can't", "couldn't", "won't", "wouldn't", "shouldn't", "cannot")
+    private val thirdPersonSingularVerbs = setOf(
+        "goes", "makes", "works", "shows", "seems", "takes", "gives", "comes",
+        "wants", "needs", "likes", "looks", "feels", "says", "knows", "thinks", "does", "has", "is"
+    )
+    private val toInfinitiveTriggers = setOf(
+        "want", "wants", "wanted", "need", "needs", "needed", "have", "has", "had",
+        "going", "try", "trying", "tried", "like", "love", "hope", "plan", "decide", "decided",
+        "ready", "able", "used", "supposed", "forgot", "remember", "how", "seem", "seems", "seemed"
+    )
+    private val vowelSoundExceptionConsonant = listOf("user", "use", "useful", "useless", "usual", "usually", "unit", "unique", "universal", "university", "union", "one", "once", "euro", "european")
+    private val consonantSoundExceptionVowel = setOf("hour", "hours", "hourly", "honest", "honestly", "honor", "honour", "heir", "herb")
+    private val subjectPronouns = setOf("i", "you", "he", "she", "it", "we", "they")
+    private val whWords = setOf("what", "when", "where", "why", "how", "who", "which")
+
+    private fun normTok(t: String): String = t.lowercase().replace('\u2019', '\'').trim { c -> !c.isLetterOrDigit() && c != '\'' }
+
+    fun isRepeatedLetterMash(word: String): Boolean {
+        val lw = word.lowercase()
+        if (lw.length < 3 || !lw.all { it.isLetter() }) return false
+        var run = 1
+        for (i in 1 until lw.length) {
+            run = if (lw[i] == lw[i - 1]) run + 1 else 1
+            if (run >= 3) return true
+        }
+        return false
+    }
+
+    private fun selectsComplement(prev: String, lead: String): Boolean {
+        val p = prev.lowercase(); val l = lead.lowercase()
+        if (p in negationWords && l in adjectiveLike) return true
+        if (p in setOf("very", "really", "so", "too", "quite", "pretty", "rather") && l in adjectiveLike) return true
+        return false
+    }
+
+    private fun grammaticalComplements(prev: String, lead: String): List<String>? {
+        val p = prev.lowercase(); val l = lead.lowercase()
+        if (p !in beNegations || l !in adjectiveLike) return null
+        if (l == "sure" || l == "ready" || l == "done" || l == "available") return listOf("yet", "enough", "now")
+        return listOf("enough", "yet", "anymore", "now", "today")
+    }
+
+    private fun ctxTokensMarkedK(s: String): List<Pair<String, Boolean>> {
+        val enders = ".,!?;:\u2026"
+        return s.split(Regex("\\s+")).mapNotNull { raw ->
+            val t = raw.trim { ch -> !ch.isLetterOrDigit() && ch != '\'' && ch != '\u2019' }
+            if (t.isEmpty()) null else Pair(t, raw.lastOrNull()?.let { it in enders } ?: false)
+        }
+    }
+
+    fun phraseContextWords(context: String): List<String> {
+        var marked = ctxTokensMarkedK(context)
+        if (context.isNotEmpty() && context.lastOrNull()?.isWhitespace() != true && marked.isNotEmpty()) marked = marked.dropLast(1)
+        val b = marked.indexOfLast { it.second }
+        if (b >= 0) marked = marked.drop(b + 1)
+        return marked.map { it.first.lowercase().replace('\u2019', '\'') }
+    }
+
+    private fun ownNextWordsK(key: List<String>, limit: Int): List<String> {
+        if (key.size < 2) return emptyList()
+        val low = key.map { it.lowercase() }
+        val cache = ownRows()
+        val score = HashMap<String, Double>(); val disp = HashMap<String, String>()
+        for ((ri, j) in cache.pos[low[0]].orEmpty()) {
+            val r = cache.toks[ri]
+            if (j + low.size >= r.size) continue
+            if (r.subList(j, j + low.size) != low) continue
+            val nx = r[j + low.size]
+            if (nx == "|" || nx.isEmpty()) continue
+            score[nx] = (score[nx] ?: 0.0) + cache.w[ri]
+            if (nx !in disp) disp[nx] = cache.disp[ri][j + low.size]
+        }
+        return score.entries.sortedByDescending { it.value }.take(limit).map { disp[it.key] ?: it.key }
+    }
+
+    private fun phraseNextWordsK(ctx: List<String>, allowPersonal: Boolean = true): List<String> {
+        val lead = ctx.lastOrNull()?.lowercase() ?: return emptyList()
+        if (lead.isEmpty()) return emptyList()
+        val prev = if (ctx.size >= 2) ctx[ctx.size - 2].lowercase() else null
+        val out = ArrayList<String>()
+        fun add(w: String) {
+            val l = w.lowercase()
+            if (l.isEmpty() || l == lead || out.any { it.lowercase() == l }) return
+            if (!wordFollowsContext(ctx, l, allowPersonal)) return
+            out.add(w)
+        }
+        if (allowPersonal && ctx.size >= 3) ownNextWordsK(ctx.takeLast(3), 4).forEach { add(it) }
+        if (allowPersonal && ctx.size == 2) ownNextWordsK(ctx.takeLast(2), 4).forEach { add(it) }
+        if (prev != null) {
+            val two = prev + " " + lead
+            phraseCollocations[two].orEmpty().forEach { add(it) }
+            commonTwoWordNextWords[two].orEmpty().forEach { add(it) }
+            if (ctx.size >= 3) {
+                val three = ctx[ctx.size - 3].lowercase() + " " + two
+                commonThreeWordNextWords[three].orEmpty().forEach { add(it) }
+            }
+            grammaticalComplements(prev, lead)?.forEach { add(it) }
+        }
+        commonNextWordBigrams[lead].orEmpty().forEach { add(it) }
+        contextualNextWords(lead).forEach { add(it) }
+        for (p in listOf("of", "to", "for", "the", "a", "it", "now")) add(p)
+        return out
+    }
+
+    fun wordFollowsContext(context: List<String>, word: String, allowPersonal: Boolean = true): Boolean {
+        val w = word.lowercase()
+        if (w.isEmpty() || isRepeatedLetterMash(w)) return false
+        val lead = context.lastOrNull()?.lowercase() ?: return false
+        if (lead.isEmpty() || w == lead) return false
+        val prev = if (context.size >= 2) context[context.size - 2].lowercase() else null
+        if (prev != null && w == prev) return false
+        if (prev != null) {
+            val two = prev + " " + lead
+            if (commonTwoWordNextWords[two]?.any { it.lowercase() == w } == true) return true
+            if (phraseCollocations[two]?.any { it.lowercase() == w } == true) return true
+            if (context.size >= 3) {
+                val three = context[context.size - 3].lowercase() + " " + two
+                if (commonThreeWordNextWords[three]?.any { it.lowercase() == w } == true) return true
+                if (allowPersonal && ownNextWordsK(context.takeLast(3), 6).any { it.lowercase() == w }) return true
+            }
+            if (allowPersonal && context.size == 2 && ownNextWordsK(listOf(prev, lead), 6).any { it.lowercase() == w }) return true
+            grammaticalComplements(prev, lead)?.let { if (w in it) return true }
+        }
+        if (isStrongBigram(lead, w)) {
+            if (prev == null) return true
+            if ((lead + " " + w) in clauseIdioms) return false
+            if (selectsComplement(prev, lead)) return false
+            if (isStrongBigram(prev, lead) || prev in looseLinkers) return true
+            if (lead.endsWith("ly")) return true
+        }
+        if (prev == null || !selectsComplement(prev, lead)) {
+            val leadKnown = commonEnglishWordSet.contains(lead) || commonNextWordBigrams[lead] != null || typoCorrector.rank(lead) != null
+            if (w in prepositionWords && lead !in phraseFunctionWords && leadKnown) return true
+            if (lead in prepositionWords && w in determinerWords) return true
+        }
+        return false
+    }
+
+    fun phraseContinuesContext(context: String, phrase: String, trustLead: Boolean = false): Boolean {
+        val p = ctxTokens(phrase).map { it.lowercase().replace('\u2019', '\'') }
+        if (p.size < 2 || p.any { isRepeatedLetterMash(it) }) return false
+        val c = phraseContextWords(context)
+        if (c.isEmpty()) {
+            val f = p.first()
+            if (p.size > 3 || f !in phraseOpeners) return false
+            if (p == listOf("the", "same")) return false
+        }
+        val grown = ArrayList(c)
+        for ((i, w) in p.withIndex()) {
+            if (i == 0 && (trustLead || c.isEmpty())) {
+                if (grown.lastOrNull() == w) return false
+                grown.add(w)
+                continue
+            }
+            if (!wordFollowsContext(grown, w, allowPersonal = c.isNotEmpty())) return false
+            grown.add(w)
+        }
+        if (!grammarJunctionOK(context, phrase)) return false
+        return phraseIsNatural(phrase)
+    }
+
+    private fun startsWithVowelSound(word: String): Boolean {
+        val lw = word.lowercase()
+        val first = lw.firstOrNull() ?: return false
+        if (!first.isLetter()) return false
+        if (lw in consonantSoundExceptionVowel) return true
+        if (vowelSoundExceptionConsonant.any { lw.startsWith(it) }) return false
+        return first in "aeiou"
+    }
+
+    fun grammarJunctionOK(context: String, phrase: String): Boolean {
+        val p = phrase.split(Regex("\\s+")).map { normTok(it) }.filter { it.isNotEmpty() }
+        if (p.isEmpty()) return false
+        for (i in 1 until p.size) if (p[i] == p[i - 1]) return false
+        if (p.size >= 3 && p.toSet().size == 1) return false
+        if (phrase.count { it == ',' } >= 2) return false
+        val seenContent = HashSet<String>()
+        for (w in p) if (w !in phraseFunctionWords && w.length >= 3 && !seenContent.add(w)) return false
+
+        val c = phraseContextWords(context)
+        val lastCtx = c.lastOrNull() ?: return true
+        val prevCtx = if (c.size >= 2) c[c.size - 2] else null
+        val first = p[0]
+        val second = if (p.size >= 2) p[1] else null
+
+        if (first == lastCtx) return false
+
+        if (lastCtx == "a" || lastCtx == "an") {
+            if (first in prepositionWords || first in determinerWords || first in conjugatedBe || first == "as" || first == "that") return false
+            if (first.firstOrNull()?.isLetter() == true) {
+                val vowel = startsWithVowelSound(first)
+                if (lastCtx == "a" && vowel) return false
+                if (lastCtx == "an" && !vowel) return false
+            }
+        }
+        if (lastCtx in determinerWords) {
+            if (first in determinerWords || first in prepositionWords) return false
+            if (first in imperativeVerbs && phrase.trim().endsWith(".")) return false
+        }
+        if (lastCtx in prepositionWords) {
+            if (first in prepositionWords) return false
+            if (first in conjugatedBe || first == "did" || first == "does" || first == "appreciate") return false
+            if (lastCtx == "for" && first in imperativeVerbs) return false
+        }
+        if (lastCtx == "to" && prevCtx != null && prevCtx in toInfinitiveTriggers) {
+            if (first in determinerWords || first in conjugatedBe || first in thirdPersonSingularVerbs || first in listOf("to", "going", "went", "did", "done")) return false
+        }
+        if (((lastCtx == "me" || lastCtx == "us") && prevCtx == "let") || lastCtx == "let's") {
+            if (first in determinerWords || first in prepositionWords || first in conjugatedBe || first in thirdPersonSingularVerbs) return false
+        }
+        val modalPrev = prevCtx != null && prevCtx in allModals
+        if (lastCtx == "i") {
+            if (modalPrev && (first in conjugatedBe || first in allModals || first in thirdPersonSingularVerbs || first == "did")) return false
+            if (first in listOf("is", "are", "has", "does")) return false
+            if (first in allModals && second != null && second in subjectPronouns) return false
+        } else if (lastCtx == "you" || lastCtx == "we" || lastCtx == "they") {
+            if (modalPrev) {
+                if (first in conjugatedBe || first in allModals || first in thirdPersonSingularVerbs || first == "did") return false
+            } else {
+                if (first in listOf("is", "am", "was", "has", "does")) return false
+            }
+        } else if (lastCtx == "he" || lastCtx == "she" || lastCtx == "it") {
+            if (modalPrev) {
+                if (first in conjugatedBe || first in allModals || first in thirdPersonSingularVerbs || first == "did") return false
+            } else {
+                if (first in listOf("am", "are", "were", "have", "do", "don't")) return false
+            }
+        }
+        if (lastCtx in conjugatedBe) {
+            if (first in conjugatedBe) return false
+            if (prevCtx != null) {
+                if (first == "you") return false
+                if (first in imperativeVerbs) return false
+            }
+        }
+        if (lastCtx in doNegations || lastCtx == "do" || lastCtx == "does" || lastCtx == "did") {
+            if (first in determinerWords || first in conjugatedBe || first in allModals || first in thirdPersonSingularVerbs || first == "to" || first == "did") return false
+            if (lastCtx in doNegations && (first in adjectiveLike || first in subjectPronouns)) return false
+            if (phrase.trim().endsWith("?") && lastCtx in doNegations) return false
+        }
+        if (lastCtx in allModals) {
+            if (first == "to" || first in conjugatedBe || first in allModals || first in thirdPersonSingularVerbs || first in whWords) return false
+            val isInvertedQ = prevCtx == null || prevCtx in whWords
+            if (!isInvertedQ && first in determinerWords) return false
+            if (first in adjectiveLike) return false
+        }
+        if (lastCtx == "have" || lastCtx == "has" || lastCtx == "had") {
+            if (first in listOf("went", "go", "is", "am", "are", "was", "were", "does", "did", "make", "take", "give", "see", "do")) return false
+            if (first == "to" && second != null && second in determinerWords) return false
+        }
+        if (lastCtx == "much" && first in listOf("been", "is", "are", "was", "were")) return false
+        if (lastCtx == "know") {
+            if (first == "because") return false
+            if (first == "what" && second == "about") return false
+        }
+        if (lastCtx == "checking" && first in listOf("is", "are", "was", "were", "did", "do", "does", "can", "will")) return false
+        if (first == "iphone" && (second == "aren't" || second == "are")) return false
+        if (lastCtx == "you" && prevCtx != null && prevCtx in listOf("call", "see", "thank", "help", "tell", "ask", "meet", "text", "email", "message", "contact", "update", "ping", "reach", "send")) {
+            if (first in allModals || first in listOf("want", "need", "have", "are", "were", "do", "don't", "lie")) return false
+        }
+        if (p == listOf("the", "same") && lastCtx in listOf("for", "to", "of", "see")) return false
+        return true
+    }
+
+    fun dedupeNearDuplicatePhrases(phrases: List<String>, limit: Int = 3): List<String> {
+        val out = ArrayList<String>()
+        val keptKeys = ArrayList<List<String>>()
+        for (p in phrases) {
+            if (p.startsWith("\u24d8")) { out.add(p); continue }
+            val toks = p.lowercase().split(Regex("\\s+")).map { normTok(it) }.filter { it.isNotEmpty() }
+            if (toks.isEmpty()) continue
+            val dup = keptKeys.any { k ->
+                if (k == toks) return@any true
+                val m = minOf(k.size, toks.size)
+                m >= 2 && k.take(m) == toks.take(m)
+            }
+            if (!dup) {
+                keptKeys.add(toks)
+                out.add(p)
+                if (out.count { !it.startsWith("\u24d8") } >= limit) break
+            }
+        }
+        return out
+    }
+
+
 }
 
 
@@ -2600,4 +3019,5 @@ fun confirmationContinuations(sentence: String): List<String> {
         return listOf("that's what I meant", "that's right", "thanks")
     }
     return emptyList()
+
 }

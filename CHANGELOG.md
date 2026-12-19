@@ -3,6 +3,15 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.23
+- Android parity with the Swift v1.13-v1.16 phrase fixes (Android had stayed at the v1.11 phrase logic):
+  - Phrase chips have to continue the words already typed. A remembered or built phrase that only shares its first word with a word pill no longer shows. Where no pill can be extended, the grammatical continuation is offered ("aren't good" -> "enough now"; "to do it qui" -> "quickly as possible").
+  - Grammar junction guard on phrase chips: subject-verb agreement, modals, infinitives, "let me", a/an, repeated words and comma-list spam.
+  - phraseIsNatural parity: adjective + "enough"/"yet" pairs, "as possible", preposition + determiner; phrases ending on a dangling function word are rejected.
+  - Held-key mash (repeated-letter spam) is no longer shown in the literal first slot and gets no phrase chips.
+  - Near-duplicate phrase chips that share the same opening words are deduplicated.
+- iPhone and Mac suggestion, phrase, grammar and learning code unchanged from v1.22 / v1.16.
+
 ## 1.22
 - iPhone word row spacing ("There is too much gap between in the letters"): word suggestions are no longer stretched evenly across the row. They are laid out left to right, each slot hugging its word (text width + 22 pt instead of at least 44 pt), so neighbouring words sit about 22-24 pt apart including the hairline divider, close to Apple's bar. Long rows still scroll and keep the chevron; font size unchanged (26 pt).
 - Literal-word highlight hugs the typed word more closely.
