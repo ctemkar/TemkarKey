@@ -2003,7 +2003,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         return true
     }
 
-    private val alignDanglingK = setOf("and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its")
+    private val alignDanglingK = setOf("and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its", "after", "into", "about", "without", "during", "until", "between")
 
     /** The longest leading part (2+ words) of a phrase that reads naturally, without a dangling tail word. */
     fun naturalPrefix(phrase: String): String? {
@@ -2972,6 +2972,40 @@ class PersonalHistoryStore private constructor(context: Context) :
             if (first in allModals || first in listOf("want", "need", "have", "are", "were", "do", "don't", "lie")) return false
         }
         if (p == listOf("the", "same") && lastCtx in listOf("for", "to", "of", "see")) return false
+
+        // 18. v1.28: verb + object pronoun + new clause verb ("Can we meet " + "you want", "meet " + "me know").
+        val objectVerbs = listOf("call", "see", "thank", "help", "tell", "ask", "meet", "text", "email", "message", "contact", "update", "ping", "reach", "send")
+        if (lastCtx in objectVerbs && first in listOf("you", "me", "him", "her", "us", "them") && second != null) {
+            if (second in allModals || second in listOf("want", "wants", "need", "needs", "know", "knows", "have", "has", "are", "were", "do", "don't", "think", "like")) return false
+        }
+
+        // 19. v1.29: modal / do-support + "not" takes a base verb, not an adjective or intensifier+adjective
+        // ("I could not sure yet", "I could not really good").
+        if (lastCtx == "not" && prevCtx != null && (prevCtx in allModals || prevCtx in listOf("do", "does", "did"))) {
+            if (first in adjectiveLike) return false
+            if (first in listOf("really", "very", "so", "too", "quite", "pretty", "super", "extremely", "totally") && second != null && second in adjectiveLike) return false
+        }
+
+        // 20. v1.28: "cannot" / "can't" take a base verb, not a preposition or determiner ("I cannot of the same").
+        if (lastCtx in listOf("cannot", "can't", "cant")) {
+            if (first in prepositionWords || first in determinerWords) return false
+        }
+
+        // 21. v1.28: linking "be" + adjective + singular noun needs an article ("The meeting is good idea").
+        if (lastCtx in conjugatedBe && second != null &&
+            first in listOf("good", "bad", "great", "nice", "terrible", "horrible", "brilliant", "stupid", "excellent") &&
+            second in listOf("idea", "thing", "plan", "day", "time", "question", "place", "movie", "book", "person", "problem", "choice", "start", "way")) return false
+
+        // 22. v1.28: in a question to "you", an infinitive must not take "you" as its object ("Do you want to tell you").
+        if (lastCtx == "to" && prevCtx != null && prevCtx in toInfinitiveTriggers && second == "you" &&
+            first in listOf("tell", "call", "see", "help", "ask", "meet", "text", "email", "message", "contact", "send", "give", "show", "remind", "join", "visit", "pick")) {
+            val asksYou = c.zipWithNext().any { (a, b) -> a in listOf("do", "would", "will", "can", "could", "did", "should") && b == "you" }
+            if (asksYou) return false
+        }
+
+        // 23. v1.29: preposition + standalone "a lot" / "a little" ("Thanks for a lot", "Thanks for a little").
+        if (lastCtx in listOf("for", "to", "of", "with", "about", "from", "at", "on", "in") &&
+            (p == listOf("a", "lot") || p == listOf("a", "little"))) return false
         return true
     }
 

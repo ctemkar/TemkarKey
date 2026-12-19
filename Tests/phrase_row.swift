@@ -239,5 +239,28 @@ struct PhraseRowTests {
         check("gram-blocks-prep-pronoun-verb", !store.grammarJunctionOK(context: "Thanks for ", phrase: "you want"), "")
         check("gram-allows-prep-you-to", store.grammarJunctionOK(context: "waiting for ", phrase: "you to call"), "")
         check("typo-carefull-to-careful", store.typoCorrection(for: "carefull", isPartial: false)?.lowercased() == "careful", "\(String(describing: store.typoCorrection(for: "carefull", isPartial: false)))")
+
+        // v1.29: grammar guards 18-23, dangling prepositions, tidyCasing punctuation, birthday reply & reply word boundary
+        check("gram-blocks-meet-you-want", !store.grammarJunctionOK(context: "Can we meet ", phrase: "you want"), "")
+        check("gram-blocks-meet-me-know", !store.grammarJunctionOK(context: "Can we meet ", phrase: "me know"), "")
+        check("gram-blocks-could-not-sure", !store.grammarJunctionOK(context: "I could not ", phrase: "sure yet about"), "")
+        check("gram-blocks-could-not-really-good", !store.grammarJunctionOK(context: "I could not ", phrase: "really good"), "")
+        check("gram-allows-am-not-sure", store.grammarJunctionOK(context: "I am not ", phrase: "sure yet"), "")
+        check("gram-allows-could-not-really-help", store.grammarJunctionOK(context: "I could not ", phrase: "really help"), "")
+        check("gram-blocks-cannot-of-the-same", !store.grammarJunctionOK(context: "I cannot ", phrase: "of the same"), "")
+        check("gram-blocks-is-good-idea", !store.grammarJunctionOK(context: "The meeting is ", phrase: "good idea"), "")
+        check("gram-blocks-do-you-want-to-tell-you", !store.grammarJunctionOK(context: "Do you want to ", phrase: "tell you"), "")
+        check("gram-allows-i-wanted-to-tell-you", store.grammarJunctionOK(context: "I wanted to ", phrase: "tell you"), "")
+        check("gram-blocks-thanks-for-a-lot", !store.grammarJunctionOK(context: "Thanks for ", phrase: "a lot"), "")
+        check("gram-blocks-thanks-for-a-little", !store.grammarJunctionOK(context: "Thanks for ", phrase: "a little"), "")
+        check("gram-allows-thanks-a-lot", store.grammarJunctionOK(context: "Thanks ", phrase: "a lot"), "")
+        check("natural-blocks-soon-after", !store.phraseIsNatural("soon after"), "")
+        check("llm-blocks-dangling-after", !store.llmPhraseIsValid(context: "See you ", phrase: "soon after", prefix: ""), "")
+        check("tidy-brand-punct-iphone", store.tidyCasing("restore the iPhone.") == "restore the iPhone.", store.tidyCasing("restore the iPhone."))
+        check("tidy-brand-punct-youtube", store.tidyCasing("check YouTube!") == "check YouTube!", store.tidyCasing("check YouTube!"))
+        let repBday = store.replySuggestions(to: "Happy birthday! Hope you have a great day")
+        check("reply-birthday-thanks", repBday.contains { $0.lowercased().contains("thank") }, "\(repBday)")
+        let repCont = PersonalHistoryStore.replyContinuation("It's okay", typed: "I ")
+        check("reply-word-boundary-no-ts-okay", repCont == nil, "\(String(describing: repCont))")
     }
 }

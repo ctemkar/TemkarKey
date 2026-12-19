@@ -3,6 +3,12 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.29
+- Phrase-row grammar guards (Swift + Android parity): blocked verb + object pronoun + new clause verb ("Can we meet you want" / "meet me know"), modal/do + "not" + adjective or intensifier+adjective ("I could not sure yet", "I could not really good" while keeping "I am not sure yet" and "I could not really help"), "cannot"/"can't" + preposition/determiner ("I cannot of the same"), linking "be" + adjective + singular noun without article ("The meeting is good idea"), question-to-you infinitive + "you" ("Do you want to tell you" -> "tell me", while keeping "I wanted to tell you"), and preposition + standalone "a lot"/"a little" ("Thanks for a lot", "Thanks for a little").
+- Dangling tail prepositions (Swift + Android): rejected standalone cut-off phrases ending in "after", "into", "about", "without", "during", "until", or "between" (e.g. "See you soon after") in both phraseIsNatural and FoundationModels validation.
+- Brand casing with punctuation (Swift): tidyCasing now strips leading/trailing punctuation before checking brand casing so FoundationModels and phrase pills preserve "iPhone.", "YouTube!", "WhatsApp?" instead of lowercasing them to "iphone." / "Youtube!".
+- Reply relevance & word-boundary continuation (Swift + Android parity): added thank-you replies for incoming birthday messages, and enforced a word-boundary guard when continuing a reply after a trailing space ("I " + "It's okay" no longer produces broken fragment "t's okay").
+
 ## 1.28
 - Mac autocorrect and brand fixes (e.g. "iphone" -> "iPhone") now run in browsers, chat apps, Grok Bot Desktop, Office and other apps instead of only TextEdit, Notes, Mail, Messages, Pages and Stickies. Still skipped: terminals, code editors / IDEs (VS Code, Cursor, Xcode, JetBrains, Sublime, Zed, Android Studio), password managers, search launchers, secure fields, and URL / path / email / code-like tokens.
 - Mac safety check for non-Cocoa apps: before replacing, the exact word before the caret is verified (unchanged); after replacing, the app's text is read back. If the app appended the fix instead of replacing, the original word is removed; if the app changed anything else, the fix is reverted where possible and autocorrect is disabled for that app for the rest of the session.

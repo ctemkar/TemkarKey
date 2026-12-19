@@ -2168,13 +2168,20 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// v1.12: stray mid-word capitals he typed by accident ("YOu", "BahT", "readY") are shown in normal case.
     func tidyCasing(_ item: String) -> String {
         func fix(_ tok: String) -> String {
-            let lw = tok.lowercased()
-            if Self.brandCasing[lw] != nil || tok == tok.uppercased() { return tok }
-            let rest = tok.dropFirst()
+            let lead = String(tok.prefix(while: { $0.isPunctuation }))
+            let tail = String(tok.reversed().prefix(while: { $0.isPunctuation }).reversed())
+            let coreEnd = tok.count - tail.count
+            guard lead.count < coreEnd else { return tok }
+            let core = String(tok.dropFirst(lead.count).dropLast(tail.count))
+            let lw = core.lowercased()
+            if let brand = Self.brandCasing[lw] { return lead + brand + tail }
+            if core == core.uppercased() { return tok }
+            let rest = core.dropFirst()
             guard rest.contains(where: { $0.isUppercase }) else { return tok }
             // Camel-case brand-like words he uses consistently (iPhone) keep their form.
-            if tok.first?.isLowercase == true && rest.filter({ $0.isUppercase }).count == 1 && tok.last?.isLowercase == true { return tok }
-            return tok.first?.isUppercase == true ? lw.prefix(1).uppercased() + lw.dropFirst() : lw
+            if core.first?.isLowercase == true && rest.filter({ $0.isUppercase }).count == 1 && core.last?.isLowercase == true { return tok }
+            let fixed = core.first?.isUppercase == true ? lw.prefix(1).uppercased() + lw.dropFirst() : lw
+            return lead + fixed + tail
         }
         return item.split(separator: " ", omittingEmptySubsequences: false).map { fix(String($0)) }.joined(separator: " ")
     }
@@ -2535,7 +2542,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         guard t.count >= 2 else { return false }
         // A phrase never stops on a dangling function word ("much and", "see you at"), unless it ends with punctuation.
         if let l = t.last, let lc = phrase.last, lc.isLetter || lc.isNumber,
-           ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its"].contains(l) { return false }
+           ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "by", "from", "as", "if", "that", "than", "because", "so", "is", "are", "was", "were", "am", "my", "your", "our", "their", "his", "her", "its", "after", "into", "about", "without", "during", "until", "between"].contains(l) { return false }
         let cache = ownSentenceRows()
         var curatedPair: [Bool] = []
         for k in 0..<(t.count - 1) {
@@ -3252,6 +3259,48 @@ final class PersonalHistoryStore: @unchecked Sendable {
         // 17. Generic filler "the same" after prepositions/verbs ("Thanks for the same", "He has to the same")
         if p == ["the", "same"] && ["for", "to", "of", "see"].contains(lastCtx) { return false }
 
+        // 18. v1.28: verb + object pronoun + new clause verb. The phrase starts with the object pronoun
+        // ("Can we meet " + "you want", "meet " + "me know"), so rule 16 did not see it.
+        let objectVerbs: Set<String> = ["call", "see", "thank", "help", "tell", "ask", "meet", "text", "email", "message", "contact", "update", "ping", "reach", "send"]
+        if objectVerbs.contains(lastCtx), ["you", "me", "him", "her", "us", "them"].contains(first), let s2 = second {
+            if Self.allModals.contains(s2) || ["want", "wants", "need", "needs", "know", "knows", "have", "has", "are", "were", "do", "don't", "think", "like"].contains(s2) { return false }
+        }
+
+        // 19. v1.29: modal / do-support + "not" takes a base verb, not an adjective or intensifier+adjective
+        // ("I could not sure yet", "I could not really good", "He did not really nice").
+        // "be not" + adjective ("I am not sure yet") and modal + "not really" + verb ("I could not really help") stay fine.
+        if lastCtx == "not", let prev = prevCtx,
+           Self.allModals.contains(prev) || ["do", "does", "did"].contains(prev) {
+            if Self.adjectiveLike.contains(first) { return false }
+            let intensifiers: Set<String> = ["really", "very", "so", "too", "quite", "pretty", "super", "extremely", "totally"]
+            if intensifiers.contains(first), let s2 = second, Self.adjectiveLike.contains(s2) { return false }
+        }
+
+        // 20. v1.28: "cannot" / "can't" take a base verb, not a preposition or determiner ("I cannot of the same").
+        if ["cannot", "can't", "cant"].contains(lastCtx) {
+            if Self.prepositionWords.contains(first) || Self.determinerWords.contains(first) { return false }
+        }
+
+        // 21. v1.28: linking "be" + adjective + singular noun needs an article ("The meeting is good idea").
+        if Self.conjugatedBe.contains(lastCtx), let s2 = second,
+           ["good", "bad", "great", "nice", "terrible", "horrible", "brilliant", "stupid", "excellent"].contains(first),
+           ["idea", "thing", "plan", "day", "time", "question", "place", "movie", "book", "person", "problem", "choice", "start", "way"].contains(s2) { return false }
+
+        // 22. v1.28: in a question to "you", an infinitive must not take "you" as its object
+        // ("Do you want to tell you" -> should be "tell me").
+        if lastCtx == "to", let prev = prevCtx, Self.toInfinitiveTriggers.contains(prev), second == "you",
+           ["tell", "call", "see", "help", "ask", "meet", "text", "email", "message", "contact", "send", "give", "show", "remind", "join", "visit", "pick"].contains(first) {
+            let asksYou = zip(c, c.dropFirst()).contains { a, b in
+                ["do", "would", "will", "can", "could", "did", "should"].contains(a) && b == "you"
+            }
+            if asksYou { return false }
+        }
+
+        // 23. v1.29: preposition + standalone "a lot" / "a little" ("Thanks for a lot", "Thanks for a little").
+        // "Thanks a lot" (no preposition) and "Thanks for a lot of help" (3+ words with "of") stay valid.
+        if ["for", "to", "of", "with", "about", "from", "at", "on", "in"].contains(lastCtx),
+           (p == ["a", "lot"] || p == ["a", "little"]) { return false }
+
         return true
     }
 
@@ -3302,8 +3351,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
         // v1.27: reject cut-off LLM continuations ending on a dangling article, preposition, conjunction, or possessive
         // ("meet someone at the", "your patience with").
         if let lastTok = p.last,
-           ["a", "an", "the", "of", "with", "from", "at", "into", "for", "by", "without", "and", "or", "but",
-            "my", "your", "our", "their", "his", "her"].contains(lastTok) {
+           ["a", "an", "the", "of", "with", "from", "at", "into", "for", "by", "without", "after", "about",
+            "during", "until", "between", "and", "or", "but", "my", "your", "our", "their", "his", "her"].contains(lastTok) {
             return false
         }
         let first = p[0]
@@ -4811,6 +4860,8 @@ extension PersonalHistoryStore {
 
         if has(["thank", "thx", "appreciate it"]) && !isQ {
             out = ["You're welcome!", "Anytime!", "No problem"]
+        } else if has(["birthday"]) && !isQ {
+            out = ["Thank you so much!", "Thanks a lot!", "Thank you!"]
         } else if has(["congrat", "great news", "i got the", "we won", "passed", "got promoted"]) && !isQ {
             out = ["Congrats! That's great", "Awesome news!", "So happy for you"]
         } else if has(["sorry", "apolog"]) && !isQ {
@@ -4946,6 +4997,14 @@ extension PersonalHistoryStore {
         let need = tn.filter { $0.isLetter || $0.isNumber }.count
         var seen = 0; var idx = reply.startIndex
         while idx < reply.endIndex, seen < need { if reply[idx].isLetter || reply[idx].isNumber { seen += 1 }; idx = reply.index(after: idx) }
+        // v1.28: he finished a word ("I ") but the reply continues inside a word ("It's okay"):
+        // the rest would be a broken fragment ("t's okay"). Only continue at a word boundary.
+        if let lastTyped = typed.last, lastTyped.isWhitespace, idx > reply.startIndex, idx < reply.endIndex {
+            let before = reply[reply.index(before: idx)]
+            let at = reply[idx]
+            func inWord(_ ch: Character) -> Bool { ch.isLetter || ch.isNumber || ch == "'" || ch == "\u{2019}" }
+            if inWord(before), inWord(at) { return nil }
+        }
         let rest = reply[idx...].trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
         // Mid-word ("Su" -> "Sure, ..."): no continuation; the word row completes the word.
         if let last = typed.last, last.isLetter, idx < reply.endIndex, reply[idx].isLetter { return nil }

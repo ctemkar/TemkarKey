@@ -47,6 +47,12 @@ object ReplyComposer {
         val need = tn.count { it.isLetter() || it.isDigit() }
         var seen = 0; var i = 0
         while (i < reply.length && seen < need) { if (reply[i].isLetter() || reply[i].isDigit()) seen++; i++ }
+        // v1.28: he finished a word ("I ") but the reply continues inside a word ("It's okay"):
+        // the rest would be a broken fragment ("t's okay"). Only continue at a word boundary.
+        if (typed.lastOrNull()?.isWhitespace() == true && i > 0 && i < reply.length) {
+            fun inWord(ch: Char) = ch.isLetter() || ch.isDigit() || ch == '\'' || ch == '\u2019'
+            if (inWord(reply[i - 1]) && inWord(reply[i])) return null
+        }
         val rest = reply.substring(i).trimStart(',', ' ')
         if (typed.lastOrNull()?.isLetter() == true && i < reply.length && reply[i].isLetter()) return null
         if (rest.startsWith("'") || rest.startsWith("’")) return null
@@ -93,6 +99,7 @@ object ReplyComposer {
         }
         val out: List<String> = when {
             has(listOf("thank", "thx", "appreciate it")) && !isQ -> listOf("You're welcome!", "Anytime!", "No problem")
+            has(listOf("birthday")) && !isQ -> listOf("Thank you so much!", "Thanks a lot!", "Thank you!")
             has(listOf("congrat", "great news", "i got the", "we won", "passed", "got promoted")) && !isQ -> listOf("Congrats! That's great", "Awesome news!", "So happy for you")
             has(listOf("sorry", "apolog")) && !isQ -> listOf("No worries!", "It's okay", "Don't worry about it")
             has(listOf("sick", "not feeling well", "unwell", "in hospital", "fever")) && !isQ -> listOf("Oh no, hope you feel better soon", "Take care and rest", "Get well soon!")
