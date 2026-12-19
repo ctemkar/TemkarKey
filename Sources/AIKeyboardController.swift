@@ -345,13 +345,47 @@ final class AIKeyboardController: IMKInputController {
 
     /// Autocorrect on commit, like the phone keyboards: replace the word just typed with a
     /// high-confidence fix plus the separator. Returns true when it replaced the text.
-    /// Apps whose text views honour IMK replacement ranges exactly (native Cocoa text system).
-    /// Electron/Chromium editors (Cursor, VS Code, Slack...) keep a hidden mirror textarea, and a
-    /// replacement there made them select and delete the whole text, so they never get autocorrect.
-    static let autocorrectApps: Set<String> = [
-        "com.apple.TextEdit", "com.apple.Notes", "com.apple.mail", "com.apple.MobileSMS",
-        "com.apple.iWork.Pages", "com.apple.Stickies"
+    /// v1.28: autocorrect / brand fixes run in every app (browsers, chat apps, Grok Bot Desktop, Office...),
+    /// except terminals, code editors / IDEs and password managers, where a replaced word could change code
+    /// or commands, plus search launchers. Secure fields are skipped too (secure event input).
+    static let autocorrectExcludedApps: Set<String> = [
+        // Terminals
+        "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
+        "org.alacritty", "com.mitchellh.ghostty", "co.zeit.hyper", "com.github.wez.wezterm",
+        // Code editors / IDEs (Cursor is com.todesktop.230313mzl4w4u92; Grok Bot Desktop com.anysphere.sand is NOT excluded)
+        "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.todesktop.230313mzl4w4u92",
+        "com.apple.dt.Xcode", "dev.zed.Zed", "dev.zed.Zed-Preview", "com.google.android.studio",
+        "com.google.antigravity", "com.exafunction.windsurf", "com.apple.ScriptEditor2",
+        "com.panic.Nova", "org.vim.MacVim", "org.gnu.Emacs",
+        // Password managers
+        "com.apple.Passwords", "com.apple.keychainaccess",
     ]
+    static let autocorrectExcludedPrefixes: [String] = [
+        "com.jetbrains.", "com.sublimetext.", "com.1password.", "com.agilebits.", "com.bitwarden.",
+        "org.keepassxc.", "com.googlecode.iterm2",
+    ]
+    /// Apps seen mishandling a replacement in this session (see the read-back check below): no more autocorrect there.
+    nonisolated(unsafe) static var autocorrectMisbehavingApps: Set<String> = []
+
+    static func autocorrectAllowed(bundleID: String?) -> Bool {
+        guard let id = bundleID, !id.isEmpty else { return false }
+        if autocorrectExcludedApps.contains(id) { return false }
+        if autocorrectExcludedPrefixes.contains(where: { id.hasPrefix($0) }) { return false }
+        if AppSuggester.isSearchBundle(id) { return false }
+        if autocorrectMisbehavingApps.contains(id) { return false }
+        if IsSecureEventInputEnabled() { return false }
+        return true
+    }
+
+    /// A browser address / search bar or a code-like token: the text before the caret (or the word itself)
+    /// looks like a URL, path, email or identifier. Never autocorrect there.
+    static func looksLikeURLOrCode(_ before: String) -> Bool {
+        let t = before.trimmingCharacters(in: .whitespaces)
+        if t.contains("://") || t.hasPrefix("www.") { return true }
+        // Single token with URL / code punctuation ("google.com", "user@host", "src/main", "foo_bar")
+        if !t.contains(" "), t.contains(where: { "/.@:_#?=&".contains($0) }) { return true }
+        return false
+    }
 
     /// The paragraph containing the caret (text before and after it, up to 600 characters each way).
     /// True at the start of a field, after a newline, or after ". " "! " "? " (no selection).
@@ -394,7 +428,7 @@ final class AIKeyboardController: IMKInputController {
     static func performAutocorrect(client: IMKTextInput, separator: String) -> (original: String, corrected: String, before: String)? {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: "AIKeyboardMacAutocorrect") != nil && !defaults.bool(forKey: "AIKeyboardMacAutocorrect") { return nil }
-        guard let bundleID = client.bundleIdentifier(), Self.autocorrectApps.contains(bundleID) else { return nil }
+        guard let bundleID = client.bundleIdentifier(), Self.autocorrectAllowed(bundleID: bundleID) else { return nil }
         let marked = client.markedRange()
         if marked.location != NSNotFound && marked.length > 0 { return nil }
         let sel = client.selectedRange()
@@ -411,6 +445,7 @@ final class AIKeyboardController: IMKInputController {
         }
         guard word.count >= 2, !word.contains("'"), !word.contains("’"), word.allSatisfy({ $0.isASCII }) else { return nil }
         let head = before.dropLast(word.count)
+        if Self.looksLikeURLOrCode(before) { return nil }
         if let prev = head.last, !(prev.isWhitespace || "\"(“".contains(prev)) { return nil }
         if word == word.uppercased() { return nil }
         let store = PersonalHistoryStore.shared
@@ -440,15 +475,138 @@ final class AIKeyboardController: IMKInputController {
                   prevChar.count == 1, prevChar.first.map({ $0.isWhitespace || "\"(“".contains($0) }) == true else { return nil }
         }
         guard client.selectedRange().location == sel.location else { return nil }
+        // v1.28 snapshot for the read-back check (non-Cocoa apps only): the paragraph up to 600 chars each way.
+        let native = Self.nativeTextApps.contains(bundleID)
+        let snapBefore = native ? nil : Self.snapshotAroundCaret(client, caret: sel.location, docLength: docLength)
         client.insertText(replacement + separator, replacementRange: range)
+        if !native, let snap = snapBefore {
+            switch Self.verifyReplacement(client: client, snapshot: snap, range: range, inserted: replacement + separator, original: word, docLengthBefore: docLength) {
+            case .ok, .unknown:
+                break
+            case .unchanged:
+                // The app ignored the replacement range and inserted nothing: let the key through normally.
+                return nil
+            case .damaged:
+                // The app mishandled the replacement (e.g. replaced more than the word). Put the snapshot back
+                // once if the app still lets us address the same span, and never autocorrect in this app again.
+                Self.autocorrectMisbehavingApps.insert(bundleID)
+                Self.restoreSnapshot(client: client, snapshot: snap, range: range, inserted: replacement + separator,
+                                     separatorLength: (separator as NSString).length)
+                return nil
+            }
+        }
         return (original: word, corrected: replacement, before: before)
+    }
+
+    /// Native Cocoa text apps honour IMK replacement ranges exactly; they skip the read-back check.
+    static let nativeTextApps: Set<String> = [
+        "com.apple.TextEdit", "com.apple.Notes", "com.apple.mail", "com.apple.MobileSMS",
+        "com.apple.iWork.Pages", "com.apple.Stickies"
+    ]
+
+    struct CaretSnapshot { let text: String; let start: Int; let caret: Int }
+
+    static func snapshotAroundCaret(_ client: IMKTextInput, caret: Int, docLength: Int) -> CaretSnapshot? {
+        let start = max(0, caret - 600)
+        let end = min(docLength, caret + 600)
+        guard end >= start, let t = client.attributedSubstring(from: NSRange(location: start, length: end - start))?.string,
+              t.utf16.count == end - start else { return nil }
+        return CaretSnapshot(text: t, start: start, caret: caret)
+    }
+
+    enum ReplacementCheck { case ok, unchanged, damaged, unknown }
+
+    /// Reads the app's text back after a replacement and compares it with the expected result.
+    static func verifyReplacement(client: IMKTextInput, snapshot: CaretSnapshot, range: NSRange, inserted: String, original: String, docLengthBefore: Int = 0) -> ReplacementCheck {
+        let docTailAfterSnapshot = docLengthBefore - (snapshot.start + (snapshot.text as NSString).length)
+        let ns = snapshot.text as NSString
+        let localRange = NSRange(location: range.location - snapshot.start, length: range.length)
+        guard localRange.location >= 0, localRange.location + localRange.length <= ns.length else { return .unknown }
+        let expected = ns.replacingCharacters(in: localRange, with: inserted) as NSString
+        let expectedCaret = range.location + (inserted as NSString).length
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound, sel.location < 10_000_000 else { return .unknown }
+        let len = client.length()
+        func read(_ start: Int, _ end: Int) -> String? {
+            guard start >= 0, end >= start, end <= len else { return nil }
+            if end == start { return "" }
+            guard let t = client.attributedSubstring(from: NSRange(location: start, length: end - start))?.string,
+                  t.utf16.count == end - start else { return nil }
+            return t
+        }
+        let insertedLen = (inserted as NSString).length
+        // The text after the caret must be untouched.
+        let suffix = ns.substring(from: localRange.location + localRange.length)
+        let suffixLen = (suffix as NSString).length
+        func suffixIntact(afterCaret: Int) -> Bool {
+            guard suffixLen > 0 else { return true }
+            guard let got = read(afterCaret, afterCaret + suffixLen) else { return false }
+            return got == suffix
+        }
+        // Nothing inserted, nothing replaced.
+        let oldEnd = snapshot.start + ns.length
+        if sel.location == snapshot.caret, sel.length == 0, let got = read(snapshot.start, oldEnd), got == snapshot.text {
+            return .unchanged
+        }
+        // Some apps ignore replacementRange and insert at the caret instead: "iphone" + "iPhone " = "iphoneiPhone ".
+        // Then the word is still right before the inserted text; remove it.
+        let appendedCaret = snapshot.caret + insertedLen
+        if sel.location == appendedCaret, sel.length == 0, suffixIntact(afterCaret: appendedCaret),
+           read(range.location, snapshot.caret) == original,
+           read(snapshot.caret, appendedCaret) == inserted,
+           read(snapshot.start, range.location) == ns.substring(to: localRange.location) {
+            client.insertText("", replacementRange: NSRange(location: range.location, length: range.length))
+            let s2 = client.selectedRange()
+            if s2.location == expectedCaret, read(snapshot.start, snapshot.start + expected.length) == expected as String { return .ok }
+            return .damaged
+        }
+        // Replaced correctly?
+        if sel.location == expectedCaret, sel.length == 0, suffixIntact(afterCaret: expectedCaret) {
+            let newEnd = snapshot.start + expected.length
+            if let got = read(snapshot.start, newEnd) {
+                return got == expected as String ? .ok : .damaged
+            }
+            // The app does not let us read its text back: accept only if the length matches.
+            let expectedLen = snapshot.start + expected.length + max(0, docTailAfterSnapshot)
+            _ = expectedLen
+            return .unknown
+        }
+        return .damaged
+    }
+
+    /// Best-effort restore after a damaged replacement. Only when the app reports the caret right after the
+    /// inserted text: if the word start still holds the original word, the app appended instead of replacing and
+    /// ignored our removal, so delete the inserted text; if it holds the replacement, put the original word back.
+    static func restoreSnapshot(client: IMKTextInput, snapshot: CaretSnapshot, range: NSRange, inserted: String, separatorLength: Int) {
+        let insertedLen = (inserted as NSString).length
+        let sel = client.selectedRange()
+        guard sel.length == 0 else { return }
+        if sel.location == snapshot.caret + insertedLen,
+           client.attributedSubstring(from: range)?.string != nil,
+           client.attributedSubstring(from: NSRange(location: snapshot.caret, length: insertedLen))?.string == inserted,
+           range.location + range.length == snapshot.caret {
+            // appended duplicate: remove the inserted text after the original word
+            let original = (snapshot.text as NSString).substring(with: NSRange(location: range.location - snapshot.start, length: range.length))
+            if client.attributedSubstring(from: range)?.string == original {
+                client.insertText("", replacementRange: NSRange(location: snapshot.caret, length: insertedLen))
+                return
+            }
+        }
+        let replLen = insertedLen - separatorLength
+        guard replLen > 0 else { return }
+        let span = NSRange(location: range.location, length: replLen)
+        let original = (snapshot.text as NSString).substring(with: NSRange(location: range.location - snapshot.start, length: range.length))
+        let replacement = (inserted as NSString).substring(to: replLen)
+        guard sel.location == span.location + insertedLen || sel.location == span.location + replLen,
+              client.attributedSubstring(from: span)?.string == replacement else { return }
+        client.insertText(original, replacementRange: span)
     }
 
     private func undoAutocorrect(_ undo: (original: String, corrected: String, separator: String), client: IMKTextInput) -> Bool {
         let tail = undo.corrected + undo.separator
         let len = tail.utf16.count
         let sel = client.selectedRange()
-        guard let bundleID = client.bundleIdentifier(), Self.autocorrectApps.contains(bundleID),
+        guard let bundleID = client.bundleIdentifier(), Self.autocorrectAllowed(bundleID: bundleID),
               sel.location != NSNotFound, sel.length == 0, sel.location >= len, len <= 48,
               client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string == tail else { return false }
         client.insertText(undo.original, replacementRange: NSRange(location: sel.location - len, length: len))

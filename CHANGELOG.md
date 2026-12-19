@@ -3,6 +3,11 @@
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
 
+## 1.28
+- Mac autocorrect and brand fixes (e.g. "iphone" -> "iPhone") now run in browsers, chat apps, Grok Bot Desktop, Office and other apps instead of only TextEdit, Notes, Mail, Messages, Pages and Stickies. Still skipped: terminals, code editors / IDEs (VS Code, Cursor, Xcode, JetBrains, Sublime, Zed, Android Studio), password managers, search launchers, secure fields, and URL / path / email / code-like tokens.
+- Mac safety check for non-Cocoa apps: before replacing, the exact word before the caret is verified (unchanged); after replacing, the app's text is read back. If the app appended the fix instead of replacing, the original word is removed; if the app changed anything else, the fix is reverted where possible and autocorrect is disabled for that app for the rest of the session.
+- The unfinished v1.28 routine pass (grammar guards 18-22, birthday replies, reply word-boundary fix) was not installed or fully verified, so it is set aside (git stash) and not part of this release.
+
 ## 1.27
 - On-device LLM (FoundationModels) phrase continuations: rejected cut-off phrases ending on dangling articles, prepositions, conjunctions, or possessives ("meet someone at the", "your patience with"), tightened the prompt against dangling endings, and normalized brand casing in cleaned LLM output ("youtube screen" -> "YouTube screen").
 - Phrase grammar guard (Swift + Android): blocked ungrammatical bare preposition + subject pronoun + finite verb continuations ("Thanks for you want", "from you are") while preserving valid continuations ("waiting for you to call").
