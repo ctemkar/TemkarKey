@@ -1,5 +1,10 @@
 # TemkarKey changelog
 
+## v1.36 (202612201401)
+- iPhone (LINE): keep what was just typed when the host briefly reports an empty context, so the word row no longer falls back to empty-field starters (I / Hi / The).
+- iPhone: with an empty field and no freshly pasted context, drop unrelated old phrases (history, replies, model); only the version pill stays.
+- Dictation capitalization not included (still open).
+
 ## v1.35 (202612191859)
 - Grammar guards 32-37 (Swift + Android parity): block subordinator + wh-question ("Let me know if what time is good?"), preposition + predicate-only adjective/past verb ("Thanks for glad you're here", "Thanks for held tight"), modal/do + subject + past/-ing ("Can you sent/sending"), "let me/let's" + past/-ing/adjective ("Let me checked/cheap"), "make sure" + bare imperative verb ("make sure check"), ditransitive transfer verb + object + intransitive -ing ("send you waiting"), and mental verb + "miss" ("I don't think miss the old settings").
 - Added 18 Swift phrase-row tests covering guards 32-37 and mental verb "miss".

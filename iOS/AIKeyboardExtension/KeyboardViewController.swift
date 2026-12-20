@@ -398,7 +398,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     override func textDidChange(_ textInput: UITextInput?) {
         refreshSecureLLMFlag()
         super.textDidChange(textInput)
-        if (textDocumentProxy.documentContextBeforeInput ?? "").isEmpty { shadowBefore = nil }
+        if (textDocumentProxy.documentContextBeforeInput ?? "").isEmpty {
+            // v1.36: some hosts (LINE) call textDidChange before documentContextBeforeInput shows what we just
+            // inserted. Dropping a fresh shadow here made the field look empty (starters I / Hi / The and
+            // empty-field phrases) while "Oh" was in the box. Keep a fresh shadow; ctxBefore still ignores a
+            // shadow older than 0.15 s or one ending in the Return newline.
+            if let sh = shadowBefore, sh.text.hasSuffix("\n") || (Date().timeIntervalSince(sh.at) >= 0.15 && !proxyStillHasOurText(sh)) { shadowBefore = nil }
+        }
         let currentBefore = ctxBefore()
         if currentBefore.isEmpty, learningOK, Self.isCleanSentence(lastSentenceContext) {
             sharedStore.recordSentence(lastSentenceContext)
@@ -1490,6 +1496,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
         let beforeText = (ctxBefore()).trimmingCharacters(in: .whitespacesAndNewlines)
+        // v1.36: empty field with no copied message (paste-context, fresh for 5 min): no phrases at all, from any
+        // path (history, replies, on-device model, late remote model). Only the version pill stays.
+        if beforeText.isEmpty, (textDocumentProxy.documentContextAfterInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !Self.hasFreshPastedContext() {
+            phrases = phrases.filter { $0.hasPrefix("\u{24D8}") }
+        }
         if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
             if phrases.count >= 3 { phrases = Array(phrases.prefix(2)) }  // keep a slot for the version pill
             phrases.append("ⓘ TemkarKey v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
@@ -2008,8 +2020,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 pendingSendText = nil
                 shadowBefore = nil
             } else if proxy == sent {
-                // The host has not cleared the sent message yet: treat the field as empty.
-                return ""
+                // v1.36: the same short text typed again after Send ("Oh") equals the sent text. If we typed it
+                // after the Send (shadow written after the Send, equal to the proxy), it is new typing.
+                if let sh = shadowBefore, sh.at > ps.at, sh.text == proxy, !sh.text.hasSuffix("\n") {
+                    pendingSendText = nil
+                } else {
+                    // The host has not cleared the sent message yet: treat the field as empty.
+                    return ""
+                }
             } else if proxy.hasPrefix(sent), proxy.count > sent.count {
                 let rest = String(proxy.dropFirst(sent.count))
                 if rest.hasPrefix("\n") {
@@ -2024,6 +2042,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if let sh = shadowBefore {
             let age = Date().timeIntervalSince(sh.at)
             if proxy.isEmpty {
+                // v1.36: the host reports an empty context but still says the field has text, and nothing follows
+                // the cursor: the field was not cleared, so keep what we typed.
+                if proxyStillHasOurText(sh) { return sh.text }
                 // v1.32: a shadow that ends with the newline Return inserted is never host lag for new typing;
                 // an empty proxy then means the field was cleared (Send).
                 if sh.text.hasSuffix("\n") { return proxy }
@@ -2037,8 +2058,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         return proxy
     }
+    /// v1.36: empty documentContextBeforeInput while the field still has text and the cursor is at its end.
+    private func proxyStillHasOurText(_ sh: (text: String, at: Date)) -> Bool {
+        !sh.text.isEmpty && !sh.text.hasSuffix("\n") && textDocumentProxy.hasText
+            && (textDocumentProxy.documentContextAfterInput ?? "").isEmpty
+    }
+
     private func proxyInsert(_ text: String) {
         let base = ctxBefore()
+        pendingSendText = nil   // v1.36: our own edit after Send is new typing (e.g. "Oh" typed again)
         textDocumentProxy.insertText(text)
         shadowBefore = (String((base + text).suffix(600)), Date())
     }
@@ -2112,6 +2140,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if let own = sharedStore.casedDisplay(bare.lowercased()), own.dropFirst().contains(where: { $0.isUppercase }), own.first?.isLowercase == true { return text }
         if bare.dropFirst().contains(where: { $0.isUppercase }) { return text }
         return first.uppercased() + text.dropFirst()
+    }
+
+    private static func hasFreshPastedContext() -> Bool {
+        let url = localContextURL()
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let mod = attrs[.modificationDate] as? Date, Date().timeIntervalSince(mod) < 300 else { return false }
+        return !(((try? String(contentsOf: url, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private func readContext() -> (previousSentences: String, currentSentence: String) {
