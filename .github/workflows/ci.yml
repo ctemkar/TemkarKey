@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-core:
+    name: macOS core logic
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell script syntax
+        run: bash -n build.sh install.sh Tests/run_tests.sh Tests/run_ci_macos.sh
+      - name: Core logic + autocorrect mock
+        run: bash ./Tests/run_ci_macos.sh
+
+  windows-core:
+    name: Windows core harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build core library
+        run: dotnet build Windows/AIKeyboard.Core/AIKeyboard.Core.csproj -c Release
+      - name: Run core harness
+        run: dotnet run --project Tests/WindowsHarness -c Release
+
+  android:
+    name: Android unit tests + debug build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK platform 37
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
+      - name: Unit tests + assembleDebug
+        working-directory: Android
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
