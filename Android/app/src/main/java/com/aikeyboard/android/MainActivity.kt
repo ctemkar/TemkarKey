@@ -6,7 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
+import android.text.InputType; import android.widget.Button; import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(notifInfo)
         root.addView(notifSwitch)
-        root.addView(notifBtn)
+        root.addView(notifBtn); root.addView(TextView(this).apply { text = "Cloud AI replies"; textSize = 18f; setPadding(0, 32, 0, 8) }); root.addView(TextView(this).apply { text = "Opt-in, off by default. When enabled, recent conversation context and your draft are sent to the endpoint you configure. Never used in password fields." }); val cloudCheck = CheckBox(this).apply { text = "Enable cloud AI replies"; isChecked = prefs.getBoolean(CloudReply.PREF_ENABLED, false) }; root.addView(cloudCheck); val cloudEndpoint = EditText(this).apply { hint = "Endpoint"; setText(prefs.getString(CloudReply.PREF_ENDPOINT, CloudReply.DEFAULT_ENDPOINT)) }; root.addView(cloudEndpoint); val cloudModel = EditText(this).apply { hint = "Model"; setText(prefs.getString(CloudReply.PREF_MODEL, CloudReply.DEFAULT_MODEL)) }; root.addView(cloudModel); val cloudKey = EditText(this).apply { hint = "API key"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setText(prefs.getString(CloudReply.PREF_API_KEY, "")) }; root.addView(cloudKey); val cloudSaved = TextView(this); val cloudSave = Button(this).apply { text = "Save cloud settings"; setOnClickListener { prefs.edit().putBoolean(CloudReply.PREF_ENABLED, cloudCheck.isChecked).putString(CloudReply.PREF_ENDPOINT, cloudEndpoint.text.toString().trim()).putString(CloudReply.PREF_MODEL, cloudModel.text.toString().trim()).putString(CloudReply.PREF_API_KEY, cloudKey.text.toString().trim()).apply(); cloudSaved.text = "Saved" } }; root.addView(cloudSave); root.addView(cloudSaved)
 
         // Keyboard size selector
         val sizeHeader = TextView(this).apply {

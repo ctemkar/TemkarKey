@@ -47,7 +47,7 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private lateinit var store: PersonalHistoryStore
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper()); private val cloudReplyClient = CloudReplyClient()
     private var debounceRunnable: Runnable? = null
     private var backspaceRepeatRunnable: Runnable? = null
     private var isBackspaceHeld = false

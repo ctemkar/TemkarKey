@@ -7,7 +7,7 @@ Commercial-grade, privacy-first local AI typing assistant for Windows 10 and Win
 - **`AIKeyboard.Core`** (`.NET 8` class library)
   - `PersonalHistoryStore.cs`: Local SQLite (`%LocalAppData%\AIKeyboard\history.db`, WAL mode) with word frequency, bigram transitions, user sentence memory, conversation-context word/phrase matching, fuzzy matching, and embedded `uncensored_words.zlib` dictionary fallback.
   - `PredictorEngine.cs`: Debounced async ranking pipeline combining context words, SQLite + common English words, uncensored prefix matches, fuzzy fallbacks, and sentence completions.
-- **`AIKeyboard.App`** (`.NET 8` WPF + Tray background app)
+- **`AIKeyboard.App`** (`.NET 8` WPF + Tray background app) — planned shell, **not in this repo yet**:
   - `KeyboardHook.cs`: Global `WH_KEYBOARD_LL` keyboard hook + `ToUnicodeEx` + `SendInput` Unicode injection (works across Win32, WPF, UWP, browsers, Electron, and terminal apps without TSF COM DLL registration).
   - `WindowContextReader.cs`: Windows UI Automation (`AutomationElement`) visible text reader + `GetGUIThreadInfo` caret/focus screen coordinates.
   - `CandidatePopup.xaml(.cs)`: Borderless, `WS_EX_NOACTIVATE`, Per-Monitor V2 DPI-aware floating candidate popup (`1..6`, click or `Up`/`Down` + `Tab`/`Enter` or `Alt+1..6`).
@@ -19,7 +19,14 @@ Prerequisites:
 - Windows 10/11
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
 
-Build & publish a self-contained executable:
+What builds today is the core library and its test harness:
+
+```powershell
+dotnet build Windows/AIKeyboard.Core/AIKeyboard.Core.csproj
+dotnet run --project Tests/WindowsHarness
+```
+
+Planned, once `AIKeyboard.App` lands in this repo — build & publish a self-contained executable:
 
 ```powershell
 cd Windows
@@ -29,6 +36,10 @@ cd Windows
 ```
 
 Output will be in `Windows\dist\win-x64\AIKeyboard.exe`.
+
+## Status
+
+The core engine and `Tests/WindowsHarness` are the deliverable in this repo today. The WPF app shell described above is planned and not yet in the repo, so the publish flow does not run yet.
 
 ## Commercial Packaging & Signing Notes
 

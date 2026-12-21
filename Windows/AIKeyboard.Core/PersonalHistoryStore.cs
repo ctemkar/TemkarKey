@@ -314,11 +314,11 @@ public sealed partial class PersonalHistoryStore : IDisposable
     /// sentence evidence (no "vietnam" after "I live in "); while typing, junk fragments are dropped.</summary>
     public List<string> PrefixMatches(string prefix, string? previousWord, int limit = 6, bool includeUncensoredFallback = true, string? contextBefore = null)
     {
-        var own = UserWordPicks(prefix, previousWord, limit);
+        var own = UserWordPicks(prefix, previousWord, limit); if (prefix.Length == 0 && contextBefore != null) own = own.Where(w => PersonalNextWordAllowed(w, contextBefore)).ToList();
         var baseList = PrefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore);
         if (own.Count == 0) return baseList;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        return own.Concat(baseList).Where(w => seen.Add(w)).Take(limit).ToList();
+        return (prefix.Length == 0 ? baseList.Concat(own) : own.Concat(baseList)).Where(w => seen.Add(w)).Take(limit).ToList();
     }
 
     private List<string> PrefixMatchesBase(string prefix, string? previousWord, int limit, bool includeUncensoredFallback, string? contextBefore)

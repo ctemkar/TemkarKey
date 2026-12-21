@@ -886,7 +886,7 @@ class PersonalHistoryStore private constructor(context: Context) :
      * next word when the user has written them after the same two preceding words.
      */
     fun prefixMatches(prefix: String, previousWord: String?, limit: Int = 4, includeUncensoredFallback: Boolean = true, contextBefore: String? = null): List<String> {
-        val own = userWordPicks(prefix, previousWord, limit)
+        var own = userWordPicks(prefix, previousWord, limit); if (prefix.isEmpty() && contextBefore != null) { val tokens = contextTokens(contextBefore); own = own.filter { personalNextWordAllowed(it.lowercase(), maxOf(1, userWordCount(it)), tokens) { savedSentenceTokens() } } }
         val base = prefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore)
         if (own.isEmpty()) return base
         val seen = HashSet<String>()

@@ -1,0 +1,102 @@
+# TemkarKey
+
+A cross-platform predictive keyboard: next-word and phrase prediction from
+your own typing history, typo correction, grammar guards, and reply-phrase
+suggestions from context. Learning happens on-device in a personal history
+store; generated/accepted suggestions are never learned as if you typed them.
+
+Current version is in [`VERSION`](VERSION); history is in
+[`CHANGELOG.md`](CHANGELOG.md).
+
+## Platforms
+
+| Platform | Location | Status |
+| --- | --- | --- |
+| macOS input method (Swift / InputMethodKit) | `Sources/` | Working; `./build.sh` then `./install.sh` |
+| iOS keyboard + share extension (Swift) | `iOS/` | Working on device; see the Deps note below |
+| Android IME (Kotlin) | `Android/` | Working; Gradle wrapper build |
+| Windows core library (C# / .NET 8) | `Windows/` | Core engine only — no app shell in this repo yet |
+
+The predictor, typo corrector, and personal-history rules are implemented
+per platform (Swift, Kotlin, C#) and kept in parity by shared test
+expectations. When you change a rule on one platform, check the others.
+
+## Build and run
+
+### macOS
+
+```sh
+./build.sh     # compiles Sources/*.swift into AIKeyboard.app (ad-hoc signed)
+./install.sh   # installs into ~/Library/Input Methods and registers it
+```
+
+Then enable TemkarKey in System Settings -> Keyboard -> Input Sources and
+grant Accessibility permission when asked. Note: `install.sh` force-kills
+the running keyboard, strips quarantine, and edits the HIToolbox
+preferences directly — re-check it after macOS updates.
+
+### Android
+
+```sh
+cd Android
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+`compileSdk`/`targetSdk` 37, `minSdk` 26, JDK 17. The visible version is
+read from `../VERSION`.
+
+### iOS
+
+The Xcode project is generated with XcodeGen (`iOS/project.yml`,
+deployment target 17.0, Swift 6). A fresh clone does **not** build iOS
+as-is: `iOS/Deps/` (llama.xcframework and the SmolLM2 GGUF model for the
+optional on-device LLM) is gitignored and must be supplied locally first.
+Documenting/fetching those dependencies reproducibly is still TODO.
+
+### Windows
+
+```sh
+dotnet build Windows/AIKeyboard.Core/AIKeyboard.Core.csproj
+dotnet run --project Tests/WindowsHarness
+```
+
+Core library and test harness only; see `Windows/README.md`.
+
+## Tests
+
+```sh
+./Tests/run_tests.sh   # full local suite; run after every change
+```
+
+Sections: core logic, installed-bundle integrity, iOS build, Android
+build+unit tests, Android e2e (device only), Mac autocorrect mock, Windows
+core harness. Section 2 requires the keyboard to be installed locally with
+a version matching `VERSION`, so the full script is a local-machine suite,
+not a CI suite. CI (`.github/workflows/ci.yml`) runs the parts that work on
+clean runners: macOS core logic + autocorrect mock
+(`Tests/run_ci_macos.sh`), the Windows core harness, and Android unit
+tests + debug build.
+
+## Privacy
+
+A keyboard sees everything typed, so the defaults matter:
+
+- Personal history is stored on-device and is what powers prediction.
+  Never commit a history database or export to this repo.
+- Android backup is disabled (`android:allowBackup="false"`) so the
+  learned-history database is not copied into cloud/device backups.
+- Cloud reply suggestions are opt-in and off by default on Mac (TEMKARKEY_LLM_* environment or UserDefaults) and Android (in-app Settings: endpoint/model/API key). When enabled, recent conversation context and your draft are sent to the configured OpenAI-compatible endpoint; never in password/secure fields. Templates/history remain the offline fallback. The optional remote-LLM path on macOS is opt-in via environment/plist
+  configuration and is disabled in secure fields. Keep it HTTPS-only and
+  never hardcode an API key.
+- iOS requests open access and can read the clipboard for reply phrases;
+  clipboard content must never be persisted into personal history.
+- Android declares INTERNET, RECORD_AUDIO (dictation), READ_CONTACTS,
+  POST_NOTIFICATIONS, and a notification-listener service (reply context).
+  Each permission should stay justified by a feature the user enabled.
+
+## Repo notes
+
+- No license file yet — add one before sharing or open-sourcing, and scrub
+  personal identifiers (device IDs, team ID, test-result details) first.
+- Test-result documents (`TEMKARKEY_TEST_RESULTS_R*.md`) are snapshots and
+  go stale quickly; the changelog is the living record.

@@ -1,0 +1,30 @@
+#!/bin/bash
+# CI-safe subset of Tests/run_tests.sh: sections 1 (core logic) and 6
+# (Mac autocorrect mock) only. The full suite also checks the installed
+# bundle, iOS, Android, and Windows, which need a local machine/device.
+# Keep the swiftc invocations in sync with run_tests.sh sections 1 and 6.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+echo "=== Core logic (PredictorEngine + PersonalHistoryStore + phrase row) ==="
+swiftc -O -target arm64-apple-macosx14.0 \
+  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
+  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/phrase_row.swift \
+  -o "$TMP/phrase_row"
+cp Sources/Resources/en_words_freq.txt "$TMP/"
+cp Sources/Resources/uncensored_words.zlib "$TMP/" 2>/dev/null || true
+(cd "$TMP" && ./phrase_row) | tail -5
+echo "core logic OK"
+
+echo "=== Mac autocorrect mock ==="
+swiftc -O -target arm64-apple-macosx14.0 \
+  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
+  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/AIKeyboardController.swift Sources/CandidatePanel.swift Sources/CaretGeometry.swift Tests/MacAutocorrectMock.swift \
+  -o "$TMP/mock"
+cp Sources/Resources/en_words_freq.txt "$TMP/" 2>/dev/null || true
+(cd "$TMP" && ./mock) | tail -5
+echo "autocorrect mock OK"
+
+echo "CI MACOS SECTIONS DONE"

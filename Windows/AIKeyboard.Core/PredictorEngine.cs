@@ -101,9 +101,9 @@ public sealed class PredictorEngine
                 }
                 // Full-sentence recall first, verbatim.
                 var recalled = _store.RecalledSentence(sentence);
-                var phraseList = sentenceMatches.Take(2).Concat(ext).Take(3).ToList();
+                var phraseList = sentenceMatches.Take(2).Concat(ext).Take(3).ToList(); if (prefix.Length > 0) phraseList = phraseList.Where(p => !p.Contains(' ')).ToList();
                 var combined = (recalled != null ? new List<string> { recalled } : new List<string>()).Concat(string.IsNullOrEmpty(prefix)
-                    ? phraseList.Concat(wordPills)
+                    && sentenceMatches.Count > 0 ? phraseList.Concat(wordPills)
                     : wordPills.Concat(phraseList));
 
                 var shown = Deduplicate(combined.Where(c => (recalled != null && c == recalled) || _store.IsShowablePill(c, prefix)).Select(c => recalled != null && c == recalled ? c : OwnCase(c))).Take(6).ToList();
