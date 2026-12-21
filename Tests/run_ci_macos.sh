@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 echo "=== Core logic (PredictorEngine + PersonalHistoryStore + phrase row) ==="
 swiftc -O -target arm64-apple-macosx14.0 \
   Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
-  Sources/CandidateAcceptance.swift Tests/phrase_row.swift \
+  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/phrase_row.swift \
   -o "$TMP/phrase_row"
 cp Sources/Resources/en_words_freq.txt "$TMP/"
 cp Sources/Resources/uncensored_words.zlib "$TMP/" 2>/dev/null || true
@@ -21,7 +21,7 @@ echo "core logic OK"
 echo "=== Mac autocorrect mock ==="
 swiftc -O -target arm64-apple-macosx14.0 \
   Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
-  Sources/CandidateAcceptance.swift Tests/MacAutocorrectMock.swift \
+  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/MacAutocorrectMock.swift \
   -o "$TMP/mock"
 cp Sources/Resources/en_words_freq.txt "$TMP/" 2>/dev/null || true
 (cd "$TMP" && ./mock) | tail -5
