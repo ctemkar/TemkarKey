@@ -20,8 +20,7 @@ struct ContentView: View {
     @State private var promptText = "I am heading to "
     @State private var noCapText = ""
     @State private var suggestions: [String] = []
-    @State private var recentSnippets: [String] = []
-    @State private var cloudEnabled: Bool = false     @State private var cloudProvider: String = "gemini"     @State private var cloudEndpoint: String = ""     @State private var cloudModel: String = ""     @State private var cloudKey: String = "" @State private var cloudStatus: String = ""     @State private var modelStatus: String = "Loading local model…"
+    @State private var recentSnippets: [String] = []; @State private var cloudEnabled: Bool = false; @State private var cloudProvider: String = "gemini"; @State private var cloudEndpoint: String = ""; @State private var cloudModel: String = ""; @State private var cloudKey: String = ""; @State private var cloudStatus: String = ""; @State private var modelStatus: String = "Loading local model…"
 
     var body: some View {
         NavigationStack {
