@@ -16,7 +16,7 @@ import java.io.File
  *  - the vectors file must exist and keep the named cases (removing or
  *    renaming a shared case breaks Android CI too), and
  *  - the sentence-finishing / reply-length cases are mirrored natively
- *    through ReplyComposer.cleanModelReply.
+ *    through ReplyComposer.replyContinuation.
  * When a shared case changes, update this mirror in the same commit.
  */
 class SharedVectorsTest {
@@ -51,20 +51,20 @@ class SharedVectorsTest {
     }
 
     // Mirror of the llm_valid + normalize_casing finishing cases: a finished
-    // 12-word reply and a finished question survive cleaning unchanged
+    // 12-word reply and a finished question continue correctly
     // (capitalization and terminal ./ ? preserved).
     @Test
-    fun finishedReplySurvivesCleaning() {
+    fun finishedReplyContinuationMirror() {
         assertEquals(
-            "Thanks, I will check the report, and send you an update tonight.",
-            ReplyComposer.cleanModelReply(
+            "I will check the report, and send you an update tonight.",
+            ReplyComposer.replyContinuation(
                 "Thanks, I will check the report, and send you an update tonight.",
-                "Can you check the report?"
+                "Thanks, "
             )
         )
         assertEquals(
-            "What time works for you?",
-            ReplyComposer.cleanModelReply("What time works for you?", "Let us meet tomorrow.")
+            "time works for you?",
+            ReplyComposer.replyContinuation("What time works for you?", "What ")
         )
     }
 }
