@@ -15,7 +15,7 @@ concurrency:
 jobs:
   macos-core:
     name: macOS core logic
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Shell script syntax
@@ -48,7 +48,7 @@ jobs:
       - name: Install Android SDK platform 37
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
       - name: Unit tests + assembleDebug
         working-directory: Android
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
