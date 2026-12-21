@@ -17,7 +17,7 @@ class CloudReplyTest {
         assertEquals("Yes, see you tomorrow!", replies[0])
     }
     @Test fun notConfiguredWhenDisabled() {
-        assertTrue(!CloudReply.isConfigured(false, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL))
-        assertTrue(CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL))
+        assertTrue(!CloudReply.isConfigured(false, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, "key")); assertTrue(!CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, ""))
+        assertTrue(CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, "key")); assertEquals("gemini-3.5-flash-lite", CloudReply.DEFAULT_MODEL)
     }
 }

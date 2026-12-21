@@ -3030,7 +3030,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
             // Strip stray leading punctuation
             while let f = line.first, ",:;-–—".contains(f) { line.removeFirst(); line = line.trimmingCharacters(in: .whitespaces) }
-            guard !line.isEmpty, line.count <= 60 else { continue }
+            guard !line.isEmpty, line.count <= 160 else { continue }
             // v1.27: enforce proper brand casing ("youtube screen" -> "YouTube screen", "iphone" -> "iPhone").
             line = line.split(separator: " ", omittingEmptySubsequences: false).map { rawTok -> String in
                 let s = String(rawTok)
@@ -5663,13 +5663,13 @@ final class RemoteLLM: @unchecked Sendable {
     private let log = StoreLogger(subsystem: "com.aikeyboard", category: "llm")
 
     private func setting(_ key: String, env: String) -> String? {
-        if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
+        if let v = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")?.string(forKey: key), !v.isEmpty { return v }; if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
         if let v = ProcessInfo.processInfo.environment[env], !v.isEmpty { return v }
         return nil
     }
     var endpoint: URL? { setting("TemkarKeyLLMEndpoint", env: "TEMKARKEY_LLM_ENDPOINT").flatMap(URL.init(string:)) }
     var isEnabled: Bool {
-        guard endpoint != nil, !Self.inSecureField else { return false }
+        guard let endpoint, !Self.inSecureField else { return false }; let optedIn = (UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")?.bool(forKey: "TemkarKeyLLMEnabled") ?? false) || UserDefaults.standard.bool(forKey: "TemkarKeyLLMEnabled") || ProcessInfo.processInfo.environment["TEMKARKEY_LLM_ENABLED"] == "1"; let host = endpoint.host ?? ""; let isLocal = host == "localhost" || host == "127.0.0.1" || host == "::1"; guard optedIn, isLocal || setting("TemkarKeyLLMKey", env: "TEMKARKEY_LLM_KEY") != nil else { return false }
         lock.lock(); defer { lock.unlock() }
         return Date() > failUntil
     }
@@ -5727,7 +5727,7 @@ var sys = "You write reply suggestions for a messaging keyboard. Given a convers
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let key = setting("TemkarKeyLLMKey", env: "TEMKARKEY_LLM_KEY") { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         let body: [String: Any] = [
-            "model": setting("TemkarKeyLLMModel", env: "TEMKARKEY_LLM_MODEL") ?? "default",
+            "model": setting("TemkarKeyLLMModel", env: "TEMKARKEY_LLM_MODEL") ?? "gemini-3.5-flash-lite",
             "messages": Self.messages(sentence: sentence, incoming: incoming, styleSamples: styleSamples),
             "max_tokens": 120, "temperature": 0.7, "stream": false
         ]

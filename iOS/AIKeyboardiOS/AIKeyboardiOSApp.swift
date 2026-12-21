@@ -20,8 +20,7 @@ struct ContentView: View {
     @State private var promptText = "I am heading to "
     @State private var noCapText = ""
     @State private var suggestions: [String] = []
-    @State private var recentSnippets: [String] = []
-    @State private var modelStatus: String = "Loading local model…"
+    @State private var recentSnippets: [String] = []; @State private var cloudEnabled: Bool = false; @State private var cloudProvider: String = "gemini"; @State private var cloudEndpoint: String = ""; @State private var cloudModel: String = ""; @State private var cloudKey: String = ""; @State private var cloudStatus: String = ""; @State private var modelStatus: String = "Loading local model…"
 
     var body: some View {
         NavigationStack {
@@ -35,7 +34,7 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section("Screen / Reply Context") {
+                Section("Cloud AI replies (free, optional)") { Text("Off by default. On-device replies are the default and nothing leaves your phone. If you turn this on and save, your recent conversation context and draft are sent to the provider you choose below to generate reply suggestions. Free tiers may use submitted content to improve their products. Cloud replies are never used in password fields. Bring your own free API key; no key is built into the app.").font(.footnote); Toggle("Enable cloud AI replies", isOn: $cloudEnabled); Picker("Provider", selection: $cloudProvider) { Text("Gemini free").tag("gemini"); Text("Groq free").tag("groq"); Text("OpenRouter free").tag("openrouter"); Text("Custom").tag("custom") }.onChange(of: cloudProvider) { _, p in applyCloudPreset(p) }; TextField("Endpoint URL", text: $cloudEndpoint).textInputAutocapitalization(.never).autocorrectionDisabled(); TextField("Model (OpenRouter: pick a :free model)", text: $cloudModel).textInputAutocapitalization(.never).autocorrectionDisabled(); SecureField("API key (free key from provider)", text: $cloudKey); Button("Save cloud settings") { saveCloudSettings() }; if !cloudStatus.isEmpty { Text(cloudStatus).font(.footnote) } }; Section("Screen / Reply Context") {
                     TextEditor(text: $contextNotes)
                         .frame(minHeight: 80)
                         .onChange(of: contextNotes) { _, newValue in
@@ -125,7 +124,7 @@ struct ContentView: View {
                 }
             }
             .onAppear {
-                contextNotes = loadContextNotes()
+                contextNotes = loadContextNotes(); loadCloudSettings()
                 recentSnippets = PersonalHistoryStore.shared.recentStyleSnippets(limit: 5)
                 if let modelURL = Bundle.main.url(forResource: "smollm2-135m-q4_k_m", withExtension: "gguf") {
                     PredictorEngine.shared.loadModel(at: modelURL.path) { success in
@@ -144,8 +143,8 @@ struct ContentView: View {
         }
     }
 
-    private func contextFileURL() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    private func applyCloudPreset(_ p: String) { switch p { case "gemini": cloudEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"; cloudModel = "gemini-3.5-flash-lite"; case "groq": cloudEndpoint = "https://api.groq.com/openai/v1/chat/completions"; cloudModel = "openai/gpt-oss-120b"; case "openrouter": cloudEndpoint = "https://openrouter.ai/api/v1/chat/completions"; cloudModel = ""; default: break } }; private func loadCloudSettings() { let d = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS"); cloudEnabled = d?.bool(forKey: "TemkarKeyLLMEnabled") ?? false; cloudEndpoint = d?.string(forKey: "TemkarKeyLLMEndpoint") ?? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"; cloudModel = d?.string(forKey: "TemkarKeyLLMModel") ?? "gemini-3.5-flash-lite"; cloudKey = d?.string(forKey: "TemkarKeyLLMKey") ?? "" }; private func saveCloudSettings() { let d = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS"); d?.set(cloudEnabled, forKey: "TemkarKeyLLMEnabled"); d?.set(cloudEndpoint.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "TemkarKeyLLMEndpoint"); d?.set(cloudModel.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "TemkarKeyLLMModel"); d?.set(cloudKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "TemkarKeyLLMKey"); cloudStatus = cloudEnabled ? "Saved. Cloud replies on for the provider above." : "Saved. Cloud replies off." }; private func contextFileURL() -> URL {
+        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.local.inputmethod.AIKeyboardiOS") { return group.appendingPathComponent("context.txt") }; let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let dir = appSupport.appendingPathComponent("AIKeyboard", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

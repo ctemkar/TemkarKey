@@ -1,5 +1,11 @@
 # TemkarKey changelog
 
+## v1.37 (202612211818) — 2026-12-21
+- iPhone grammar: full-sentence reply suggestions from the shared reply prompt, sentence finishing (capitalization, standalone I, terminal punctuation) for reply candidates, and speaker-labeled conversation context (Them:/Me:, field hint first).
+- iOS app-group fix: application-groups entitlement added; containing app writes context.txt to the shared group container so the keyboard can read it.
+- Cloud AI replies are free and optional (bring your own key): Gemini Flash-Lite / Groq / OpenRouter free presets with explicit opt-in and consent disclosure on iOS, Android, and Mac; on-device remains the default and no key is embedded.
+- Paid defaults removed: Android no longer defaults to OpenAI/gpt-4o-mini, and cloud never auto-enables from a preset endpoint alone.
+
 ## v1.36 (202612201401)
 - iPhone (LINE): keep what was just typed when the host briefly reports an empty context, so the word row no longer falls back to empty-field starters (I / Hi / The).
 - iPhone: with an empty field and no freshly pasted context, drop unrelated old phrases (history, replies, model); only the version pill stays.

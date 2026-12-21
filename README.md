@@ -77,6 +77,18 @@ clean runners: macOS core logic + autocorrect mock
 (`Tests/run_ci_macos.sh`), the Windows core harness, and Android unit
 tests + debug build.
 
+## Cloud AI replies (free, optional, bring your own key)
+
+On-device prediction is the default on every platform; nothing leaves the device unless you explicitly turn cloud replies on. There is no embedded API key and no paid default: cloud is bring-your-own-key (BYOK) with free-tier presets, which keeps the app store-safe. When enabled, your recent conversation context and draft are sent to the provider you choose to generate reply suggestions; free tiers may use submitted content to improve their products. Cloud replies are never used in password fields. A preset endpoint alone never enables sending: you must enable the toggle, paste your own free key, and save.
+
+| Provider | Endpoint | Model | Approx. free limit |
+| --- | --- | --- | --- |
+| Google Gemini (AI Studio) | https://generativelanguage.googleapis.com/v1beta/openai/chat/completions | gemini-3.5-flash-lite | ~500 requests/day |
+| Groq | https://api.groq.com/openai/v1/chat/completions | openai/gpt-oss-120b | ~100 requests/day |
+| OpenRouter | https://openrouter.ai/api/v1/chat/completions | pick a :free model | ~50 requests/day |
+
+On iOS and Android, use the Cloud AI replies (free, optional) settings section (preset picker/buttons fill endpoint and model). On macOS, set TEMKARKEY_LLM_ENABLED=1 together with TEMKARKEY_LLM_ENDPOINT, TEMKARKEY_LLM_MODEL, and TEMKARKEY_LLM_KEY.
+
 ## Privacy
 
 A keyboard sees everything typed, so the defaults matter:
