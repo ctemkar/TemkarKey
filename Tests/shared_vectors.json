@@ -6,7 +6,7 @@
     "relevant_phrases": "Call relevantPhrases with the given inputs. expectContains/expectExcludes: membership. expectEmpty: result must be empty.",
     "llm_valid": "Call llmPhraseIsValid(context, phrase, prefix) and compare with expectValid. Reply mode is context='' and prefix=''.",
     "normalize_casing": "Call normalizeMidSentenceCasing(context, phrase) and compare with expect. Covers sentence-start capitalization, mid-sentence lowercasing, pronoun I preservation, and terminal ./ ? preservation (terminal punctuation is model-supplied; normalization must not strip or alter it).",
-    "tidy_casing": "Call tidyCasing(word) and compare with expect. Covers pronoun I and stray-capital repair."
+    "tidy_casing": "Call tidyCasing(word) and compare with expect. Covers brand-casing preservation and stray-capital repair."
   },
   "cases": [
     {
@@ -14,9 +14,9 @@
       "name": "personal-history leak gate: vietnam must not surface in an unrelated context",
       "recordSentences": ["i live in vietnam", "i live in a house"],
       "recordWords": ["vietnam"],
-      "prefix": "vi",
+      "prefix": "",
       "previousWord": "in",
-      "contextBefore": "live",
+      "contextBefore": "we met in",
       "expectExcludes": ["vietnam"]
     },
     {
@@ -24,23 +24,23 @@
       "name": "five-vs-fine ranking: context 'in' ranks five before fine",
       "recordSentences": ["i'll be there in five", "i'll be there in five", "it will be fine"],
       "recordWords": [],
-      "prefix": "fi",
+      "prefix": "",
       "previousWord": "in",
-      "contextBefore": "there",
+      "contextBefore": "i'll be there in",
       "expectFirst": "five"
     },
     {
       "kind": "relevant_phrases",
       "name": "mid-word phrase filter: only phrases completing the typed letters",
-      "phrases": ["send it now", "see you soon", "good morning"],
-      "sentence": "can you se",
+      "phrases": ["send it", "see you soon", "good morning"],
+      "sentence": "i will se",
       "hasTrailingSpace": false,
       "prefix": "se",
-      "previousWord": "you",
+      "previousWord": "will",
       "topWords": ["send", "see"],
       "hasConversation": true,
-      "expectContains": ["send it now"],
-      "expectExcludes": ["good morning"]
+      "expectContains": ["send it"],
+      "expectExcludes": ["see you soon", "good morning"]
     },
     {
       "kind": "relevant_phrases",
@@ -108,9 +108,9 @@
     },
     {
       "kind": "tidy_casing",
-      "name": "tidy casing: bare i becomes pronoun I",
-      "word": "i",
-      "expect": "I"
+      "name": "tidy casing: brand casing iPhone is preserved",
+      "word": "iPhone",
+      "expect": "iPhone"
     },
     {
       "kind": "tidy_casing",
