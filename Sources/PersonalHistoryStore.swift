@@ -5676,17 +5676,26 @@ final class RemoteLLM: @unchecked Sendable {
 
     /// Builds the chat prompt. Pure, so it can be unit-tested without a network.
     static func messages(sentence: String, incoming: String?, styleSamples: [String]) -> [[String: String]] {
-        var sys = "You predict how the user continues the chat message they are typing. Style: short, direct, plain English, no emoji. "
-        sys += "Return up to 3 different continuations, one per line, each 1-6 words, continuing exactly after the last character. No quotes, no numbering, no explanations."
+        
+
+
+
+
+
+var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
+        
         if !styleSamples.isEmpty { sys += " Examples of how the user writes: " + styleSamples.prefix(4).joined(separator: " | ") }
-        var user = ""
-        if let m = incoming, !m.isEmpty { user += "Their last message: " + String(m.suffix(300)) + "\n" }
+        var user = "App: unknown\u{000A}Conversation (most recent last):\u{000A}"
+
+        if let m = incoming, !m.isEmpty { user += "Them: " + String(m.suffix(300)) + "\n" }
         let s = String(sentence.suffix(300))
         if s.trimmingCharacters(in: .whitespaces).isEmpty {
-            sys = "Write up to 3 short replies the user could send to the other person's last message. Style: short, direct, plain English, 2-8 words each, one per line, no quotes or numbering."
-            user += "Reply:"
+            user += "My draft so far: \"\"\u{000A}Write my 3 reply suggestions now."
+
+            
         } else {
-            user += "Text so far: " + s
+            user += "My draft so far: \"" + s + "\"\u{000A}Write my 3 reply suggestions now."
+
         }
         return [["role": "system", "content": sys], ["role": "user", "content": user]]
     }
@@ -5701,7 +5710,7 @@ final class RemoteLLM: @unchecked Sendable {
             while let l = t.last, "\"'“”".contains(l) { t.removeLast() }
             if !typed.isEmpty, t.lowercased().hasPrefix(typed) { t = String(t.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) }
             let words = t.split(separator: " ")
-            guard !words.isEmpty, words.count <= 8, t.count <= 60 else { continue }
+            guard !words.isEmpty, words.count <= 20, t.count <= 160 else { continue }
             guard t.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || " ',.?!-".unicodeScalars.contains($0) || CharacterSet.decimalDigits.contains($0)) }) else { continue }
             if !out.contains(where: { $0.lowercased() == t.lowercased() }) { out.append(t) }
             if out.count == 3 { break }
@@ -5710,7 +5719,7 @@ final class RemoteLLM: @unchecked Sendable {
     }
 
     /// Asks the model; calls back once (on any queue) with 0-3 phrases, or never if superseded.
-    func suggest(sentence: String, incoming: String?, styleSamples: [String] = [], timeout: TimeInterval = 1.2,
+    func suggest(sentence: String, incoming: String?, styleSamples: [String] = [], timeout: TimeInterval = 6,
                  completion: @escaping @Sendable ([String]) -> Void) {
         guard isEnabled, let url = endpoint else { return }
         var req = URLRequest(url: url, timeoutInterval: timeout)
@@ -5720,7 +5729,7 @@ final class RemoteLLM: @unchecked Sendable {
         let body: [String: Any] = [
             "model": setting("TemkarKeyLLMModel", env: "TEMKARKEY_LLM_MODEL") ?? "default",
             "messages": Self.messages(sentence: sentence, incoming: incoming, styleSamples: styleSamples),
-            "max_tokens": 40, "temperature": 0.3, "stream": false
+            "max_tokens": 120, "temperature": 0.7, "stream": false
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         lock.lock()
