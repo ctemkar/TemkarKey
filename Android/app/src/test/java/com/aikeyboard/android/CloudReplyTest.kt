@@ -1,0 +1,23 @@
+package com.aikeyboard.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CloudReplyTest {
+    @Test fun userPromptLabelsTurnsAndDraft() {
+        val prompt = CloudReply.userPrompt("WhatsApp", listOf(false to "Are we still meeting tomorrow?", true to "Let me check"), "")
+        assertTrue(prompt.contains("Them: Are we still meeting tomorrow?"))
+        assertTrue(prompt.contains("Me: Let me check"))
+        assertTrue(prompt.contains("Write my 3 reply suggestions now."))
+    }
+    @Test fun parseRepliesStripsNumberingAndCapsAtThree() {
+        val replies = CloudReply.parseReplies("1. Yes, see you tomorrow!\n2) Sorry, can we do Friday?\n- What time suits you?\nExtra line")
+        assertEquals(3, replies.size)
+        assertEquals("Yes, see you tomorrow!", replies[0])
+    }
+    @Test fun notConfiguredWhenDisabled() {
+        assertTrue(!CloudReply.isConfigured(false, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL))
+        assertTrue(CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL))
+    }
+}
