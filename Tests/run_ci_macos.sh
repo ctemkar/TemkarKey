@@ -15,7 +15,8 @@ swiftc -O -target arm64-apple-macosx14.0 \
   -o "$TMP/phrase_row"
 cp Sources/Resources/en_words_freq.txt "$TMP/"
 cp Sources/Resources/uncensored_words.zlib "$TMP/" 2>/dev/null || true
-(cd "$TMP" && ./phrase_row) | tail -5
+cp Tests/shared_vectors.json "$TMP/"
+(cd "$TMP" && ./phrase_row)
 echo "core logic OK"
 
 echo "=== Mac autocorrect mock ==="

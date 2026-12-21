@@ -4,7 +4,9 @@ import Foundation
 // that used to lead the row. They are not a canned answer list: the row has to continue
 // the words already typed, and these strings are only here as phrases that must not win.
 
+var failureCount = 0
 func check(_ name: String, _ ok: Bool, _ detail: String) {
+    if !ok { failureCount += 1 }
     print("\(ok ? "PASS" : "FAIL")|\(name)|\(detail)")
 }
 
@@ -48,9 +50,70 @@ func leadsOK(_ phrases: [String], _ words: [String], extra: Set<String> = []) ->
     }
 }
 
+// Shared cross-platform vectors (Tests/shared_vectors.json). Swift asserts every kind;
+// the file must exist and at least one case must assert, or this harness fails.
+func runSharedVectors() {
+    let envPath = ProcessInfo.processInfo.environment["SHARED_VECTORS"]
+    let candidates = [envPath, "Tests/shared_vectors.json", "shared_vectors.json"].compactMap { x in x }
+    var data: Data? = nil
+    for path in candidates { if let d = FileManager.default.contents(atPath: path) { data = d; break } }
+    guard let data = data, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let cases = root["cases"] as? [[String: Any]] else {
+        check("shared-vectors-load", false, "shared_vectors.json missing or unparseable; set SHARED_VECTORS or run from repo root")
+        return
+    }
+    var asserted = 0
+    func s(_ c: [String: Any], _ k: String) -> String { c[k] as? String ?? "" }
+    func arr(_ c: [String: Any], _ k: String) -> [String] { c[k] as? [String] ?? [] }
+    func b(_ c: [String: Any], _ k: String) -> Bool { c[k] as? Bool ?? false }
+    for c in cases {
+        let kind = s(c, "kind")
+        let name = "shared:" + s(c, "name")
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("shared_vectors_" + UUID().uuidString + ".db")
+        let st = PersonalHistoryStore(databaseURL: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        switch kind {
+        case "prefix_matches":
+            for sent in arr(c, "recordSentences") { st.recordSentence(sent) }
+            for w in arr(c, "recordWords") { st.recordWord(w, previousWord: "") }
+            st.flush()
+            let got = st.prefixMatches(prefix: s(c, "prefix"), previousWord: s(c, "previousWord"), limit: 8, includeUncensoredFallback: false, contextBefore: s(c, "contextBefore"))
+            var ok = true
+            if let first = c["expectFirst"] as? String { ok = ok && got.first == first }
+            for w in arr(c, "expectContains") { ok = ok && got.contains(w) }
+            for w in arr(c, "expectExcludes") { ok = ok && !got.contains(w) }
+            check(name, ok, got.joined(separator: ","))
+            asserted += 1
+        case "relevant_phrases":
+            let got = st.relevantPhrases(arr(c, "phrases"), sentence: s(c, "sentence"), hasTrailingSpace: b(c, "hasTrailingSpace"), prefix: s(c, "prefix"), previousWord: s(c, "previousWord"), topWords: arr(c, "topWords"), hasConversation: b(c, "hasConversation"))
+            var ok = true
+            if b(c, "expectEmpty") { ok = ok && got.isEmpty }
+            for w in arr(c, "expectContains") { ok = ok && got.contains(w) }
+            for w in arr(c, "expectExcludes") { ok = ok && !got.contains(w) }
+            check(name, ok, got.joined(separator: " | "))
+            asserted += 1
+        case "llm_valid":
+            let got = st.llmPhraseIsValid(context: s(c, "context"), phrase: s(c, "phrase"), prefix: s(c, "prefix"))
+            check(name, got == b(c, "expectValid"), String(got))
+            asserted += 1
+        case "normalize_casing":
+            let got = st.normalizeMidSentenceCasing(context: s(c, "context"), phrase: s(c, "phrase"))
+            check(name, got == s(c, "expect"), got)
+            asserted += 1
+        case "tidy_casing":
+            let got = st.tidyCasing(s(c, "word"))
+            check(name, got == s(c, "expect"), got)
+            asserted += 1
+        default:
+            check(name, false, "unknown kind " + kind)
+        }
+    }
+    check("shared-vectors-asserted", asserted > 0, String(asserted) + " cases asserted")
+}
 @main
 struct PhraseRowTests {
     static func main() {
+        defer { if failureCount > 0 { print("FAILURES: " + String(failureCount)); exit(1) } }
+        runSharedVectors()
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("phrase_row_\(UUID().uuidString).sqlite")
         let store = PersonalHistoryStore(databaseURL: tmp)
         defer { try? FileManager.default.removeItem(at: tmp) }

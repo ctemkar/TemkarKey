@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.39 (202612212250) — 2026-12-21
+- Shared cross-platform test vectors (Tests/shared_vectors.json) asserted by the Swift, Windows, and Android harnesses: personal-history leak gate, five-vs-fine, mid-word phrase filter, reply-length gate, and sentence finishing; Swift harness failures now exit nonzero. Known Swift/C# drift documented in the vectors file.
+- Store docs: docs/PRIVACY.md draft (needs public URL + contact email) and docs/STORE_CHECKLIST.md (App Store + Play). Cleanup: duplicate Tests/r8/KBTests.swift and stale r8_android.sh.v15 removed; R6/R7 test results moved to docs/archive/.
+
 ## v1.38 (202612212053) — 2026-12-21
 - Reply quality: complete reply sentences up to 20 words now pass the LLM phrase gate in reply mode (continuations stay short); llama reply generation raised from 14 to 40 tokens; Foundation Models few-shot example restored as a multiline prompt; iOS cloud settings picker infers the provider from the saved endpoint.
 - Store readiness: iOS privacy manifests for app, keyboard, and share extensions (no tracking; BYOK cloud user content declared); iOS/fetch_deps.sh documents/fetches Deps; SearchTestActivity exported=true documented as required by the Android e2e adb script; clipboard context verified never to enter personal-history learning.
