@@ -101,7 +101,7 @@ public sealed class PredictorEngine
                 }
                 // Full-sentence recall first, verbatim.
                 var recalled = _store.RecalledSentence(sentence);
-                var phraseList = sentenceMatches.Take(2).Concat(ext).Take(3).ToList();
+                var phraseList = sentenceMatches.Take(2).Concat(ext).Take(3).ToList(); if (prefix.Length > 0) phraseList = phraseList.Where(p => p.Split(' ')[0].StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
                 var combined = (recalled != null ? new List<string> { recalled } : new List<string>()).Concat(string.IsNullOrEmpty(prefix)
                     ? phraseList.Concat(wordPills)
                     : wordPills.Concat(phraseList));
