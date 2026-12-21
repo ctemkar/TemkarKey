@@ -393,7 +393,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// contextBefore: the sentence typed so far. Rare/personal learned words are only offered as the
     /// next word when the user has actually written them after the same two preceding words.
     func prefixMatches(prefix: String, previousWord: String?, limit: Int = 4, includeUncensoredFallback: Bool = true, contextBefore: String? = nil) -> [String] {
-        let own = userWordPicks(prefix: prefix, previousWord: previousWord, limit: limit)
+        var own = userWordPicks(prefix: prefix, previousWord: previousWord, limit: limit); if prefix.isEmpty, let contextBefore { let tokens = Self.tokens(in: contextBefore); var evidence: [String]? = nil; own = own.filter { personalNextWordAllowed($0.lowercased(), count: max(1, userWordCount($0)), contextTokens: tokens, evidence: &evidence) } }
         let base = prefixMatchesBase(prefix: prefix, previousWord: previousWord, limit: limit, includeUncensoredFallback: includeUncensoredFallback, contextBefore: contextBefore)
         guard !own.isEmpty else { return base }
         var seen = Set<String>()
