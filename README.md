@@ -85,7 +85,7 @@ A keyboard sees everything typed, so the defaults matter:
   Never commit a history database or export to this repo.
 - Android backup is disabled (`android:allowBackup="false"`) so the
   learned-history database is not copied into cloud/device backups.
-- The optional remote-LLM path on macOS is opt-in via environment/plist
+- Cloud reply suggestions are opt-in and off by default on Mac (TEMKARKEY_LLM_* environment or UserDefaults) and Android (in-app Settings: endpoint/model/API key). When enabled, recent conversation context and your draft are sent to the configured OpenAI-compatible endpoint; never in password/secure fields. Templates/history remain the offline fallback. The optional remote-LLM path on macOS is opt-in via environment/plist
   configuration and is disabled in secure fields. Keep it HTTPS-only and
   never hardcode an API key.
 - iOS requests open access and can read the clipboard for reply phrases;
