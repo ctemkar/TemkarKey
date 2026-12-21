@@ -1,6 +1,6 @@
 # TemkarKey changelog
 
-## v1.39 (202612212201) — 2026-12-21
+## v1.39 (202612212250) — 2026-12-21
 - Shared cross-platform test vectors (Tests/shared_vectors.json) asserted by the Swift, Windows, and Android harnesses: personal-history leak gate, five-vs-fine, mid-word phrase filter, reply-length gate, and sentence finishing; Swift harness failures now exit nonzero. Known Swift/C# drift documented in the vectors file.
 - Store docs: docs/PRIVACY.md draft (needs public URL + contact email) and docs/STORE_CHECKLIST.md (App Store + Play). Cleanup: duplicate Tests/r8/KBTests.swift and stale r8_android.sh.v15 removed; R6/R7 test results moved to docs/archive/.
 
