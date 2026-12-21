@@ -29,6 +29,7 @@
             </intent-filter>
         </activity>
 
+        <!-- exported=true is required: Tests/r8/android_search.sh launches this activity via adb shell am start (shell uid). -->
         <activity
             android:name=".SearchTestActivity"
             android:exported="true"

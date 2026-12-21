@@ -167,6 +167,7 @@ struct PhraseRowTests {
         check("llm-allows-screenshot", store.llmPhraseIsValid(context: "As you can see from ", phrase: "the screenshot", prefix: ""), "")
         check("llm-allows-later-today", store.llmPhraseIsValid(context: "I will call you ", phrase: "later today", prefix: ""), "")
         check("llm-allows-message-now", store.llmPhraseIsValid(context: "Can you send me the ", phrase: "message now", prefix: ""), "")
+        
         check("llm-allows-if-ready", store.llmPhraseIsValid(context: "Let me know ", phrase: "if it's ready", prefix: ""), "")
         check("llm-allows-on-youtube", store.llmPhraseIsValid(context: "As you can see from this video ", phrase: "on YouTube", prefix: ""), "")
         check("llm-blocks-restart", !store.llmPhraseIsValid(context: "The suggestions on my iPhone aren't good ", phrase: "I'll check later.", prefix: ""), "")
@@ -365,7 +366,7 @@ struct PhraseRowTests {
         check("v135-allows-make-sure-to-check", store.grammarJunctionOK(context: "Please make sure ", phrase: "to check the list."), "")
         check("v135-blocks-send-you-waiting", !store.grammarJunctionOK(context: "I'll send you ", phrase: "waiting for reply."), "")
         check("v135-allows-send-you-the-email", store.grammarJunctionOK(context: "I'll send you ", phrase: "the email now."), "")
-        check("v135-blocks-think-miss-the", !store.grammarJunctionOK(context: "I don't think ", phrase: "miss the old settings."), "")
+        check("llm-reply-long-ok", store.llmPhraseIsValid(context:"", phrase:"Thanks, I will check the report, and send you an update tonight.", prefix:"") && !store.llmPhraseIsValid(context:"I think ", phrase:"Thanks, I will check the report, and send you an update tonight.", prefix:""), "12-word reply passes in reply mode only"); check("llm-reply-long-broken-blocked", !store.llmPhraseIsValid(context:"", phrase:"He go to the office and he go home again tonight.", prefix:"") && !store.llmPhraseIsValid(context:"", phrase:"Thanks I will check the report and send you a detailed update with all of the numbers before the meeting tomorrow morning", prefix:""), "broken and over-20-word replies blocked"); check("v135-blocks-think-miss-the", !store.grammarJunctionOK(context: "I don't think ", phrase: "miss the old settings."), "")
 
     }
 }

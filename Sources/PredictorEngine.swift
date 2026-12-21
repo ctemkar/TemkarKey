@@ -765,7 +765,7 @@ final class PredictorEngine: @unchecked Sendable {
             llama_sampler_chain_add(sampler, llama_sampler_init_dist(cfg.seed + UInt32(passIdx)))
 
             var output = ""
-            let maxTokens = 14
+            let maxTokens = cleanSentence.isEmpty ? 40 : 14 // replies need room for a complete sentence; continuations stay short
 
             for step in 0..<maxTokens {
                 if appIsBackgrounded() || isCancelled() { break }

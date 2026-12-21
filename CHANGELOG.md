@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.38 (202612212053) — 2026-12-21
+- Reply quality: complete reply sentences up to 20 words now pass the LLM phrase gate in reply mode (continuations stay short); llama reply generation raised from 14 to 40 tokens; Foundation Models few-shot example restored as a multiline prompt; iOS cloud settings picker infers the provider from the saved endpoint.
+- Store readiness: iOS privacy manifests for app, keyboard, and share extensions (no tracking; BYOK cloud user content declared); iOS/fetch_deps.sh documents/fetches Deps; SearchTestActivity exported=true documented as required by the Android e2e adb script; clipboard context verified never to enter personal-history learning.
+
 ## v1.37 (202612211818) — 2026-12-21
 - iPhone grammar: full-sentence reply suggestions from the shared reply prompt, sentence finishing (capitalization, standalone I, terminal punctuation) for reply candidates, and speaker-labeled conversation context (Them:/Me:, field hint first).
 - iOS app-group fix: application-groups entitlement added; containing app writes context.txt to the shared group container so the keyboard can read it.

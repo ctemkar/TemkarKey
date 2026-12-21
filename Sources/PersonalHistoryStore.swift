@@ -3159,10 +3159,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if p[i] == p[i - 1] { return false }
         }
         if p.count >= 3 && Set(p).count == 1 { return false }
-        if phrase.filter({ $0 == "," }).count >= 2 { return false }
-        var seenContent = Set<String>()
+        if phrase.filter({ $0 == "," }).count >= (p.count > 6 ? 4 : 2) { return false }
+        var seenContent = Set<String>(); var repeatedContent = 0
         for w in p where !Self.phraseFunctionWords.contains(w) && w.count >= 3 {
-            if !seenContent.insert(w).inserted { return false }
+            if !seenContent.insert(w).inserted { repeatedContent += 1; if repeatedContent > (p.count > 6 ? 1 : 0) { return false } }
         }
 
         let c = Self.phraseContextWords(context)
@@ -3631,7 +3631,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// grammatical junction errors, and unrelated clause idioms.
     func llmPhraseIsValid(context: String, phrase: String, prefix: String) -> Bool {
         let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 60 else { return false }
+        let isReply = context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty; guard !trimmed.isEmpty, trimmed.count <= (isReply ? 160 : 60) else { return false }
         let low = trimmed.lowercased()
         if Self.llmEchoOrRefusalFragments.contains(where: { low.contains($0) }) { return false }
         let hasNonTimeColon: Bool = {
@@ -3645,7 +3645,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }()
         if hasNonTimeColon || (trimmed.filter({ $0 == "\"" }).count % 2 == 1) { return false }
         let rawTokens = trimmed.split(separator: " ").map(String.init)
-        guard rawTokens.count >= 2 && rawTokens.count <= 6 else { return false }
+        guard rawTokens.count >= 2 && rawTokens.count <= (isReply ? 20 : 6) else { return false }
         for tok in rawTokens {
             guard llmWordOK(tok) else { return false }
         }
