@@ -903,7 +903,7 @@ private static func foundationContinuations(sentence: String, incoming: String?,
     let instructions: String
     let prompt: String
     if clean.isEmpty {
-        instructions = "You write chat replies the user might send. " + style + " Output ONLY 3 reply lines, no numbering or quotes."
+        instructions = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
         prompt = "Their last message: \(incoming ?? "")\nWrite 3 different short replies he could send:"
     } else if isConfirm {
         instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (2-6), one option per line, do not repeat what he already typed."
@@ -929,7 +929,7 @@ private static func foundationContinuations(sentence: String, incoming: String?,
     }
     do {
         let session = LanguageModelSession(instructions: instructions)
-        let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.25, maximumResponseTokens: 48))
+        let response = try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.6, maximumResponseTokens: 120))
         var lines = PersonalHistoryStore.cleanLLMLines(response.content, sentence: sentence, prefix: prefix)
         if clean.isEmpty, let msg = incoming, !msg.isEmpty {
             let cleaned = lines.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
