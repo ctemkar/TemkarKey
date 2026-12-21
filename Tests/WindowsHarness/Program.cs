@@ -1,4 +1,5 @@
 using AIKeyboard.Core;
+using System.Text.Json;
 int pass = 0, fail = 0;
 void Check(string name, bool ok, string detail) { Console.WriteLine($"{(ok ? "PASS" : "FAIL")}|{name}|{detail}"); if (ok) pass++; else fail++; }
 var db = Path.Combine(Path.GetTempPath(), $"wk_{Guid.NewGuid():N}", "history.sqlite");
@@ -59,5 +60,56 @@ Check("No phrases while a word is half typed (Can you se)", !midWord.Any(s => s.
 store.RecordSentence("The pills still don't show up on the ios for the phrases and I need this fixed today please");
 var thR = engine.Predict("th", "", "th", null);
 Check("Long history sentence never shown as a suggestion (th)", !thR.Any(s => s.Split(' ').Length > 6), string.Join(",", thR));
+// Shared cross-platform vectors (Tests/shared_vectors.json). C# asserts prefix_matches and
+// relevant_phrases; llm_valid/normalize_casing/tidy_casing are Swift-only and reported skipped.
+{
+    string? FindVectors() {
+        var env = Environment.GetEnvironmentVariable("SHARED_VECTORS");
+        if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
+        var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+        while (dir != null) {
+            var p = Path.Combine(dir.FullName, "Tests", "shared_vectors.json");
+            if (File.Exists(p)) return p;
+            var p2 = Path.Combine(dir.FullName, "shared_vectors.json");
+            if (File.Exists(p2)) return p2;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+    var vectorsPath = FindVectors();
+    if (vectorsPath == null) {
+        Check("shared-vectors-load", false, "shared_vectors.json not found; set SHARED_VECTORS or run from repo");
+    } else {
+        using var doc = JsonDocument.Parse(File.ReadAllText(vectorsPath));
+        var asserted = 0; var skipped = 0;
+        string S(JsonElement c, string k) => c.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        List<string> Arr(JsonElement c, string k) => c.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : new List<string>();
+        bool B(JsonElement c, string k) => c.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        foreach (var c in doc.RootElement.GetProperty("cases").EnumerateArray()) {
+            var kind = S(c, "kind"); var name = "shared:" + S(c, "name");
+            if (kind != "prefix_matches" && kind != "relevant_phrases") { skipped++; Console.WriteLine("SKIP|" + name + "|kind " + kind + " not implemented in C#"); continue; }
+            var cdb = Path.Combine(Path.GetTempPath(), "wk_vec_" + Guid.NewGuid().ToString("N"), "history.sqlite");
+            Directory.CreateDirectory(Path.GetDirectoryName(cdb)!);
+            var st = new PersonalHistoryStore(cdb);
+            List<string> got;
+            if (kind == "prefix_matches") {
+                foreach (var sent in Arr(c, "recordSentences")) st.RecordSentence(sent);
+                foreach (var w in Arr(c, "recordWords")) st.RecordWord(w, "");
+                Thread.Sleep(800);
+                got = st.PrefixMatches(S(c, "prefix"), S(c, "previousWord"), 8, false, S(c, "contextBefore"));
+            } else {
+                got = st.RelevantPhrases(Arr(c, "phrases"), S(c, "sentence"), B(c, "hasTrailingSpace"), S(c, "prefix"), S(c, "previousWord"), Arr(c, "topWords"), B(c, "hasConversation"));
+            }
+            var ok = true;
+            if (c.TryGetProperty("expectFirst", out var ef)) ok = ok && got.FirstOrDefault() == ef.GetString();
+            if (B(c, "expectEmpty")) ok = ok && got.Count == 0;
+            foreach (var w in Arr(c, "expectContains")) ok = ok && got.Contains(w);
+            foreach (var w in Arr(c, "expectExcludes")) ok = ok && !got.Contains(w);
+            Check(name, ok, string.Join(",", got));
+            asserted++;
+        }
+        Check("shared-vectors-asserted", asserted > 0, asserted + " asserted, " + skipped + " skipped");
+    }
+}
 Console.WriteLine($"SUMMARY {pass} passed, {fail} failed");
 Environment.Exit(fail == 0 ? 0 : 1);
