@@ -11,11 +11,12 @@ enum CandidateAcceptance {
 
     static func plan(selected: String, sentence: String, wordPrefix: String, nextIsSpace: Bool) -> Plan {
         let tail = (!selected.hasSuffix(" ") && !nextIsSpace) ? " " : ""
-        if !sentence.isEmpty, selected.lowercased().hasPrefix(sentence.lowercased()) {
-            return Plan(replaceUTF16: 0, insert: String(selected.dropFirst(sentence.count)) + tail)
+        // Anchored case-insensitive range match: lowercasing can change Character count (Unicode case expansion), so dropping sentence.count from the original could cut the wrong number of characters.
+        if !sentence.isEmpty, let range = selected.range(of: sentence, options: [.caseInsensitive, .anchored]) {
+            return Plan(replaceUTF16: 0, insert: String(selected[range.upperBound...]) + tail)
         }
-        if !wordPrefix.isEmpty, selected.lowercased().hasPrefix(wordPrefix.lowercased()) {
-            return Plan(replaceUTF16: 0, insert: String(selected.dropFirst(wordPrefix.count)) + tail)
+        if !wordPrefix.isEmpty, let range = selected.range(of: wordPrefix, options: [.caseInsensitive, .anchored]) {
+            return Plan(replaceUTF16: 0, insert: String(selected[range.upperBound...]) + tail)
         }
         if !wordPrefix.isEmpty {
             return Plan(replaceUTF16: wordPrefix.utf16.count, insert: selected + tail)
@@ -23,4 +24,3 @@ enum CandidateAcceptance {
         return Plan(replaceUTF16: 0, insert: selected + tail)
     }
 }
-
