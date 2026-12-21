@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Only uses-permission: optional Cloud AI replies (CloudReply.kt, HttpURLConnection) need network; keyboard works fully offline without it being used. No RECORD_AUDIO/READ_CONTACTS/POST_NOTIFICATIONS/VIBRATE: no such code paths exist. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Visibility of launchable apps (no QUERY_ALL_PACKAGES, no usage stats): for app suggestions in launcher / search boxes. -->
     <queries>
         <intent>

@@ -70,12 +70,8 @@ and `docs/PRIVACY.md` in sync with the shipped builds.
 
 ## Google Play
 
-- [ ] **Manifest permissions decision:** as of 2026-12-21
-      `AndroidManifest.xml` declares no `uses-permission` entries, so
-      Android cloud (INTERNET), contacts, and microphone features cannot
-      work. Add only the permissions the shipped features need, then declare
-      each in Play Console; update PRIVACY.md/README to match (README
-      currently claims permissions the manifest does not declare).
+- [x] **Manifest permissions (decided 2026-12-21):** `AndroidManifest.xml` declares exactly one `uses-permission`, `INTERNET`, for the optional Cloud AI replies (off unless the user configures a provider/key; keyboard works offline; no runtime permission is requested). No `RECORD_AUDIO`/`READ_CONTACTS`/`POST_NOTIFICATIONS`/`VIBRATE`: no dictation, contacts, notification-posting, or vibration code exists; add a permission only together with its feature, Play declaration, and privacy update. Accessibility/notification-listener are user-enabled bound services, not `uses-permission` entries. PRIVACY.md/README match this set.
+
 - [ ] Notification listener declaration: core-functionality justification for
       `MessageNotificationService` (incoming-message context for replies),
       with a demo video if Play asks; prominent in-app disclosure + consent
