@@ -18,8 +18,8 @@ object CloudReply {
     const val PREF_ENDPOINT = "cloud_endpoint"
     const val PREF_MODEL = "cloud_model"
     const val PREF_API_KEY = "cloud_api_key"
-    const val DEFAULT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
-    const val DEFAULT_MODEL = "gpt-4o-mini"
+    const val DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     fun systemPrompt(): String = """
         You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
@@ -63,8 +63,8 @@ object CloudReply {
         return out
     }
 
-    fun isConfigured(enabled: Boolean, endpoint: String, model: String): Boolean =
-        enabled && endpoint.isNotBlank() && model.isNotBlank()
+    fun isConfigured(enabled: Boolean, endpoint: String, model: String, apiKey: String): Boolean =
+        enabled && endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
 }
 
 class CloudReplyClient {
