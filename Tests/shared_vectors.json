@@ -1,0 +1,122 @@
+{
+  "comment": "Shared cross-platform test vectors for TemkarKey core logic. Purpose: behavior drift between the Swift (macOS/iOS), Kotlin (Android), and C# (Windows) implementations must become a failing test, not a silent divergence. Readers: Tests/phrase_row.swift (Swift), Tests/WindowsHarness/Program.cs (C#), Android SharedVectorsTest (Kotlin mirror). Contract: a reader MUST fail if this file is missing/unparseable or if it asserts zero cases. A platform asserts the kinds it implements and reports the kinds it skips; skipped kinds are listed per reader, never silently counted as passes. When behavior intentionally changes, update the case here once and fix every platform that then fails.",
+  "version": 1,
+  "kinds": {
+    "prefix_matches": "Record the setup sentences/words into a fresh personal-history store, then query prefixMatches(prefix, previousWord, contextBefore). expectFirst: first result must equal it. expectContains/expectExcludes: membership of the result list.",
+    "relevant_phrases": "Call relevantPhrases with the given inputs. expectContains/expectExcludes: membership. expectEmpty: result must be empty.",
+    "llm_valid": "Call llmPhraseIsValid(context, phrase, prefix) and compare with expectValid. Reply mode is context='' and prefix=''.",
+    "normalize_casing": "Call normalizeMidSentenceCasing(context, phrase) and compare with expect. Covers sentence-start capitalization, mid-sentence lowercasing, pronoun I preservation, and terminal ./ ? preservation (terminal punctuation is model-supplied; normalization must not strip or alter it).",
+    "tidy_casing": "Call tidyCasing(word) and compare with expect. Covers pronoun I and stray-capital repair."
+  },
+  "cases": [
+    {
+      "kind": "prefix_matches",
+      "name": "personal-history leak gate: vietnam must not surface in an unrelated context",
+      "recordSentences": ["i live in vietnam", "i live in a house"],
+      "recordWords": ["vietnam"],
+      "prefix": "vi",
+      "previousWord": "in",
+      "contextBefore": "live",
+      "expectExcludes": ["vietnam"]
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "five-vs-fine ranking: context 'in' ranks five before fine",
+      "recordSentences": ["i'll be there in five", "i'll be there in five", "it will be fine"],
+      "recordWords": [],
+      "prefix": "fi",
+      "previousWord": "in",
+      "contextBefore": "there",
+      "expectFirst": "five"
+    },
+    {
+      "kind": "relevant_phrases",
+      "name": "mid-word phrase filter: only phrases completing the typed letters",
+      "phrases": ["send it now", "see you soon", "good morning"],
+      "sentence": "can you se",
+      "hasTrailingSpace": false,
+      "prefix": "se",
+      "previousWord": "you",
+      "topWords": ["send", "see"],
+      "hasConversation": true,
+      "expectContains": ["send it now"],
+      "expectExcludes": ["good morning"]
+    },
+    {
+      "kind": "relevant_phrases",
+      "name": "no conversation context: personal phrases must not leak at sentence start",
+      "phrases": ["see you in vietnam soon", "good morning everyone"],
+      "sentence": "",
+      "hasTrailingSpace": false,
+      "prefix": "",
+      "previousWord": "",
+      "topWords": [],
+      "hasConversation": false,
+      "expectEmpty": true
+    },
+    {
+      "kind": "llm_valid",
+      "name": "reply-length gate: 12-word grammatical reply passes in reply mode",
+      "context": "",
+      "prefix": "",
+      "phrase": "Thanks, I will check the report, and send you an update tonight.",
+      "expectValid": true
+    },
+    {
+      "kind": "llm_valid",
+      "name": "reply-length gate: broken reply fails in reply mode",
+      "context": "",
+      "prefix": "",
+      "phrase": "He go to the office and he go home again tonight.",
+      "expectValid": false
+    },
+    {
+      "kind": "llm_valid",
+      "name": "reply-length gate: same long sentence fails as a mid-sentence continuation",
+      "context": "I think ",
+      "prefix": "",
+      "phrase": "Thanks, I will check the report, and send you an update tonight.",
+      "expectValid": false
+    },
+    {
+      "kind": "normalize_casing",
+      "name": "sentence finishing: capitalize sentence start, keep terminal period",
+      "context": "",
+      "phrase": "i will send it tomorrow.",
+      "expect": "I will send it tomorrow."
+    },
+    {
+      "kind": "normalize_casing",
+      "name": "sentence finishing: capitalize question start, keep terminal question mark",
+      "context": "",
+      "phrase": "what time works for you?",
+      "expect": "What time works for you?"
+    },
+    {
+      "kind": "normalize_casing",
+      "name": "sentence finishing: mid-sentence phrase is lowercased",
+      "context": "I have ",
+      "phrase": "A new project idea.",
+      "expect": "a new project idea."
+    },
+    {
+      "kind": "normalize_casing",
+      "name": "sentence finishing: pronoun I is never lowercased mid-sentence",
+      "context": "I think ",
+      "phrase": "I will check.",
+      "expect": "I will check."
+    },
+    {
+      "kind": "tidy_casing",
+      "name": "tidy casing: bare i becomes pronoun I",
+      "word": "i",
+      "expect": "I"
+    },
+    {
+      "kind": "tidy_casing",
+      "name": "tidy casing: stray capital is repaired",
+      "word": "readY",
+      "expect": "ready"
+    }
+  ]
+}
