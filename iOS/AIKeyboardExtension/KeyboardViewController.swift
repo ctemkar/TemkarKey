@@ -1395,8 +1395,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("that's what") || low.hasPrefix("thats what")
         let tail = cleanSentence.split(separator: " ").suffix(8).joined(separator: " ")
         if cleanSentence.isEmpty {
-            instructions = "You write chat replies the user might send. " + style + " Output ONLY 3 reply lines, no numbering or quotes."
-            prompt = "Context:\n\(conversationContext)\n\nWrite 3 different short replies:"
+            instructions = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else. Example conversation: Them: Are we still meeting tomorrow? Replies: Yes, still on for tomorrow. See you then! / Sorry, tomorrow won't work for me. Can we do Friday instead? / What time were you thinking?"
+            prompt = "Conversation:" + String(Character(UnicodeScalar(10))) + conversationContext + String(Character(UnicodeScalar(10))) + "My draft so far: \"" + cleanSentence + "\"" + String(Character(UnicodeScalar(10))) + "Write my 3 reply suggestions now."
         } else if isConfirm {
             instructions = "Continue a confirmation. " + style + " Prefer continuations like that's what I meant / that's right. Output ONLY remaining words (2-6), one per line, do not repeat typed text."
             prompt = "Text so far: \(cleanSentence)\nContinue:"
