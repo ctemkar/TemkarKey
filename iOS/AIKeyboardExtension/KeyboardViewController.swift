@@ -1063,7 +1063,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 }
                 // Chetan's own recent messages ("Me:" lines) let phrases build on what he already said.
                 let ownRecent = SentInConversation.shared.recent().map { "Me: " + $0 }.joined(separator: "\n")
-                let conversationCtx = [ownRecent, prevSentences, afterInput, pastedContext, fieldHint].filter { !$0.isEmpty }.joined(separator: "\n")
+                let nl = String(Character(UnicodeScalar(10))); let labeledPasted = pastedContext.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Them:") || l.hasPrefix("Me:")) ? l : "Them: " + l }.joined(separator: nl); let labeledPrev = prevSentences.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Me:") || l.hasPrefix("Them:")) ? l : "Me: " + l }.joined(separator: nl); let fieldLine = fieldHint.isEmpty ? "" : "[field: " + fieldHint + "]"; let conversationCtx = [fieldLine, ownRecent, labeledPrev, afterInput, labeledPasted].filter { !$0.isEmpty }.joined(separator: "\n")
                 let effectivePrevWord: String? = {
                     guard prefix.isEmpty, let pw = prevWord, !pw.isEmpty else { return prevWord }
                     if let fixed = store.typoCorrection(for: pw) { return fixed }
@@ -1425,7 +1425,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         do {
             let session = LanguageModelSession(instructions: instructions)
-            let options = GenerationOptions(temperature: 0.3, maximumResponseTokens: 48)
+            let options = GenerationOptions(temperature: cleanSentence.isEmpty ? 0.6 : 0.3, maximumResponseTokens: cleanSentence.isEmpty ? 120 : 48)
             let response = try await session.respond(to: prompt, options: options)
             if Task.isCancelled { return [] }
             var results = PersonalHistoryStore.cleanLLMLines(response.content, sentence: sentence, prefix: hasTrailingSpace ? "" : prefix)
@@ -1486,7 +1486,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                     let ctx = sent
                     // v1.25: an empty field with no copied message gets no generated phrases either.
                     if ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hadIncoming { return }
-                    let ok = llm.filter { self.sharedStore.phraseContinuesContext(context: ctx, phrase: $0, trustLead: false) }
+                    let ok = llm.map { (p: String) in self.sharedStore.normalizeMidSentenceCasing(context: ctx, phrase: p) }.filter { (p: String) in self.sharedStore.llmPhraseIsValid(context: ctx, phrase: p, prefix: "") && (ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || self.sharedStore.phraseContinuesContext(context: ctx, phrase: p, trustLead: false)) }
                     guard !ok.isEmpty else { return }
                     var sc = Set<String>()
                     let ph = Array((basePhrases + Array(ok.prefix(1))).filter { sc.insert($0.lowercased()).inserted }.prefix(3))
@@ -2132,7 +2132,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     /// A phrase or word inserted at a sentence start gets a capital first letter, unless the first word keeps a learned
     /// casing of its own ("iPhone", "eBay", "WhatsApp").
-    private func sentenceCased(_ text: String, before: String) -> String {
+    private func sentenceCased(_ text: String, before: String) -> String { let finished = Self.finishedSentence(text, before: before, autocap: effectiveAutocapType); if finished != text { return finished }; return sentenceCasedCapitalOnly(text, before: before) } private static func finishedSentence(_ text: String, before: String, autocap: UITextAutocapitalizationType) -> String { guard autocap != .none else { return text }; let trimmedBefore = before.trimmingCharacters(in: .whitespacesAndNewlines); let atStart = trimmedBefore.isEmpty || ".!?".contains(trimmedBefore.last ?? " "); guard atStart else { return text }; var s = text.trimmingCharacters(in: .whitespacesAndNewlines); guard s.contains(" ") else { return text }; while s.contains("  ") { s = s.replacingOccurrences(of: "  ", with: " ") }; for p in [".", ",", "!", "?", ";", ":"] { s = s.replacingOccurrences(of: " " + p, with: p) }; s = s.replacingOccurrences(of: " i ", with: " I ").replacingOccurrences(of: " i'", with: " I'"); if s.hasPrefix("i ") { s = "I" + s.dropFirst() }; if let f = s.first, f.isLowercase { s = f.uppercased() + s.dropFirst() }; if let last = s.last, !".!?".contains(last) { let firstWord = s.split(separator: " ").first.map { (w: Substring) in String(w).lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""; let q: Set<String> = ["what", "when", "where", "why", "how", "can", "could", "would", "do", "does", "is", "are", "who", "which", "will", "should", "did", "have", "has"]; s += q.contains(firstWord) ? "?" : "." }; return s } private func sentenceCasedCapitalOnly(_ text: String, before: String) -> String {
         guard Self.capitalizeNext(before: before, type: effectiveAutocapType),
               let first = text.first, first.isLowercase else { return text }
         let firstWord = text.split(separator: " ").first.map(String.init) ?? text
