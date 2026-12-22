@@ -12,8 +12,9 @@ func check(_ name: String, _ ok: Bool, _ detail: String) {
 
 func phrases(_ store: PersonalHistoryStore, sentence: String, words: [String]) -> [String] {
     let hasTrailing = sentence.hasSuffix(" ") || sentence.hasSuffix("\n")
-    let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-    let parts = trimmed.split(separator: " ").map(String.init)
+    let currentLine = String(sentence.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
+    let trimmed = currentLine.trimmingCharacters(in: .whitespaces)
+    let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
     let prefix = hasTrailing ? "" : (parts.last ?? "")
     let ctx: String = {
         if prefix.isEmpty { return sentence }
@@ -292,6 +293,22 @@ struct PhraseRowTests {
         check("casing-bang-capitalizes", store.normalizeMidSentenceCasing(context: "Sounds good! ", phrase: "let's start the project.") == "Let's start the project.", "")
         let deduped = PersonalHistoryStore.dedupeNearDuplicatePhrases(["knock on the door.", "knock on the door, please.", "let me check"], limit: 3)
         check("dedupe-near-dup", deduped == ["knock on the door.", "let me check"], "\(deduped)")
+        let phraseContext = "Oh\nYou "
+        let rawPrefixPhrases = ["You slept a lot", "slept a lot", "a lot", "should have waited till"]
+        let completions = rawPrefixPhrases.compactMap {
+            PersonalHistoryStore.completionPhrase($0, context: phraseContext)
+        }
+        let alignedPrefixPhrases = store.alignPhrases(
+            words: ["slept", "should", "so"], phrases: completions,
+            prefix: "s", context: phraseContext, recalled: []
+        ).phrases
+        check("phrase-prefix-completion-keeps-slept", alignedPrefixPhrases.contains("slept a lot"), "\(alignedPrefixPhrases)")
+        check("phrase-prefix-completion-drops-you", !alignedPrefixPhrases.contains("You slept a lot"), "\(alignedPrefixPhrases)")
+        check("phrase-prefix-completion-keeps-distinct", alignedPrefixPhrases.contains("should have waited till"), "\(alignedPrefixPhrases)")
+        let contained = PersonalHistoryStore.dedupeNearDuplicatePhrases(
+            completions, limit: 4
+        )
+        check("phrase-prefix-containment-dedupe", contained == ["slept a lot", "should have waited till"], "\(contained)")
         let repWhere = store.replySuggestions(to: "Where should we meet?")
         check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
 

@@ -8,6 +8,9 @@ import UIKit
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Security)
+import Security
+#endif
 #if canImport(OSLog)
 import OSLog
 typealias StoreLogger = Logger
@@ -46,8 +49,78 @@ final class PersonalHistoryStore: @unchecked Sendable {
             let sandbox = FileManager.default.fileExists(atPath: dir.appendingPathComponent("e2e_sandbox.on").path)
             self.databaseURL = dir.appendingPathComponent(sandbox ? "history_e2e.sqlite" : "history.sqlite")
         }
+
         queue.sync { openDatabase() }
     }
+
+        enum SecureCloudKey {
+            private static let service = "com.temkarkey.cloud-ai"
+            private static let account = "api-key"
+
+            static func load() -> String? {
+                #if canImport(Security)
+                var query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account,
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne
+                ]
+                #if os(iOS)
+                query[kSecAttrAccessGroup as String] = "A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS"
+                #endif
+                var result: CFTypeRef?
+                guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+                      let data = result as? Data else { return nil }
+                return String(data: data, encoding: .utf8)
+                #else
+                return nil
+                #endif
+            }
+
+            @discardableResult
+            static func save(_ key: String) -> Int32 {
+                #if canImport(Security)
+                var query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account
+                ]
+                #if os(iOS)
+                query[kSecAttrAccessGroup as String] = "A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS"
+                #endif
+                let data = Data(key.utf8)
+                let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+                if update == errSecSuccess { return Int32(update) }
+                guard update == errSecItemNotFound else { return Int32(update) }
+                query[kSecValueData as String] = data
+                #if os(iOS)
+                query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                #endif
+                return Int32(SecItemAdd(query as CFDictionary, nil))
+                #else
+                return -1
+                #endif
+            }
+
+            @discardableResult
+            static func remove() -> Int32 {
+                #if canImport(Security)
+                var query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account
+                ]
+                #if os(iOS)
+                query[kSecAttrAccessGroup as String] = "A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS"
+                #endif
+                let status = SecItemDelete(query as CFDictionary)
+                return Int32(status == errSecItemNotFound ? errSecSuccess : status)
+                #else
+                return -1
+                #endif
+            }
+        }
 
     deinit {
         if let db { sqlite3_close(db) }
@@ -3790,28 +3863,63 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     /// Removes near-duplicate phrase chips that share the same first 2 words or where one is a
     /// prefix of an earlier kept phrase ("knock on the door." + "knock on the door, please.").
-    static func dedupeNearDuplicatePhrases(_ phrases: [String], limit: Int = 3) -> [String] {
-        var out: [String] = []
-        var keptKeys: [[String]] = []
-        for p in phrases {
-            let toks = p.lowercased().split(separator: " ").map {
-                String($0).trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
-            }.filter { !$0.isEmpty }
-            guard !toks.isEmpty else { continue }
-            let dup = keptKeys.contains { k in
-                if k == toks { return true }
-                let m = min(k.count, toks.count)
-                if m >= 2 && Array(k.prefix(m)) == Array(toks.prefix(m)) { return true }
-                if m >= 3 && Array(k.prefix(3)) == Array(toks.prefix(3)) { return true }
-                return false
-            }
-            if !dup {
-                keptKeys.append(toks)
-                out.append(p)
-                if out.count >= limit { break }
+    static func completionPhrase(_ phrase: String, context: String) -> String? {
+        let phraseWords = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
+        let contextWords = context.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !phraseWords.isEmpty, !contextWords.isEmpty else { return phrase }
+        func key(_ word: String) -> String {
+            word.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+        }
+        let maxMatch = min(contextWords.count, phraseWords.count)
+        guard maxMatch > 0 else { return phrase }
+        for count in stride(from: maxMatch, through: 1, by: -1) {
+            let contextSuffix = contextWords.suffix(count).map(key)
+            let phrasePrefix = phraseWords.prefix(count).map(key)
+            if contextSuffix == phrasePrefix {
+                if count == phraseWords.count { return nil }
+                let completion = phraseWords.dropFirst(count).joined(separator: " ")
+                return completion.isEmpty ? nil : completion
             }
         }
-        return out
+        return phrase
+    }
+
+    static func dedupeNearDuplicatePhrases(_ phrases: [String], limit: Int = 3) -> [String] {
+        guard limit > 0 else { return [] }
+        func tokens(_ phrase: String) -> [String] {
+            phrase.lowercased().split(whereSeparator: \.isWhitespace).map {
+                String($0).trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+            }.filter { !$0.isEmpty }
+        }
+        func containsSequence(_ haystack: [String], _ needle: [String]) -> Bool {
+            guard !needle.isEmpty, needle.count <= haystack.count else { return false }
+            return (0...(haystack.count - needle.count)).contains {
+                Array(haystack[$0..<($0 + needle.count)]) == needle
+            }
+        }
+
+        var out: [String] = []
+        var kept: [[String]] = []
+        for phrase in phrases {
+            let candidate = tokens(phrase)
+            guard !candidate.isEmpty else { continue }
+            if kept.contains(where: { existing in
+                if existing == candidate || containsSequence(existing, candidate) { return true }
+                let common = zip(existing, candidate).prefix { $0.0 == $0.1 }.count
+                let shorter = min(existing.count, candidate.count)
+                return shorter >= 2 && common == shorter
+            }) {
+                continue
+            }
+            let containedIndices = kept.indices.filter { containsSequence(candidate, kept[$0]) }
+            for index in containedIndices.reversed() {
+                kept.remove(at: index)
+                out.remove(at: index)
+            }
+            kept.append(candidate)
+            out.append(phrase)
+        }
+        return Array(out.prefix(limit))
     }
 
     /// If the model returned a single completed word mid-word (e.g. "See" for "As you can s"),
@@ -3947,9 +4055,6 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func alignPhrases(words: [String], phrases: [String], prefix: String, context: String, recalled: [String]) -> (words: [String], phrases: [String]) {
         func key(_ x: String) -> String { x.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
         func first(_ p: String) -> String { key(String(p.split(separator: " ").first ?? "")) }
-        let recSet = Set(recalled.map { r in key(r) })
-        // Hard cap: phrase suggestions <= 6 words (filter, never truncate); recalled own sentences exempt.
-        let phrases = phrases.filter { p in recSet.contains(key(p)) || p.split(separator: " ").count <= 6 }
         var ws = words
         var shown = ws.filter { !$0.contains(" ") && !$0.hasPrefix("ⓘ") }
         var shownKeys = shown.prefix(6).map { key($0) }
@@ -3957,6 +4062,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
         if !lp.isEmpty && Self.isRepeatedLetterMash(lp) { return (words, []) }
         var ctxBase = context
         if !prefix.isEmpty, ctxBase.lowercased().hasSuffix(lp) { ctxBase = String(ctxBase.dropLast(prefix.count)) }
+        let completionPhrases = phrases.compactMap { Self.completionPhrase($0, context: ctxBase) }
+        let recSet = Set(recalled.compactMap { Self.completionPhrase($0, context: ctxBase) }.map(key))
+        // Hard cap: phrase suggestions <= 6 words (filter, never truncate); recalled own sentences exempt.
+        let phrases = completionPhrases.filter { p in recSet.contains(key(p)) || p.split(separator: " ").count <= 6 }
         let junctionCtx = (ctxBase.isEmpty || ctxBase.hasSuffix(" ")) ? ctxBase : ctxBase + " "
         let junctionCtx0 = junctionCtx
         var extraWords: [String] = []
@@ -4067,7 +4176,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 }
             }
         }
-        return (ws, Array((rec + ordered).prefix(5)))
+        return (ws, Self.dedupeNearDuplicatePhrases(rec + ordered, limit: 5))
     }
 
     /// 2-4 word phrases that extend the top word pills (all complete real or learned words), his own
@@ -5772,9 +5881,25 @@ final class RemoteLLM: @unchecked Sendable {
         if let v = ProcessInfo.processInfo.environment[env], !v.isEmpty { return v }
         return nil
     }
+
+    private func cloudAPIKey() -> String? {
+        PersonalHistoryStore.SecureCloudKey.load()
+    }
+
     var endpoint: URL? { setting("TemkarKeyLLMEndpoint", env: "TEMKARKEY_LLM_ENDPOINT").flatMap(URL.init(string:)) }
     var isEnabled: Bool {
-        guard let endpoint, !Self.inSecureField else { return false }; let optedIn = (UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")?.bool(forKey: "TemkarKeyLLMEnabled") ?? false) || UserDefaults.standard.bool(forKey: "TemkarKeyLLMEnabled") || ProcessInfo.processInfo.environment["TEMKARKEY_LLM_ENABLED"] == "1"; let host = endpoint.host ?? ""; let isLocal = host == "localhost" || host == "127.0.0.1" || host == "::1"; guard optedIn, isLocal || setting("TemkarKeyLLMKey", env: "TEMKARKEY_LLM_KEY") != nil else { return false }
+        guard let endpoint, !Self.inSecureField else { return false }
+        let suite = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")
+        let optedIn = suite?.bool(forKey: "TemkarKeyLLMEnabled") == true
+            || UserDefaults.standard.bool(forKey: "TemkarKeyLLMEnabled")
+            || ProcessInfo.processInfo.environment["TEMKARKEY_LLM_ENABLED"] == "1"
+        let consented = suite?.bool(forKey: "TemkarKeyLLMConsent") == true
+            || UserDefaults.standard.bool(forKey: "TemkarKeyLLMConsent")
+        let host = endpoint.host ?? ""
+        let isLocal = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        let isHTTPS = endpoint.scheme?.lowercased() == "https"
+        let isLocalHTTP = isLocal && endpoint.scheme?.lowercased() == "http"
+        guard optedIn, consented, isHTTPS || isLocalHTTP, isLocal || cloudAPIKey() != nil else { return false }
         lock.lock(); defer { lock.unlock() }
         return Date() > failUntil
     }
@@ -5830,7 +5955,7 @@ var sys = "You write reply suggestions for a messaging keyboard. Given a convers
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let key = setting("TemkarKeyLLMKey", env: "TEMKARKEY_LLM_KEY") { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        if let key = cloudAPIKey(), !key.isEmpty { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         let body: [String: Any] = [
             "model": setting("TemkarKeyLLMModel", env: "TEMKARKEY_LLM_MODEL") ?? "gemini-3.5-flash-lite",
             "messages": Self.messages(sentence: sentence, incoming: incoming, styleSamples: styleSamples),
@@ -5853,10 +5978,12 @@ var sys = "You write reply suggestions for a messaging keyboard. Given a convers
                   let msg = choices.first?["message"] as? [String: Any], let content = msg["content"] as? String else {
                 // Offline / bad endpoint: back off for a minute so typing stays on the instant local path.
                 self.lock.lock(); self.failUntil = Date().addingTimeInterval(60); self.lock.unlock()
+                UserDefaults.standard.set("Connection failed (network or provider error).", forKey: "TemkarKeyLLMStatus")
                 self.log.info("LLM fail ms=\(ms)")
                 return
             }
             let phrases = Self.cleanLines(content, sentence: sentence)
+            UserDefaults.standard.removeObject(forKey: "TemkarKeyLLMStatus")
             self.log.info("LLM ok ms=\(ms) n=\(phrases.count) current=\(current)")
             guard current else { return }
             completion(phrases)
@@ -5864,5 +5991,44 @@ var sys = "You write reply suggestions for a messaging keyboard. Given a convers
         inflight = task
         lock.unlock()
         task.resume()
+    }
+
+    static func testConnection(endpoint: String, model: String, key: String, enabled: Bool, consented: Bool, completion: @escaping @Sendable (String) -> Void) {
+        guard enabled, consented else {
+            completion("Enable cloud AI and provide consent before testing.")
+            return
+        }
+        guard let url = URL(string: endpoint),
+              url.host != nil,
+              (url.scheme?.lowercased() == "https" || (["localhost", "127.0.0.1", "::1"].contains(url.host ?? "") && url.scheme?.lowercased() == "http")),
+              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            completion("Enter a valid HTTPS endpoint, model, and API key.")
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        guard let body = try? JSONSerialization.data(withJSONObject: [
+            "model": model,
+            "max_tokens": 8,
+            "messages": [["role": "user", "content": "Reply with OK."]]
+        ]) else {
+            completion("Connection test could not be prepared.")
+            return
+        }
+        request.httpBody = body
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            if error != nil {
+                completion("Connection failed (network or endpoint error).")
+            } else if let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) {
+                completion("Connection successful.")
+            } else if let status = (response as? HTTPURLResponse)?.statusCode {
+                completion("Connection failed (HTTP \(status)).")
+            } else {
+                completion("Connection failed (unexpected response).")
+            }
+        }.resume()
     }
 }

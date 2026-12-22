@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var server: IMKServer!
     @MainActor static var candidates: IMKCandidates!
     @MainActor static var statusItem: NSStatusItem?
+    @MainActor static var cloudStatusMenuItem: NSMenuItem?
 
     @MainActor
     static func main() {
@@ -46,12 +47,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem?.button?.title = "TemkarKey"
         statusItem?.button?.toolTip = "TemkarKey: check mark means window context is captured for replies"
+        let menu = NSMenu(title: "TemkarKey")
+        cloudStatusMenuItem = NSMenuItem(title: CloudAISettingsWindow.menuStatus, action: nil, keyEquivalent: "")
+        cloudStatusMenuItem?.isEnabled = false
+        if let cloudStatusMenuItem { menu.addItem(cloudStatusMenuItem) }
+        menu.addItem(NSMenuItem.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openCloudAISettings), keyEquivalent: ",")
+        settings.target = delegate
+        menu.addItem(settings)
+        statusItem?.menu = menu
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in
                 statusItem?.button?.title = WindowContextReader.shared.hasCapturedContext ? "TemkarKey ✓" : "TemkarKey"
+                cloudStatusMenuItem?.title = CloudAISettingsWindow.menuStatus
             }
         }
         app.run()
+    }
+
+    @MainActor
+    @objc private func openCloudAISettings() {
+        CloudAISettingsWindow.show()
     }
 
     private static func resolveModelPath() -> String? {

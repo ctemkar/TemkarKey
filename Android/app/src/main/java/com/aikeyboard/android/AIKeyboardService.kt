@@ -67,6 +67,7 @@ class AIKeyboardService : InputMethodService() {
     private var currentPhrases: List<String> = emptyList()
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
+    private var cloudQueryGeneration = 0
     private var lastCommittedWord: String? = null
     private var isShifted = false
     private var isNumbersMode = false
@@ -743,6 +744,7 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun schedulePredictions() {
+        cloudQueryGeneration += 1
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
         // emptyBarOpeners: blank field must show something immediately (debounce can miss the first empty paint).
         val beforeNow = currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty()
@@ -996,15 +998,75 @@ class AIKeyboardService : InputMethodService() {
             // v1.23 (parity with Swift v1.16): drop near-duplicate phrase chips sharing the same opening words.
             val dedupPhrases = store.dedupeNearDuplicatePhrases(aligned.second, 3)
             updateCandidateBar(moreWords, dedupPhrases.ifEmpty { aligned.second })
+            requestCloudReplies(sentence, fullContext, info?.packageName, moreWords)
         }
         debounceRunnable = runnable
         mainHandler.postDelayed(runnable, 90L)
+    }
+
+    private fun requestCloudReplies(sentence: String, context: String, app: String?, words: List<String>) {
+        if (searchApps || isSecureField() || lastWordPrefix.isNotEmpty()) return
+        val hasIncoming = context.split('\n').any { line ->
+            val text = line.trim()
+            text.isNotEmpty() && text != "notes writing body" && text != "chat message reply"
+                && text != "search lookup query" && text != "website link url" && text != "email follow up details"
+        }
+        if (sentence.isBlank() && !hasIncoming) return
+        val prefs = getSharedPreferences("aikeyboard_prefs", Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(CloudReply.PREF_ENABLED, false)
+        val consented = prefs.getBoolean(CloudReply.PREF_CONSENT, false)
+        if (!enabled || !consented) return
+        val endpoint = prefs.getString(CloudReply.PREF_ENDPOINT, CloudReply.DEFAULT_ENDPOINT).orEmpty()
+        val model = prefs.getString(CloudReply.PREF_MODEL, CloudReply.DEFAULT_MODEL).orEmpty()
+        val apiKey = try {
+            CloudKeyStore.load(applicationContext).orEmpty()
+        } catch (_: Exception) {
+            android.util.Log.w("TemkarKey", "Cloud AI key unavailable; re-enter it in settings.")
+            return
+        }
+        if (!CloudReply.isConfigured(enabled, consented, endpoint, model, apiKey)) return
+
+        val userPrompt = buildString {
+            append("App: ").append(app ?: "unknown").append('\n')
+            append("Conversation (most recent last):\n")
+            append(context.takeLast(1800)).append('\n')
+            append("My draft so far: \"").append(sentence.takeLast(300)).append("\"\n")
+            append("Write my 3 reply suggestions now.")
+        }
+        val expectedApp = app
+        val expectedGeneration = cloudQueryGeneration
+        cloudReplyClient.fetch(
+            enabled, consented, endpoint, model, apiKey,
+            CloudReply.systemPrompt(), userPrompt
+        ) { replies ->
+            mainHandler.post {
+                if (replies.isEmpty() || isSecureField() || searchApps
+                    || expectedGeneration != cloudQueryGeneration
+                    || lastSentenceContext != sentence
+                    || currentInputEditorInfo?.packageName != expectedApp) return@post
+                val seen = HashSet<String>()
+                val combined = (replies + currentPhrases)
+                    .filter { !it.startsWith("ⓘ") && seen.add(it.lowercase()) }
+                    .take(3)
+                updateCandidateBar(words, combined)
+            }
+        }
     }
 
     private fun updateCandidateBar(words: List<String>, phrases: List<String>) {
         var words = words
         var phrases = phrases
         val typedPrefix = getCurrentWordPrefix()
+        val textBefore = currentInputConnection?.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+        val completionContext = if (typedPrefix.isNotEmpty() && textBefore.endsWith(typedPrefix, ignoreCase = true)) {
+            textBefore.dropLast(typedPrefix.length)
+        } else {
+            textBefore
+        }
+        phrases = store.dedupeNearDuplicatePhrases(phrases.mapNotNull { phrase ->
+            if (phrase.startsWith("ⓘ") || !phrase.contains(' ')) phrase
+            else store.completionPhrase(phrase, completionContext)
+        }, 3)
         if (typedPrefix.isNotEmpty()) words = store.withLiteralAndPossessives(words, typedPrefix)
         if (typedPrefix.isEmpty() && !isSecureField()) {
             val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString().orEmpty()

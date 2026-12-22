@@ -1682,21 +1682,26 @@ class PersonalHistoryStore private constructor(context: Context) :
     private fun pFirst(p: String) = pKey(p.trim().split(Regex("\\s+")).firstOrNull().orEmpty())
     private val alignFunc = setOf("the", "a", "an", "to", "of", "and", "for", "with", "in", "on", "at", "is", "are", "was", "were", "be", "been", "but", "or", "by", "as", "if", "so", "my", "your", "i", "you", "it", "that", "this", "we", "he", "she", "they", "me", "will", "would", "can", "could", "do", "have", "has", "had")
 
+    fun completionPhrase(phrase: String, context: String): String? {
+        return PhraseCandidateCompletion.stripTypedWords(phrase, context)
+    }
+
     /** 1.5 (parity with Swift alignPhrases): phrases extend the words currently suggested. */
     fun alignPhrases(words: List<String>, phrases: List<String>, prefix: String, context: String, recalled: List<String>): Pair<List<String>, List<String>> {
-        val recSet = recalled.map { pKey(it) }.toSet()
         var ws = words
         val lp = prefix.lowercase()
         var ctxBase = context
         if (prefix.isNotEmpty() && ctxBase.lowercase().endsWith(lp)) ctxBase = ctxBase.dropLast(prefix.length)
         if (lp.isNotEmpty() && isRepeatedLetterMash(lp)) return Pair(words, emptyList())
+        val alignedPhrases = phrases.mapNotNull { completionPhrase(it, ctxBase) }
+        val recSet = recalled.mapNotNull { completionPhrase(it, ctxBase) }.map { pKey(it) }.toSet()
         val junctionCtxA = if (ctxBase.isEmpty() || ctxBase.endsWith(" ")) ctxBase else "$ctxBase "
         fun shownOf(l: List<String>) = l.filter { !it.contains(' ') && !it.startsWith("ⓘ") }
         if (lp.isEmpty() && ctxBase.isNotBlank()) {
             val shownKeys = shownOf(ws).take(6).map { pKey(it) }.toMutableList()
             val extra = ArrayList<String>()
             val pv = ctxBase.trim().split(Regex("\\s+")).lastOrNull()?.lowercase()?.trim { !it.isLetter() } ?: ""
-            for (p in phrases) {
+            for (p in alignedPhrases) {
                 if (pKey(p) in recSet) continue
                 val f = pFirst(p)
                 if (f.isEmpty() || f in shownKeys) continue
@@ -1715,7 +1720,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         val shown6 = shown.take(6).map { pKey(it) }
         val out = ArrayList<String>()
         val seenP = HashSet<String>()
-        for (p in phrases) {
+        for (p in alignedPhrases) {
             val k = pKey(p)
             if (!seenP.add(k)) continue
             if (k in recSet || pFirst(p) in shown6) {
@@ -3344,24 +3349,7 @@ class PersonalHistoryStore private constructor(context: Context) :
     }
 
     fun dedupeNearDuplicatePhrases(phrases: List<String>, limit: Int = 3): List<String> {
-        val out = ArrayList<String>()
-        val keptKeys = ArrayList<List<String>>()
-        for (p in phrases) {
-            if (p.startsWith("\u24d8")) { out.add(p); continue }
-            val toks = p.lowercase().split(Regex("\\s+")).map { normTok(it) }.filter { it.isNotEmpty() }
-            if (toks.isEmpty()) continue
-            val dup = keptKeys.any { k ->
-                if (k == toks) return@any true
-                val m = minOf(k.size, toks.size)
-                m >= 2 && k.take(m) == toks.take(m)
-            }
-            if (!dup) {
-                keptKeys.add(toks)
-                out.add(p)
-                if (out.count { !it.startsWith("\u24d8") } >= limit) break
-            }
-        }
-        return out
+        return PhraseCandidateCompletion.dedupe(phrases, limit)
     }
 
 
