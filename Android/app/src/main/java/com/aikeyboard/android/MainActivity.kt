@@ -233,6 +233,9 @@ class MainActivity : AppCompatActivity() {
             card.addView(TextView(this).apply {
                 text = "Optional bring-your-own-key cloud replies. On-device prediction remains the default. You can skip setup and keep TemkarKey offline."
             })
+            card.addView(TextView(this).apply {
+                text = "1. Get a free API key from your provider.\n2. Paste the key and test the connection below.\n3. Enable cloud replies, give consent, and save your settings."
+            })
             card.addView(Button(this).apply {
                 text = "Set up Cloud AI"
                 setOnClickListener {
