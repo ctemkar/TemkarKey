@@ -273,7 +273,7 @@ final class AIKeyboardController: IMKInputController {
         var insertedCapital = false
         if mods.isEmpty, keyCode != 51, chars.count == 1, let f = chars.first, f.isLetter, f.isLowercase,
            UserDefaults.standard.object(forKey: "AIKeyboardAutoCapitalize") as? Bool ?? true,
-           !IsSecureEventInputEnabled(), !AppSuggester.isSearchBundle(client.bundleIdentifier()), Self.atSentenceStart(client) {
+           !IsSecureEventInputEnabled(), !AppSuggester.isSearchBundle(client.bundleIdentifier()), (lastWordPrefix.isEmpty && Self.atSentenceStart(client)) {
             let up = chars.uppercased()
             client.insertText(up, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
             chars = up
@@ -909,7 +909,7 @@ final class AIKeyboardController: IMKInputController {
         currentCandidates = matches
         selectedIndex = 0
         hasNavigatedCandidates = false
-        Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(matches.count) (reset sel) search-apps")
+        Self.panelDiagnosticLog(candidateCount: matches.count, contextCaptured: false, prefixCount: query.count); Self.testKeyLog("show n=\(matches.count) (reset sel) search-apps")
         CandidatePanel.shared.show(candidates: matches, selectedIndex: 0, client: client) { [weak self] idx in
             guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
             self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
