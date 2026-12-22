@@ -884,7 +884,7 @@ final class PredictorEngine: @unchecked Sendable {
             deduped.removeAll { !$0.contains(" ") && $0.caseInsensitiveCompare(prefix) == .orderedSame }
         }
         #endif
-        var out = Array(deduped.prefix(6))
+        var out = Array(deduped.map { CandidateCasing.normalize(candidate: $0, typedPrefix: prefix, context: context) }.prefix(6))
         if out.isEmpty { out = self.store.guessWords(prefix: prefix, previousWord: "", atStart: prefix.isEmpty, have: [], count: 3).filter { self.store.isShowablePill($0, typedPrefix: prefix) } }
         if out.isEmpty { out = ["the", "a", "to"] }
         return out
@@ -952,4 +952,70 @@ private static func foundationContinuations(sentence: String, incoming: String?,
     } catch { return [] }
 }
 #endif
+}
+
+
+// MARK: - Candidate panel show/hide decision (pure, unit-tested)
+
+/// Single source of truth for whether typing may show the candidate panel.
+/// v1.48 fixed PredictorEngine for one-letter prefixes, but the Mac
+/// controller still gated on prefix.count >= 2, so one typed letter in a
+/// short/empty field never reached the predictor and no panel appeared.
+/// Keep this logic here, in a file the CI test binaries compile, so the
+/// controller path itself is covered by tests.
+enum CandidatePanelDecision {
+    /// One typed letter is always enough to predict completions, even with
+    /// zero captured context. With no prefix (next-word prediction after a
+    /// space) a short sentence still needs a minimum length.
+    static func shouldPredict(prefix: String, sentence: String) -> Bool {
+        !prefix.isEmpty || sentence.count >= 5
+    }
+
+    /// Show the panel whenever there is at least one candidate that adds
+    /// something beyond the literal typed prefix. A literal-only list is
+    /// the only non-empty case that hides the panel.
+    static func shouldShow(candidates: [String], prefix: String) -> Bool {
+        candidates.contains { $0.lowercased() != prefix.lowercased() }
+    }
+
+    /// One support-readable diagnostic line: version, how many candidates
+    /// were computed, and whether any surrounding context was captured.
+    static func diagnosticLine(version: String, candidateCount: Int, contextCaptured: Bool, prefixCount: Int) -> String {
+        "TemkarKey panel diag version=\(version) candidates=\(candidateCount) contextCaptured=\(contextCaptured ? "Y" : "N") prefixCount=\(prefixCount)"
+    }
+}
+
+
+// MARK: - Candidate casing (pure, unit-tested)
+
+/// Rule: never change the case of already-typed letters, and never shout
+/// the completion. Typed "statemen" + candidate "statemenTS" must read
+/// "statements", not "statemenTS". Mid-sentence candidates are lowercase
+/// unless they are "I", a known proper noun, or a brand form (WhatsApp).
+enum CandidateCasing {
+    static let properNouns: Set<String> = ["I", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "WhatsApp", "iPhone", "Mac", "Apple", "Google", "GitHub"]
+
+    static func isSentenceStart(context: String) -> Bool {
+        let t = context.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        return ".!?".contains(t.last!)
+    }
+
+    static func normalize(candidate: String, typedPrefix: String, context: String) -> String {
+        if !typedPrefix.isEmpty, candidate.lowercased().hasPrefix(typedPrefix.lowercased()) {
+            let suffix = String(candidate.dropFirst(typedPrefix.count))
+            let letters = suffix.filter { $0.isLetter }
+            let shouted = !letters.isEmpty && letters.allSatisfy { $0.isUppercase }
+            // Typed part verbatim; a shouted suffix is lowered. A mixed-case
+            // suffix (brand, e.g. WhatsApp) is kept as offered.
+            return typedPrefix + (shouted ? suffix.lowercased() : suffix)
+        }
+        if typedPrefix.isEmpty, !isSentenceStart(context: context), let first = candidate.first, first.isUppercase {
+            let firstWord = candidate.split(separator: " ").first.map(String.init) ?? candidate
+            let secondIsUpper = candidate.dropFirst().first?.isUppercase ?? false
+            if properNouns.contains(firstWord) || firstWord.hasPrefix("I'") || secondIsUpper { return candidate }
+            return first.lowercased() + String(candidate.dropFirst())
+        }
+        return candidate
+    }
 }

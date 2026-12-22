@@ -7,14 +7,14 @@ DEST_DIR="$HOME/Library/Input Methods"
 DEST_APP="$DEST_DIR/AIKeyboard.app"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-if [[ ! -d "$APP_SRC" ]]; then
+if [[ "${SKIP_BUILD:-}" != "1" ]]; then # always rebuild: a stale build/ must never reinstall an old binary
   echo "AIKeyboard.app not found; building first..."
   "$ROOT_DIR/build.sh"
 fi
 
 mkdir -p "$DEST_DIR"
 # Fast incremental sync so the 105 MB GGUF model isn't re-copied on every build
-rsync -a --delete "$APP_SRC/" "$DEST_APP/"
+pkill -9 -f "AIKeyboard.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true; sleep 1; rsync -a --delete "$APP_SRC/" "$DEST_APP/"
 xattr -dr com.apple.quarantine "$DEST_APP" 2>/dev/null || true
 pkill -9 -f "AIKeyboard.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
 killall TextInputMenuAgent 2>/dev/null || true
@@ -69,3 +69,25 @@ if [[ ! -f "$HOME/Library/Application Support/AIKeyboard/context.txt" ]]; then
 fi
 
 echo "Updated $DEST_APP (fast sync complete)."
+
+
+# Restart the input method and verify the NEW version is the one running.
+EXPECTED_VERSION="$(tr -d ' \n' < "$ROOT_DIR/VERSION")"
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST_APP/Contents/Info.plist" 2>/dev/null || echo unknown)"
+echo "TemkarKey version: expected=$EXPECTED_VERSION installed=$INSTALLED_VERSION"
+if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
+  echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
+  exit 1
+fi
+open "$DEST_APP" 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if pgrep -f "AIKeyboard.app/Contents/MacOS/AIKeyboard" >/dev/null; then break; fi
+  sleep 1
+done
+if pgrep -f "AIKeyboard.app/Contents/MacOS/AIKeyboard" >/dev/null; then
+  echo "Verified: AIKeyboard v$INSTALLED_VERSION process is running (pid $(pgrep -f 'AIKeyboard.app/Contents/MacOS/AIKeyboard' | head -1))."
+else
+  echo "ERROR: AIKeyboard v$INSTALLED_VERSION installed but its process is not running." >&2
+  echo "Exact restart steps: 1) menu bar input menu -> select another input source, 2) select TemkarKey/AIKeyboard again, 3) click in a text field and type one letter, 4) check: pgrep -fl AIKeyboard and tail -5 ~/Library/Application\\ Support/AIKeyboard/panel-diagnostic.log" >&2
+  exit 1
+fi

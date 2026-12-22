@@ -13,14 +13,25 @@ enum CandidateAcceptance {
         let tail = (!selected.hasSuffix(" ") && !nextIsSpace) ? " " : ""
         // Anchored case-insensitive range match: lowercasing can change Character count (Unicode case expansion), so dropping sentence.count from the original could cut the wrong number of characters.
         if !sentence.isEmpty, let range = selected.range(of: sentence, options: [.caseInsensitive, .anchored]) {
-            return Plan(replaceUTF16: 0, insert: String(selected[range.upperBound...]) + tail)
+            return Plan(replaceUTF16: 0, insert: loweredShouted(String(selected[range.upperBound...])) + tail)
         }
         if !wordPrefix.isEmpty, let range = selected.range(of: wordPrefix, options: [.caseInsensitive, .anchored]) {
-            return Plan(replaceUTF16: 0, insert: String(selected[range.upperBound...]) + tail)
+            return Plan(replaceUTF16: 0, insert: loweredShouted(String(selected[range.upperBound...])) + tail)
         }
         if !wordPrefix.isEmpty {
             return Plan(replaceUTF16: wordPrefix.utf16.count, insert: selected + tail)
         }
         return Plan(replaceUTF16: 0, insert: selected + tail)
+    }
+}
+
+
+extension CandidateAcceptance {
+    /// "TS" after typed "statemen" inserts "ts", never "TS". Mixed-case
+    /// brand suffixes (WhatsApp) are kept as offered.
+    static func loweredShouted(_ suffix: String) -> String {
+        let letters = suffix.filter { $0.isLetter }
+        if !letters.isEmpty, letters.allSatisfy({ $0.isUppercase }) { return suffix.lowercased() }
+        return suffix
     }
 }

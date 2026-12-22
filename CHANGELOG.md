@@ -52,7 +52,13 @@
 
 ## v1.35 (202612191859)
 - Grammar guards 32-37 (Swift + Android parity): block subordinator + wh-question ("Let me know if what time is good?"), preposition + predicate-only adjective/past verb ("Thanks for glad you're here", "Thanks for held tight"), modal/do + subject + past/-ing ("Can you sent/sending"), "let me/let's" + past/-ing/adjective ("Let me checked/cheap"), "make sure" + bare imperative verb ("make sure check"), ditransitive transfer verb + object + intransitive -ing ("send you waiting"), and mental verb + "miss" ("I don't think miss the old settings").
-- Added 18 Swift phrase-row tests covering guards 32-37 and mental verb "miss".
+
+
+## v1.49 (202612230120) - 2026-12-23
+- Mac candidate panel: one typed letter now shows the panel with completions even with zero captured context (controller no longer requires 2 letters or a 5-character sentence; panel-show decision is pure and unit-tested).
+- Casing: already-typed letters are never re-capitalized mid-word, shouted completion suffixes are lowered (typed "statemen" completes to "statements", not "statemenTS"), mid-sentence candidates lowercase unless I/proper noun/brand.
+- install.sh always rebuilds (stale build/ cannot reinstall an old binary), kills the input method before syncing, restarts it, and verifies installed version matches VERSION and the process is running.
+- Diagnostic: each prediction logs version, candidate count, contextCaptured Y/N to ~/Library/Application Support/AIKeyboard/panel-diagnostic.log (no typed text).- Added 18 Swift phrase-row tests covering guards 32-37 and mental verb "miss".
 
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
