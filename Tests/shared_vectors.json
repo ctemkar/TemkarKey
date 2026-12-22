@@ -58,15 +58,23 @@
     },
     {
       "kind": "llm_valid",
-      "name": "reply-length gate: 12-word grammatical reply passes in reply mode",
+      "name": "reply-length gate: 12-word grammatical reply fails in reply mode",
       "context": "",
       "prefix": "",
       "phrase": "Thanks, I will check the report, and send you an update tonight.",
-      "expectValid": true
+      "expectValid": false
     },
     {
       "kind": "llm_valid",
-      "name": "reply-length gate: broken reply fails in reply mode",
+        "name": "reply-length gate: 8-word grammatical reply passes in reply mode",
+        "context": "",
+        "prefix": "",
+        "phrase": "Thanks, I will check the report tonight.",
+        "expectValid": true
+      },
+      {
+        "kind": "llm_valid",
+        "name": "reply-length gate: broken reply fails in reply mode",
       "context": "",
       "prefix": "",
       "phrase": "He go to the office and he go home again tonight.",

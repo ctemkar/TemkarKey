@@ -1857,6 +1857,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let agree = Set(topWords.prefix(6).map { $0.lowercased() })
         let prev = previousWord.lowercased()
         let typed = prefix.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let maxWords = min(maxWords, 6) // hard cap: phrase suggestions <= 6 words
         let ctxTokens = Set(contextText.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
         var seen = Set<String>()
         var out: [String] = []
@@ -3030,7 +3031,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
             // Strip stray leading punctuation
             while let f = line.first, ",:;-–—".contains(f) { line.removeFirst(); line = line.trimmingCharacters(in: .whitespaces) }
-            guard !line.isEmpty, line.count <= 160 else { continue }
+            guard !line.isEmpty, line.count <= 80 else { continue }
             // v1.27: enforce proper brand casing ("youtube screen" -> "YouTube screen", "iphone" -> "iPhone").
             line = line.split(separator: " ", omittingEmptySubsequences: false).map { rawTok -> String in
                 let s = String(rawTok)
@@ -3631,7 +3632,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// grammatical junction errors, and unrelated clause idioms.
     func llmPhraseIsValid(context: String, phrase: String, prefix: String) -> Bool {
         let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isReply = context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty; guard !trimmed.isEmpty, trimmed.count <= (isReply ? 160 : 60) else { return false }
+        let isReply = context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty; guard !trimmed.isEmpty, trimmed.count <= (isReply ? 80 : 60) else { return false }
         let low = trimmed.lowercased()
         if Self.llmEchoOrRefusalFragments.contains(where: { low.contains($0) }) { return false }
         let hasNonTimeColon: Bool = {
@@ -3844,7 +3845,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func alignPhrases(words: [String], phrases: [String], prefix: String, context: String, recalled: [String]) -> (words: [String], phrases: [String]) {
         func key(_ x: String) -> String { x.lowercased().replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
         func first(_ p: String) -> String { key(String(p.split(separator: " ").first ?? "")) }
-        let recSet = Set(recalled.map { key($0) })
+        let recSet = Set(recalled.map { r in key(r) })
+        // Hard cap: phrase suggestions <= 6 words (filter, never truncate); recalled own sentences exempt.
+        let phrases = phrases.filter { p in recSet.contains(key(p)) || p.split(separator: " ").count <= 6 }
         var ws = words
         var shown = ws.filter { !$0.contains(" ") && !$0.hasPrefix("ⓘ") }
         var shownKeys = shown.prefix(6).map { key($0) }
@@ -4231,7 +4234,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// One low-confidence phrase so the phrase row is never empty: the best candidate that is at least
     /// clean and insertable, else a phrase built from the top word and its likeliest next word, else a starter.
     func guessPhrase(candidates: [String], sentence: String, hasTrailingSpace: Bool, prefix: String,
-                     previousWord: String, topWords: [String], maxWords: Int = 7) -> String? {
+                     previousWord: String, topWords: [String], maxWords: Int = 6) -> String? {
         let atStart = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let typed = prefix.lowercased()
         if !typed.isEmpty && Self.isRepeatedLetterMash(typed) { return nil }
@@ -5682,7 +5685,7 @@ final class RemoteLLM: @unchecked Sendable {
 
 
 
-var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
+var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 10 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
         
         if !styleSamples.isEmpty { sys += " Examples of how the user writes: " + styleSamples.prefix(4).joined(separator: " | ") }
         var user = "App: unknown\u{000A}Conversation (most recent last):\u{000A}"
@@ -5710,7 +5713,7 @@ var sys = "You write reply suggestions for a messaging keyboard. Given a convers
             while let l = t.last, "\"'“”".contains(l) { t.removeLast() }
             if !typed.isEmpty, t.lowercased().hasPrefix(typed) { t = String(t.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) }
             let words = t.split(separator: " ")
-            guard !words.isEmpty, words.count <= 20, t.count <= 160 else { continue }
+            guard !words.isEmpty, words.count <= 10, t.count <= 80 else { continue }
             guard t.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || " ',.?!-".unicodeScalars.contains($0) || CharacterSet.decimalDigits.contains($0)) }) else { continue }
             if !out.contains(where: { $0.lowercased() == t.lowercased() }) { out.append(t) }
             if out.count == 3 { break }

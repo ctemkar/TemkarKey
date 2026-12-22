@@ -16,6 +16,11 @@ class CloudReplyTest {
         assertEquals(3, replies.size)
         assertEquals("Yes, see you tomorrow!", replies[0])
     }
+    @Test fun parseRepliesCapsAtTenWords() {
+        val capped = CloudReply.parseReplies("Thanks, I will check the report, and send you an update tonight.\nThanks, I will check the report tonight.")
+        assertEquals(1, capped.size)
+        assertEquals("Thanks, I will check the report tonight.", capped[0])
+    }
     @Test fun notConfiguredWhenDisabled() {
         assertTrue(!CloudReply.isConfigured(false, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, "key")); assertTrue(!CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, ""))
         assertTrue(CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, "key")); assertEquals("gemini-3.5-flash-lite", CloudReply.DEFAULT_MODEL)

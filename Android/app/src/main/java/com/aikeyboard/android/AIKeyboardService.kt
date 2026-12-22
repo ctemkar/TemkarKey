@@ -1039,7 +1039,7 @@ class AIKeyboardService : InputMethodService() {
                 text = word
                 contentDescription = if (isLit) "literal-typed" else "word-$idx"
                 setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
                 maxLines = 1
@@ -1068,7 +1068,7 @@ class AIKeyboardService : InputMethodService() {
                 text = if (expandedWordMore) "⌃" else "⌄"
                 contentDescription = "word-chevron"
                 setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 gravity = Gravity.CENTER
                 minWidth = dp(40)
                 setPadding(dp(10), 0, dp(10), 0)
@@ -1098,7 +1098,7 @@ class AIKeyboardService : InputMethodService() {
                 val pill = TextView(this).apply {
                     text = phrase
                     setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     gravity = Gravity.CENTER
                     maxLines = 1

@@ -22,7 +22,7 @@ object CloudReply {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     fun systemPrompt(): String = """
-        You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
+        You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 10 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
         Example conversation:
         Them: Are we still meeting tomorrow?
         Replies:
@@ -55,7 +55,7 @@ object CloudReply {
             if (line.length >= 2 && line.first() == '"' && line.last() == '"') {
                 line = line.substring(1, line.length - 1).trim()
             }
-            if (line.isEmpty() || line.length > 160) continue
+            if (line.isEmpty() || line.length > 80 || line.split(Regex("\s+")).size > 10) continue
             if (!seen.add(line.lowercase())) continue
             out.add(line)
             if (out.size == 3) break

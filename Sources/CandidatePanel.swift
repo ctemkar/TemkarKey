@@ -413,7 +413,7 @@ private final class CandidatePillView: NSView {
         self.onClick = onClick
 
         textLabel.stringValue = text
-        textLabel.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        textLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         textLabel.alignment = .center
         textLabel.lineBreakMode = .byWordWrapping
         textLabel.maximumNumberOfLines = 2

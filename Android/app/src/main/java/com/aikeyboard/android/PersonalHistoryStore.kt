@@ -2253,7 +2253,7 @@ class PersonalHistoryStore private constructor(context: Context) :
     /** One low-confidence phrase so the phrase row is never empty. */
     fun guessPhrase(
         candidates: List<String>, sentence: String, hasTrailingSpace: Boolean, prefix: String,
-        previousWord: String, topWords: List<String>, maxWords: Int = 7
+        previousWord: String, topWords: List<String>, maxWords: Int = 6
     ): String? {
         val atStart = sentence.isBlank()
         val typed = prefix.lowercase()
@@ -2330,6 +2330,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         val agree = topWords.take(6).map { it.lowercase() }.toSet()
         val prev = previousWord.lowercase()
         val typed = prefix.lowercase().trim { !it.isLetterOrDigit() }
+        val maxWords = minOf(maxWords, 6) // hard cap: phrase suggestions <= 6 words
         val ctxTokens = contextText.lowercase().split(Regex("[^\\p{L}']+")).filter { it.isNotEmpty() }.toSet()
         val seen = HashSet<String>()
         val out = ArrayList<String>()

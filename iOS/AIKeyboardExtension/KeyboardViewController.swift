@@ -87,7 +87,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
 
         /// v1.18: suggestion text scales gently with keyboard size.
-        var suggestionFontSize: CGFloat {
+        var suggestionFontSize: CGFloat { max(16, rawSuggestionFontSize * 0.75) } // ~25% smaller, 16pt floor, tap targets unchanged
+    var rawSuggestionFontSize: CGFloat {
             switch self {
             // v1.21: match Apple's suggestion text (~26 pt capitals).
             case .standard: return 26
@@ -96,7 +97,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
         }
 
-        var phraseFontSize: CGFloat {
+        var phraseFontSize: CGFloat { max(16, rawPhraseFontSize * 0.75) } // ~25% smaller, 16pt floor
+    var rawPhraseFontSize: CGFloat {
             switch self {
             case .standard: return 26
             case .large: return 27
@@ -1396,7 +1398,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let tail = cleanSentence.split(separator: " ").suffix(8).joined(separator: " ")
         if cleanSentence.isEmpty {
             instructions = """
-            You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 20 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
+            You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 10 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
             Example conversation:
             Them: Are we still meeting tomorrow?
             Replies:
