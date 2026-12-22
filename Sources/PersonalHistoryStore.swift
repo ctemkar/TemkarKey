@@ -3690,6 +3690,25 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// Validates an on-device FoundationModels continuation without requiring every word pair to be
     /// in the small collocation tables. Rejects junk, mash, prompt echoes, clear restarts,
     /// grammatical junction errors, and unrelated clause idioms.
+    static func isShortAcknowledgement(_ text: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
+        return ["ok", "okay", "yes", "yes, exactly", "exactly", "sure", "thanks", "thank you"].contains(clean)
+    }
+
+    /// Labels each context line by voice. Translator-bot lines stay separate from Them:/Me:
+    /// so they are never treated as the user or as the other speaker's own words.
+    static func labeledReplyContext(_ context: String) -> String {
+        context.split(whereSeparator: { $0.isNewline }).map { raw in
+            let line = String(raw).trimmingCharacters(in: .whitespaces)
+            let lower = line.lowercased()
+            for marker in ["translator:", "translation:", "en:", "english:"] where lower.hasPrefix(marker) {
+                return "Translator: " + String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+            }
+            if lower.hasPrefix("me:") || lower.hasPrefix("them:") || lower.hasPrefix("translator:") { return line }
+            return "Them: " + line
+        }.joined(separator: "\n")
+    }
+
     func llmPhraseIsValid(context: String, phrase: String, prefix: String) -> Bool {
         let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         let isReply = context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty; guard !trimmed.isEmpty, trimmed.count <= (isReply ? 80 : 60) else { return false }
@@ -3706,6 +3725,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }()
         if hasNonTimeColon || (trimmed.filter({ $0 == "\"" }).count % 2 == 1) { return false }
         let rawTokens = trimmed.split(separator: " ").map(String.init)
+        if isReply, Self.isShortAcknowledgement(trimmed) { return true }
         guard rawTokens.count >= 2 && rawTokens.count <= (isReply ? 10 : 6) else { return false }
         for tok in rawTokens {
             guard llmWordOK(tok) else { return false }
@@ -5745,7 +5765,7 @@ final class RemoteLLM: @unchecked Sendable {
 
 
 
-var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 10 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
+var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
         
         if !styleSamples.isEmpty { sys += " Examples of how the user writes: " + styleSamples.prefix(4).joined(separator: " | ") }
         var user = "App: unknown\u{000A}Conversation (most recent last):\u{000A}"
