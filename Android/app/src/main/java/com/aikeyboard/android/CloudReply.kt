@@ -55,7 +55,7 @@ object CloudReply {
             if (line.length >= 2 && line.first() == '"' && line.last() == '"') {
                 line = line.substring(1, line.length - 1).trim()
             }
-            if (line.isEmpty() || line.length > 80 || line.split(Regex("\s+")).size > 10) continue
+            if (line.isEmpty() || line.length > 80 || line.split(' ').filter { it.isNotEmpty() }.size > 10) continue
             if (!seen.add(line.lowercase())) continue
             out.add(line)
             if (out.size == 3) break
