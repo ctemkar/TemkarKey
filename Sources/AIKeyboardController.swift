@@ -809,7 +809,7 @@ final class AIKeyboardController: IMKInputController {
         if !learningAllowed() {
             // Nothing learned in coding/AI apps.
         } else if selected.contains(" ") {
-            PersonalHistoryStore.shared.markGenerated(selected)  // not his typed words: never learned as his sentence
+            PersonalHistoryStore.shared.markGenerated(selected, context: lastSentenceContext)  // not his typed words: never learned as his sentence
         } else {
             let (prevWord, _) = extractWordContext(from: lastSentenceContext)
             // 1.8: accepting the literal typed fragment does not learn it as a word.

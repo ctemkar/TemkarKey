@@ -84,6 +84,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS user_pairs (prev TEXT NOT NULL, lower TEXT NOT NULL, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL, PRIMARY KEY (prev, lower));
         """
         sqlite3_exec(db, setupSQL, nil, nil, nil)
+            sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS accepted_phrases (context_key TEXT NOT NULL, phrase TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL, PRIMARY KEY (context_key, phrase));", nil, nil, nil)
         let normalizeSQL = """
         UPDATE OR IGNORE ngrams SET word = lower(word) WHERE word != lower(word) AND word != 'I' AND lower(word) NOT LIKE 'i''%';
         DELETE FROM ngrams WHERE word != lower(word) AND word != 'I' AND lower(word) NOT LIKE 'i''%' AND EXISTS (SELECT 1 FROM ngrams n2 WHERE n2.prev_word = ngrams.prev_word AND lower(n2.word) = lower(ngrams.word) AND n2.word = lower(n2.word));
@@ -254,11 +255,69 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     /// Call when he accepts a multi-word suggestion. Unless it is one of his own remembered sentences
     /// (recall), its words were generated, so they are kept out of what is learned.
-    func markGenerated(_ phrase: String) {
+    /// Acceptance learning: a multi-word generated phrase he taps is a ranking
+    /// signal only, stored separately in accepted_phrases (on-device) and never
+    /// in authored history. A single-word completion counts like typing.
+    static func acceptanceContextKey(_ context: String) -> String {
+        Array(contextTokens(context).suffix(3)).joined(separator: " ")
+    }
+    static func acceptanceBoostValue(count: Int, exactContext: Bool) -> Double {
+        guard count > 0 else { return 0 }
+        let capped = min(30.0, 10.0 * log2(Double(1 + min(count, 20))))
+        return exactContext ? capped : capped / 2
+    }
+    func recordAcceptance(context: String, phrase: String) {
+        let t = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.contains(" ") else { return }
+        let key = Self.acceptanceContextKey(context)
+        let lower = t.lowercased()
+        let now = Date().timeIntervalSince1970
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let sql = "INSERT INTO accepted_phrases (context_key, phrase, count, last_used) VALUES (?, ?, 1, ?) ON CONFLICT(context_key, phrase) DO UPDATE SET count = min(count + 1, 20), last_used = excluded.last_used;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, lower, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(stmt, 3, now)
+            sqlite3_step(stmt)
+        }
+    }
+    func acceptanceCount(context: String, phrase: String) -> Int {
+        let key = Self.acceptanceContextKey(context)
+        let lower = phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return queue.sync {
+            guard let db else { return 0 }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT COALESCE(MAX(count), 0) FROM accepted_phrases WHERE phrase = ? AND (context_key = ? OR context_key LIKE ?);", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, lower, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, key, -1, SQLITE_TRANSIENT)
+            let last = key.split(separator: " ").last.map(String.init) ?? ""
+            sqlite3_bind_text(stmt, 3, "% " + last, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int(stmt, 0)) : 0
+        }
+    }
+    func acceptanceBoost(context: String, phrase: String) -> Double {
+        Self.acceptanceBoostValue(count: acceptanceCount(context: context, phrase: phrase), exactContext: true)
+    }
+    /// Three-way rule: single-word completion = typed learning; multi-word
+    /// generated phrase (including one extending a typed prefix) = acceptance
+    /// signal only, never authored history.
+    func recordAcceptedSuggestion(_ selected: String, context: String, previousWord: String) {
+        if selected.contains(" ") {
+            markGenerated(selected, context: context)
+        } else {
+            recordWord(selected, previousWord: previousWord)
+        }
+    }
+    func markGenerated(_ phrase: String, context: String = ""){
         let t = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.contains(" "), !ownSentenceExists(t) else { return }
         generatedLock.lock()
         generatedPhrases.append((t, Date().timeIntervalSince1970))
+        recordAcceptance(context: context, phrase: t)
         if generatedPhrases.count > 30 { generatedPhrases.removeFirst(generatedPhrases.count - 30) }
         generatedLock.unlock()
     }
@@ -1857,6 +1916,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let agree = Set(topWords.prefix(6).map { $0.lowercased() })
         let prev = previousWord.lowercased()
         let typed = prefix.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let phrases = phrases.enumerated().sorted { a, b in let ba = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: a.element); let bb = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: b.element); return ba != bb ? ba > bb : a.offset < b.offset }.map { $0.element }
         let ctxTokens = Set(contextText.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
         var seen = Set<String>()
         var out: [String] = []

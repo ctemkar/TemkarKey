@@ -1989,7 +1989,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if !learningOK {
             // secure field: learn nothing
         } else if selected.contains(" ") {
-            sharedStore.markGenerated(selected)  // not his typed words: never learned as his sentence
+            sharedStore.markGenerated(selected, context: lastSentenceContext)  // not his typed words: never learned as his sentence
         } else {
             let words = lastSentenceContext.split(separator: " ").map(String.init)
             let prev = words.count >= 2 ? words[words.count - 2] : ""

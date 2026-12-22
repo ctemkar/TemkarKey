@@ -1,5 +1,7 @@
 # TemkarKey changelog
 
+## v1.42 (202612221156) — 2026-12-22
+- Acceptance learning (Swift Mac + iOS): typed text and single-word completions teach personal history; accepted multi-word generated phrases record a separate capped acceptance signal that only boosts ranking in similar context.
 ## v1.41 (202612221142) — 2026-12-22
 - iOS: pin llama.cpp and model dependencies to exact revisions with SHA-256 verification in fetch_deps.sh.
 

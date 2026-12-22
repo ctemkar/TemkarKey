@@ -3,7 +3,10 @@
 A cross-platform predictive keyboard: next-word and phrase prediction from
 your own typing history, typo correction, grammar guards, and reply-phrase
 suggestions from context. Learning happens on-device in a personal history
-store; generated/accepted suggestions are never learned as if you typed them.
+store. Typed text and single-word completions you tap teach personal history;
+accepted multi-word generated phrases are never learned as if you typed them —
+they only record a separate, capped acceptance signal that boosts that phrase
+in similar context.
 
 Current version is in [`VERSION`](VERSION); history is in
 [`CHANGELOG.md`](CHANGELOG.md).
