@@ -184,10 +184,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         // v1.19: no automatic clipboard read when the keyboard opens (it triggered the iOS "Allow Paste" prompt).
         // Copied-message context is only read when he taps the paste-context button.
         showPhraseModelHintIfNeeded()
+        showCopiedContextChipIfNeeded()
     }
 
     /// Phrase pills come from Apple's on-device model. If it is off or failing on this iPhone, say why
     /// once (an info pill that inserts nothing) instead of leaving the phrase row silently empty.
+    /// One-tap copied context: only checks whether the pasteboard has strings and whether it
+    /// changed since last time; the copied text itself is read only if the user taps the chip.
+    /// Dismissing records the change count and does nothing else. Never auto-learns clipboard.
+    private func showCopiedContextChipIfNeeded() {
+        guard hasFullAccess, textDocumentProxy.isSecureTextEntry != true else { return }
+        let before = ctxBefore().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard before.isEmpty, !Self.hasFreshPastedContext() else { return }
+        let pasteboard = UIPasteboard.general
+        guard pasteboard.hasStrings else { return }
+        let seen = UserDefaults.standard.integer(forKey: "copiedContextChangeCount")
+        guard pasteboard.changeCount != seen else { return }
+        updateCandidateBar(words: currentCandidates, phrases: ["Use copied context", "Dismiss copied context"])
+    }
+
     private func showPhraseModelHintIfNeeded() {
         let status = UserDefaults.standard.string(forKey: "phraseModelStatus") ?? ""
         let before = (ctxBefore()).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1398,7 +1413,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let tail = cleanSentence.split(separator: " ").suffix(8).joined(separator: " ")
         if cleanSentence.isEmpty {
             instructions = """
-            You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 10 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
+            You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
             Example conversation:
             Them: Are we still meeting tomorrow?
             Replies:
@@ -1510,7 +1525,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         // path (history, replies, on-device model, late remote model). Only the version pill stays.
         if beforeText.isEmpty, (textDocumentProxy.documentContextAfterInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            !Self.hasFreshPastedContext() {
-            phrases = phrases.filter { $0.hasPrefix("\u{24D8}") }
+            phrases = phrases.filter { p in p.hasPrefix("\u{24D8}") || p == "Use copied context" || p == "Dismiss copied context" }
         }
         if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
             if phrases.count >= 3 { phrases = Array(phrases.prefix(2)) }  // keep a slot for the version pill
@@ -1838,6 +1853,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if phrase.hasPrefix("Enable Allow Full Access") || phrase.hasPrefix("Copy a message first") || phrase.hasPrefix("ⓘ") {
             return
         }
+        if phrase == "Use copied context" { UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: "copiedContextChangeCount"); pasteContextFromClipboard(); return }
+        if phrase == "Dismiss copied context" { UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: "copiedContextChangeCount"); schedulePredictions(); return }
         insertCandidate(phrase)
     }
 

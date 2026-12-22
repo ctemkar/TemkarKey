@@ -11,6 +11,13 @@ final class WindowContextReader: @unchecked Sendable {
 
     private init() {}
 
+    /// True when the reader has captured visible window text for reply context.
+    var hasCapturedContext: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedContext.contains("Visible:")
+    }
+
     /// Returns a compact, cached summary of the active app, window title, and (if Accessibility
     /// permission is granted) nearby visible text in the focused window.
     func currentWindowContext() -> String {

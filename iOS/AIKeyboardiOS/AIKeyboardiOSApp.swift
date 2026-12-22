@@ -56,6 +56,14 @@ struct ContentView: View {
                     }
                 }
 
+                Section("Screenshot context") {
+                    Text("An iOS keyboard cannot screenshot the app you are typing in. Use the share route instead:")
+                    Text("1. Take a screenshot of the chat.")
+                    Text("2. Tap Share, then TemkarKey. It reads the screenshot on-device and keeps the context for 5 minutes.")
+                    Text("3. Return to your chat. Reply suggestions will use that context.")
+                    Button("Open Photos") { if let url = URL(string: "photos-redirect://") { UIApplication.shared.open(url) } }
+                    Text("Tip: or copy chat text, open the keyboard, and tap Use copied context.")
+                }
                 Section("About") {
                     Text("TemkarKey v\((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev")")
                         .accessibilityIdentifier("buildStamp")

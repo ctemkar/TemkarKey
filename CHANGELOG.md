@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.44 (202612221240) — 2026-12-22
+- Reply context: translator-aware prompts and Them:/Translator:/Me: labeling; replies follow your language and terse style, short acknowledgements allowed, no invented commitments or amounts. iOS one-tap copied context and screenshot share flow; Android own typed/sent messages included as Me: lines plus accessibility screenshot capture stored on-device (OCR TODO); Mac menu-bar context-captured indicator.
+
 ## v1.43 (202612221210) — 2026-12-22
 - Shorter suggestions: phrase suggestions capped at 6 words and generated replies at 10 words; candidate text about 25% smaller on iOS, Mac, and Android.
 

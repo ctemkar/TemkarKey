@@ -20,14 +20,14 @@ object ConversationMemory {
         if (pkg.isNullOrEmpty() || clean.length < 2 || clean.length > 400) return
         val q = byApp.getOrPut(pkg) { ArrayDeque() }
         if (q.lastOrNull()?.second == clean) return
-        q.addLast(SystemClock.uptimeMillis() to clean)
+        q.addLast(System.currentTimeMillis() to clean)
         while (q.size > 6) q.removeFirst()
     }
 
     @Synchronized
     fun recent(pkg: String?): List<String> {
         if (pkg.isNullOrEmpty()) return emptyList()
-        val cutoff = SystemClock.uptimeMillis() - 30 * 60_000L
+        val cutoff = System.currentTimeMillis() - 30 * 60_000L
         val q = byApp[pkg] ?: return emptyList()
         q.removeAll { it.first < cutoff }
         return q.map { it.second }
@@ -53,7 +53,7 @@ object NotificationContext {
         q.removeAll { it.text == clean && it.sender == sender.trim().take(40) }
         // 1.7: last message per conversation (sender) wins; older ones from the same sender drop out after 3.
         if (q.count { it.sender == sender.trim().take(40) } >= 3) q.remove(q.first { it.sender == sender.trim().take(40) })
-        q.addLast(Msg(sender.trim().take(40), clean, SystemClock.uptimeMillis()))
+        q.addLast(Msg(sender.trim().take(40), clean, System.currentTimeMillis()))
         while (q.size > 6) q.removeFirst()
     }
 
@@ -64,7 +64,7 @@ object NotificationContext {
     @Synchronized
     fun forApp(pkg: String?, includeShellTestPosts: Boolean = false): String {
         if (pkg.isNullOrEmpty()) return ""
-        val cutoff = SystemClock.uptimeMillis() - TTL_MS
+        val cutoff = System.currentTimeMillis() - TTL_MS
         val msgs = (byApp[pkg].orEmpty() + if (includeShellTestPosts) byApp["com.android.shell"].orEmpty() else emptyList())
             .filter { it.at >= cutoff }.sortedBy { it.at }.takeLast(6)
         return msgs.joinToString("\n") { if (it.sender.isNotEmpty()) "${it.sender}: ${it.text}" else it.text }

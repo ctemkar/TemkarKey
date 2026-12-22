@@ -22,7 +22,7 @@ object CloudReply {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     fun systemPrompt(): String = """
-        You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the same language as the last incoming message; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is one complete, grammatically correct sentence of at most 10 words; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
+        You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
         Example conversation:
         Them: Are we still meeting tomorrow?
         Replies:
@@ -31,6 +31,15 @@ object CloudReply {
         What time were you thinking?
     """.trimIndent()
 
+    fun labeledTurn(mine: Boolean, text: String): String {
+        val clean = text.trim()
+        val lower = clean.lowercase()
+        val translator = lower.startsWith("translator:") || lower.startsWith("translation:") || lower.startsWith("en:") || lower.startsWith("english:")
+        if (translator) return "Translator: " + clean.substringAfter(':', clean).trim()
+        if (lower.startsWith("me:") || lower.startsWith("them:")) return clean
+        return (if (mine) "Me: " else "Them: ") + clean
+    }
+
     fun userPrompt(app: String?, turns: List<Pair<Boolean, String>>, draft: String): String {
         val sb = StringBuilder()
         sb.append("App: ").append(app?.ifBlank { "unknown" } ?: "unknown").append('\n')
@@ -38,7 +47,7 @@ object CloudReply {
         for ((mine, text) in turns.takeLast(10)) {
             val clean = text.trim().replace("\n", " ")
             if (clean.isEmpty()) continue
-            sb.append(if (mine) "Me: " else "Them: ").append(clean).append('\n')
+            sb.append(labeledTurn(mine, clean)).append('\n')
         }
         sb.append("My draft so far: \"").append(draft.trim()).append("\"\n")
         sb.append("Write my 3 reply suggestions now.")
