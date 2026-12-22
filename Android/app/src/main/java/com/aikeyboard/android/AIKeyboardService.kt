@@ -957,6 +957,8 @@ class AIKeyboardService : InputMethodService() {
                 val topicP = if (prefix.isEmpty() && hasTrailingSpace && !isSecureField()) listOfNotNull(store.recentTopicPhrase(prevTok)) else emptyList()
                 val merged = (listOfNotNull(recalled) + topicP + historyOwn + extPhrases + rest).filter { seenP.add(it.lowercase()) }
                 uniquePhrases = merged.filter { p -> merged.none { q -> q.length > p.length && q.lowercase().startsWith(p.lowercase() + " ") } }
+            // Acceptance boost (capped, stable): previously accepted generated phrases rise.
+            uniquePhrases = AcceptanceLearning.stableRank(uniquePhrases) { store.acceptanceBoost(ctxSentence, it) }
             }
             // v1.27 (parity with iOS v1.25): empty field with no incoming conversation never repeats a remembered
             // one-off history sentence; phrase row keeps only the version pill while the word row shows starters.
@@ -1191,7 +1193,8 @@ class AIKeyboardService : InputMethodService() {
         if (isSecureField()) {
             // secure field: learn nothing
         } else if (selected.contains(" ")) {
-            store.markGenerated(selected)  // not his typed words: never learned as his sentence
+            store.markGenerated(selected)
+            store.recordAcceptance(lastSentenceContext, selected)  // not his typed words: never learned as his sentence
         } else {
             val words = lastSentenceContext.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
             val prev = words.getOrNull(words.size - 2).orEmpty()

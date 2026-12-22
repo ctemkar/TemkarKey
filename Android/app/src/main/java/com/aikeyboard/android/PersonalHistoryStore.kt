@@ -498,6 +498,7 @@ class PersonalHistoryStore private constructor(context: Context) :
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         db.execSQL("CREATE TABLE IF NOT EXISTS user_vocab (lower TEXT PRIMARY KEY, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL);")
+        db.execSQL("CREATE TABLE IF NOT EXISTS accepted_phrases(context_key TEXT NOT NULL, phrase TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(context_key, phrase))")
         db.execSQL("CREATE TABLE IF NOT EXISTS user_pairs (prev TEXT NOT NULL, lower TEXT NOT NULL, display TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, last_used REAL NOT NULL, PRIMARY KEY (prev, lower));")
         seedDefaultsIfNeeded(db)
     }
@@ -791,6 +792,50 @@ class PersonalHistoryStore private constructor(context: Context) :
     private val generatedPhrases = ArrayList<Pair<String, Long>>()
 
     /** Call when he accepts a multi-word suggestion; unless it is one of his own sentences (recall), it is kept out of learning. */
+    /**
+     * Record acceptance of a tapped multi-word generated phrase.
+     * Mirror of Swift recordAcceptance: signal only, never authored
+     * history. Single words are authored and are not recorded here.
+     */
+    fun recordAcceptance(context: String, phrase: String) {
+        val trimmed = phrase.trim()
+        if (!trimmed.contains(' ')) return
+        val key = AcceptanceLearning.contextKey(context)
+        val lower = trimmed.lowercase()
+        val db = writableDatabase
+        val updated = db.compileStatement(
+            "UPDATE accepted_phrases SET count = MIN(count + 1, 20) WHERE context_key = ? AND phrase = ?"
+        ).use { stmt ->
+            stmt.bindString(1, key); stmt.bindString(2, lower); stmt.executeUpdateDelete()
+        }
+        if (updated == 0) {
+            db.execSQL(
+                "INSERT OR IGNORE INTO accepted_phrases(context_key, phrase, count) VALUES (?, ?, 1)",
+                arrayOf(key, lower))
+        }
+    }
+
+    /** Mirror of Swift acceptanceCount: exact or suffix context match. */
+    fun acceptanceCount(context: String, phrase: String): Int {
+        val words = AcceptanceLearning.contextTokens(context)
+        if (words.isEmpty()) return 0
+        val clauses = ArrayList<String>(); val args = ArrayList<String>()
+        args.add(phrase.trim().lowercase())
+        for (len in 1..minOf(3, words.size)) {
+            val suffix = words.takeLast(len).joinToString(" ")
+            clauses.add("(context_key = ? OR context_key LIKE '% ' || ?)")
+            args.add(suffix); args.add(suffix)
+        }
+        val sql = "SELECT COALESCE(MAX(count), 0) FROM accepted_phrases WHERE phrase = ? AND (" +
+            clauses.joinToString(" OR ") + ")"
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun acceptanceBoost(context: String, phrase: String): Double =
+        AcceptanceLearning.boostValue(acceptanceCount(context, phrase), exactContext = true)
+
     fun markGenerated(phrase: String) {
         val t = phrase.trim()
         if (!t.contains(' ') || ownSentenceExists(t)) return
