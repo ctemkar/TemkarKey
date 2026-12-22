@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.40 (202612221008) — 2026-12-22
+- Android: declare INTERNET permission (only) so cloud replies can reach the provider; previously cloud requests failed without it.
+- Permission audit: AndroidManifest, iOS entitlements/Info.plist, and Windows capabilities reviewed and documented; allowlist test asserts the Android manifest declares INTERNET and no other permissions.
+
 ## v1.39 (202612212250) — 2026-12-21
 - Shared cross-platform test vectors (Tests/shared_vectors.json) asserted by the Swift, Windows, and Android harnesses: personal-history leak gate, five-vs-fine, mid-word phrase filter, reply-length gate, and sentence finishing; Swift harness failures now exit nonzero. Known Swift/C# drift documented in the vectors file.
 - Store docs: docs/PRIVACY.md draft (needs public URL + contact email) and docs/STORE_CHECKLIST.md (App Store + Play). Cleanup: duplicate Tests/r8/KBTests.swift and stale r8_android.sh.v15 removed; R6/R7 test results moved to docs/archive/.
