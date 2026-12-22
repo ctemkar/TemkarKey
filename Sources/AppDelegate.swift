@@ -11,6 +11,7 @@ private let lifecycleLogger = Logger(
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var server: IMKServer!
     @MainActor static var candidates: IMKCandidates!
+    @MainActor static var statusItem: NSStatusItem?
 
     @MainActor
     static func main() {
@@ -42,6 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem?.button?.title = "TemkarKey"
+        statusItem?.button?.toolTip = "TemkarKey: check mark means window context is captured for replies"
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            Task { @MainActor in
+                statusItem?.button?.title = WindowContextReader.shared.hasCapturedContext ? "TemkarKey ✓" : "TemkarKey"
+            }
+        }
         app.run()
     }
 
