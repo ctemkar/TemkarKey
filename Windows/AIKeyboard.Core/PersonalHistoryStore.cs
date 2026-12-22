@@ -316,6 +316,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
     {
         var own = UserWordPicks(prefix, previousWord, limit); if (prefix.Length == 0 && contextBefore != null) own = own.Where(w => PersonalNextWordAllowed(w, contextBefore)).ToList();
         var baseList = PrefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore);
+        if (!string.IsNullOrEmpty(contextBefore)) { var ctxWords = ContextWordMatches(prefix, contextBefore, limit); if (ctxWords.Count > 0) { var ctxSet = new HashSet<string>(ctxWords.Select(w => w.ToLowerInvariant())); baseList = ctxWords.Concat(baseList.Where(w => !ctxSet.Contains(w.ToLowerInvariant()))).ToList(); } }
         if (own.Count == 0) return baseList;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return (prefix.Length == 0 ? baseList.Concat(own) : own.Concat(baseList)).Where(w => seen.Add(w)).Take(limit).ToList();
@@ -424,7 +425,6 @@ public sealed partial class PersonalHistoryStore : IDisposable
             }
         }
 
-        if (!string.IsNullOrEmpty(contextBefore)) { var ctxWords = ContextWordMatches(lowerPrefix, contextBefore, limit); if (ctxWords.Count > 0) { var ctxSet = new HashSet<string>(ctxWords.Select(w => w.ToLowerInvariant())); results = ctxWords.Concat(results.Where(w => !ctxSet.Contains(w.ToLowerInvariant()))).ToList(); } }
         if (includeUncensoredFallback && results.Count < limit && lowerPrefix.Length >= 3)
         {
             foreach (var w in UncensoredPrefixMatches(lowerPrefix, limit * 2))

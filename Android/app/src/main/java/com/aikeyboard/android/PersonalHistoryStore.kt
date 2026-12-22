@@ -1046,7 +1046,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                     if (results.size < limit && seen.add(w.lowercase())) results.add(w)
                 }
             }
-            if (contextBefore.isNotEmpty()) { val ctxNext = contextWordMatches("", contextBefore, 3).filter { it != prev }; if (ctxNext.isNotEmpty()) { val merged = ctxNext + results.filter { it.lowercase() !in ctxNext.toSet() }; results.clear(); results.addAll(merged) } }
+            if (!contextBefore.isNullOrEmpty()) { val ctxNext = contextWordMatches("", contextBefore, 3).filter { it != prev }; if (ctxNext.isNotEmpty()) { val merged = ctxNext + results.filter { it.lowercase() !in ctxNext.toSet() }; results.clear(); results.addAll(merged) } }
             return results.take(limit)
         }
 
@@ -1104,7 +1104,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             }
         }
 
-        if (contextBefore.isNotEmpty()) {
+        if (!contextBefore.isNullOrEmpty()) {
             val ctxWords = contextWordMatches(lowerPrefix, contextBefore, limit)
             if (ctxWords.isNotEmpty()) { val ctxSet = ctxWords.map { it.lowercase() }.toSet(); val merged = ctxWords + results.filter { it.lowercase() !in ctxSet }; results.clear(); results.addAll(merged) }
         }

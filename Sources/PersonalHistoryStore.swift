@@ -590,7 +590,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     if results.count >= limit { break }
                 }
             }
-            if !contextBefore.isEmpty { let ctxNext = Self.contextWordMatches(prefix: "", in: contextBefore, limit: 3).filter { $0 != prev }; if !ctxNext.isEmpty { let ctxSet = Set(ctxNext); results = ctxNext + results.filter { !ctxSet.contains($0.lowercased()) } } }
+            if let contextBefore, !contextBefore.isEmpty { let ctxNext = Self.contextWordMatches(prefix: "", in: contextBefore, limit: 3).filter { $0 != prev }; if !ctxNext.isEmpty { let ctxSet = Set(ctxNext); results = ctxNext + results.filter { !ctxSet.contains($0.lowercased()) } } }
             return Array(results.prefix(limit))
         }
         let pattern = prefix + "%"
@@ -662,7 +662,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
         }
 
-        if !contextBefore.isEmpty {
+        if let contextBefore, !contextBefore.isEmpty {
             let ctxWords = Self.contextWordMatches(prefix: lowerPrefix, in: contextBefore, limit: limit)
             if !ctxWords.isEmpty { let ctxSet = Set(ctxWords.map { $0.lowercased() }); results = ctxWords + results.filter { !ctxSet.contains($0.lowercased()) } }
         }
@@ -1566,7 +1566,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// extractKeywords' rank>=400 topic filter made them unreachable as
     /// completions, so "Tell me done" + "D" offered nothing.
     static func salientContextScores(in context: String) -> [(word: String, score: Double)] {
-        let text = stripMetadata(context)
+        let text = stripMetadata(from: context)
         guard !text.isEmpty else { return [] }
         var quoted = Set<String>()
         for pair in ["\"", "\u{201c}", "`"] {
