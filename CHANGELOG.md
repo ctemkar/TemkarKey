@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.43 (202612221210) — 2026-12-22
+- Shorter suggestions: phrase suggestions capped at 6 words and generated replies at 10 words; candidate text about 25% smaller on iOS, Mac, and Android.
+
 ## v1.42 (202612221156) — 2026-12-22
 - Acceptance learning (Swift Mac + iOS): typed text and single-word completions teach personal history; accepted multi-word generated phrases record a separate capped acceptance signal that only boosts ranking in similar context.
 ## v1.41 (202612221142) — 2026-12-22
