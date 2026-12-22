@@ -347,16 +347,12 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun contextWords(prefix: String): List<String> {
-        val file = File(filesDir, "context.txt")
-        if (!file.exists()) return emptyList()
-        val raw = runCatching { file.readText() }.getOrNull().orEmpty()
-        if (raw.isEmpty()) return emptyList()
-        val seen = HashSet<String>()
-        val unique = raw.split(Regex("[^A-Za-z0-9]+"))
-            .filter { it.length >= 3 && seen.add(it.lowercase()) }
-        val lower = prefix.lowercase()
-        if (lower.isEmpty()) return unique.take(2)
-        return unique.filter { it.lowercase().startsWith(lower) && it.lowercase() != lower }.take(2)
+        // Captured notification/accessibility context, ranked by salience
+        // (recent/imperative/question/quoted/name), single-letter prefix ok.
+        return try {
+            val ctx = File(filesDir, "context.txt").takeIf { it.exists() }?.readText().orEmpty()
+            contextWordMatches(prefix, ctx, 3)
+        } catch (e: Exception) { emptyList() }
     }
 
     private fun rebuildKeyRows() {

@@ -590,6 +590,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     if results.count >= limit { break }
                 }
             }
+            if !contextBefore.isEmpty { let ctxNext = Self.contextWordMatches(prefix: "", in: contextBefore, limit: 3).filter { $0 != prev }; if !ctxNext.isEmpty { let ctxSet = Set(ctxNext); results = ctxNext + results.filter { !ctxSet.contains($0.lowercased()) } } }
             return Array(results.prefix(limit))
         }
         let pattern = prefix + "%"
@@ -661,6 +662,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
         }
 
+        if !contextBefore.isEmpty {
+            let ctxWords = Self.contextWordMatches(prefix: lowerPrefix, in: contextBefore, limit: limit)
+            if !ctxWords.isEmpty { let ctxSet = Set(ctxWords.map { $0.lowercased() }); results = ctxWords + results.filter { !ctxSet.contains($0.lowercased()) } }
+        }
         if Self.pastParticipleAuxiliaries.contains(prev) || prev.hasSuffix("'ve") || prev.hasSuffix("'d") {
             let ordered = results.enumerated().sorted { a, b in
                 let aPart = Self.looksLikePastParticiple(a.element)
@@ -1555,37 +1560,70 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "amazing", "excited", "laughing", "honestly", "basically", "seriously", "literally"
     ]
 
-    static func contextWordMatches(prefix: String, in conversationContext: String, limit: Int = 4) -> [String] {
-        let lowerPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard lowerPrefix.count >= 2 else { return [] }
-        var personaMatches: [String] = []
-        switch effectivePersona(for: conversationContext) {
-        case .tech:
-            personaMatches = techVocabulary.filter { $0.hasPrefix(lowerPrefix) && $0 != lowerPrefix }
-        case .business:
-            personaMatches = businessVocabulary.filter { $0.hasPrefix(lowerPrefix) && $0 != lowerPrefix }
-        case .casual:
-            personaMatches = casualVocabulary.filter { $0.hasPrefix(lowerPrefix) && $0 != lowerPrefix }
-        case .auto:
-            break
-        }
-        if conversationContext.isEmpty { return Array(personaMatches.prefix(limit)) }
-        let keywords = extractKeywords(from: conversationContext)
-        var seen = Set<String>()
-        var matches: [String] = []
-        for kw in keywords {
-            let lk = kw.lowercased()
-            if lk.hasPrefix(lowerPrefix), lk != lowerPrefix, seen.insert(lk).inserted {
-                matches.append(kw)
-                if matches.count >= limit { break }
+    /// Captured-context words ranked by salience, not dictionary frequency:
+    /// recent, quoted/copy lines, imperatives, questions and names score
+    /// highest. Common words ("done", "thanks") are not filtered out --
+    /// extractKeywords' rank>=400 topic filter made them unreachable as
+    /// completions, so "Tell me done" + "D" offered nothing.
+    static func salientContextScores(in context: String) -> [(word: String, score: Double)] {
+        let text = stripMetadata(context)
+        guard !text.isEmpty else { return [] }
+        var quoted = Set<String>()
+        for pair in ["\"", "\u{201c}", "`"] {
+            let close = pair == "\u{201c}" ? "\u{201d}" : pair
+            var rest = Substring(text)
+            while let a = rest.range(of: pair), let b = rest[a.upperBound...].range(of: close) {
+                for w in rest[a.upperBound..<b.lowerBound].lowercased().split(whereSeparator: { !$0.isLetter }) { quoted.insert(String(w)) }
+                rest = rest[b.upperBound...]
             }
         }
-        return matches
+        let stop: Set<String> = ["the","a","an","and","or","but","if","then","of","at","by","for","with","about","into","after","over","between","out","before","under","is","are","was","were","be","been","have","has","had","will","would","should","can","could","may","might","must","i","you","he","she","it","we","they","me","him","her","us","them","my","your","his","its","our","their","this","that","these","those","am","as","in","on","to","from","so","than","too","very","just","not"]
+        let imperatives: Set<String> = ["tell","say","write","type","send","reply","answer","confirm","check","please","ask","call","text","email","share","copy","paste","quote","note","remember","try","make","give","show","read","look","keep","add","remove","update","fix","run","open","close","start","stop","wait","let","use","take","put","set","get","bring","find","help"]
+        struct Tok { let raw: String; let word: String; let sentence: Int; let first: Bool }
+        var toks: [Tok] = []; var sentence = 0; var first = true
+        var terminators: [Int: Character] = [:]; var cur = ""
+        func flush() { if !cur.isEmpty { toks.append(Tok(raw: cur, word: cur.lowercased(), sentence: sentence, first: first)); first = false; cur = "" } }
+        for ch in text {
+            if ch.isLetter || (ch == "'" && !cur.isEmpty) { cur.append(ch) } else {
+                flush()
+                if ch == "." || ch == "!" || ch == "?" || ch.isNewline { terminators[sentence] = ch; sentence += 1; first = true }
+            }
+        }
+        flush()
+        guard !toks.isEmpty else { return [] }
+        let lastSentence = toks.map(\.sentence).max() ?? 0
+        var firstWord: [Int: String] = [:]
+        for t in toks where firstWord[t.sentence] == nil { firstWord[t.sentence] = t.word }
+        var best: [String: Double] = [:]; var lastPos: [String: Int] = [:]; var counts: [String: Int] = [:]
+        for (idx, t) in toks.enumerated() {
+            let w = t.word.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+            guard w.count >= 2, !stop.contains(w) else { continue }
+            var score = 2.0 * Double(idx + 1) / Double(toks.count)
+            if t.sentence == lastSentence { score += 1.5 } else if t.sentence == lastSentence - 1 { score += 0.75 }
+            if terminators[t.sentence] == "?" { score += 1.0 }
+            if let fw = firstWord[t.sentence], imperatives.contains(fw) { score += t.first ? 0.5 : 2.0 }
+            if quoted.contains(w) { score += 3.0 }
+            if !t.first, let f = t.raw.first, f.isUppercase { score += 1.5 }
+            if t.raw.count > 2, t.raw == t.raw.uppercased() { score += 0.5 }
+            counts[w, default: 0] += 1; lastPos[w] = idx
+            if score > (best[w] ?? -1) { best[w] = score }
+        }
+        return best.map { (word: $0.key, score: $0.value + min(0.9, 0.3 * Double(max(0, (counts[$0.key] ?? 1) - 1)))) }
+            .sorted { $0.score != $1.score ? $0.score > $1.score : (lastPos[$0.word] ?? 0) > (lastPos[$1.word] ?? 0) }
+    }
+
+    static func contextWordMatches(prefix: String, in conversationContext: String, limit: Int = 4) -> [String] {
+        let lowerPrefix = prefix.lowercased()
+        guard !conversationContext.isEmpty else { return [] }
+        if lowerPrefix.isEmpty { return Array(salientContextScores(in: conversationContext).prefix(limit).map(\.word)) }
+        return salientContextScores(in: conversationContext)
+            .filter { $0.word.hasPrefix(lowerPrefix) && $0.word != lowerPrefix }
+            .prefix(limit).map(\.word)
     }
 
     static func contextPhraseMatches(prefix: String, in conversationContext: String, limit: Int = 4) -> [String] {
         let lowerPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard lowerPrefix.count >= 2, !conversationContext.isEmpty else { return [] }
+        guard lowerPrefix.count >= 1, !conversationContext.isEmpty else { return [] }
         let stripped = stripMetadata(from: conversationContext)
         let words = stripped.components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } }

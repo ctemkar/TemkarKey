@@ -25,7 +25,7 @@ public sealed class PredictorEngine
     {
         _pendingCts?.Cancel();
         var trimmed = sentence.Trim();
-        if (!(previousWord != null && sentence.EndsWith(" ")) && trimmed.Length < 5 && prefix.Length < 2)
+        if (!(previousWord != null && sentence.EndsWith(" ")) && trimmed.Length < 5 && prefix.Length < 1)
         {
             // Never empty: guess common starters / completions instead of showing nothing.
             onResults(_store.GuessWords(prefix, previousWord ?? "", trimmed.Length == 0, [], 3));

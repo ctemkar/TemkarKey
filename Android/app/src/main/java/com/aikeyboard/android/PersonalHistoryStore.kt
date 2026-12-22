@@ -9,6 +9,67 @@ import java.util.zip.Inflater
 import kotlin.math.hypot
 import kotlin.math.min
 
+// Captured-context words ranked by salience, not dictionary frequency:
+// recent, quoted/copy lines, imperatives, questions and names score
+// highest. Common words ("done", "thanks") are not filtered out.
+fun salientContextScores(context: String): List<Pair<String, Double>> {
+    if (context.isBlank()) return emptyList()
+    val quoted = HashSet<String>()
+    for (pair in listOf('"' to '"', '\u201c' to '\u201d', '`' to '`')) {
+        var i = 0
+        while (true) {
+            val a = context.indexOf(pair.first, i); if (a < 0) break
+            val b = context.indexOf(pair.second, a + 1); if (b < 0) break
+            context.substring(a + 1, b).lowercase().split(Regex("[^a-z]+"))
+                .filter { it.isNotEmpty() }.forEach { quoted.add(it) }
+            i = b + 1
+        }
+    }
+    val stop = setOf("the","a","an","and","or","but","if","then","of","at","by","for","with","about","into","after","over","between","out","before","under","is","are","was","were","be","been","have","has","had","will","would","should","can","could","may","might","must","i","you","he","she","it","we","they","me","him","her","us","them","my","your","his","its","our","their","this","that","these","those","am","as","in","on","to","from","so","than","too","very","just","not")
+    val imperatives = setOf("tell","say","write","type","send","reply","answer","confirm","check","please","ask","call","text","email","share","copy","paste","quote","note","remember","try","make","give","show","read","look","keep","add","remove","update","fix","run","open","close","start","stop","wait","let","use","take","put","set","get","bring","find","help")
+    data class Tok(val raw: String, val word: String, val sentence: Int, val first: Boolean)
+    val toks = mutableListOf<Tok>(); var sentence = 0; var first = true
+    val terminators = HashMap<Int, Char>(); val cur = StringBuilder()
+    fun flush() { if (cur.isNotEmpty()) { val r = cur.toString(); toks.add(Tok(r, r.lowercase(), sentence, first)); first = false; cur.setLength(0) } }
+    for (ch in context) {
+        if (ch.isLetter() || (ch == '\'' && cur.isNotEmpty())) cur.append(ch) else {
+            flush()
+            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') { terminators[sentence] = ch; sentence++; first = true }
+        }
+    }
+    flush()
+    if (toks.isEmpty()) return emptyList()
+    val lastSentence = toks.maxOf { it.sentence }
+    val firstWord = HashMap<Int, String>()
+    for (t in toks) firstWord.putIfAbsent(t.sentence, t.word)
+    val best = HashMap<String, Double>(); val lastPos = HashMap<String, Int>(); val counts = HashMap<String, Int>()
+    for ((idx, t) in toks.withIndex()) {
+        val w = t.word.trim('\'')
+        if (w.length < 2 || stop.contains(w)) continue
+        var score = 2.0 * (idx + 1) / toks.size
+        if (t.sentence == lastSentence) score += 1.5 else if (t.sentence == lastSentence - 1) score += 0.75
+        if (terminators[t.sentence] == '?') score += 1.0
+        val fw = firstWord[t.sentence]
+        if (fw != null && imperatives.contains(fw)) score += if (t.first) 0.5 else 2.0
+        if (quoted.contains(w)) score += 3.0
+        if (!t.first && t.raw.first().isUpperCase()) score += 1.5
+        if (t.raw.length > 2 && t.raw == t.raw.uppercase()) score += 0.5
+        counts[w] = (counts[w] ?: 0) + 1; lastPos[w] = idx
+        if (score > (best[w] ?: -1.0)) best[w] = score
+    }
+    return best.entries.map { it.key to (it.value + minOf(0.9, 0.3 * maxOf(0, (counts[it.key] ?: 1) - 1))) }
+        .sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenByDescending { lastPos[it.first] ?: 0 })
+}
+
+fun contextWordMatches(prefix: String, conversationContext: String, limit: Int = 4): List<String> {
+    val lower = prefix.lowercase()
+    if (conversationContext.isBlank()) return emptyList()
+    if (lower.isEmpty()) return salientContextScores(conversationContext).take(limit).map { it.first }
+    return salientContextScores(conversationContext)
+        .filter { it.first.startsWith(lower) && it.first != lower }
+        .take(limit).map { it.first }
+}
+
 class PersonalHistoryStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, "history.db", null, 1) {
 
@@ -985,6 +1046,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                     if (results.size < limit && seen.add(w.lowercase())) results.add(w)
                 }
             }
+            if (contextBefore.isNotEmpty()) { val ctxNext = contextWordMatches("", contextBefore, 3).filter { it != prev }; if (ctxNext.isNotEmpty()) { val merged = ctxNext + results.filter { it.lowercase() !in ctxNext.toSet() }; results.clear(); results.addAll(merged) } }
             return results.take(limit)
         }
 
@@ -1042,6 +1104,10 @@ class PersonalHistoryStore private constructor(context: Context) :
             }
         }
 
+        if (contextBefore.isNotEmpty()) {
+            val ctxWords = contextWordMatches(lowerPrefix, contextBefore, limit)
+            if (ctxWords.isNotEmpty()) { val ctxSet = ctxWords.map { it.lowercase() }.toSet(); val merged = ctxWords + results.filter { it.lowercase() !in ctxSet }; results.clear(); results.addAll(merged) }
+        }
         if (pastParticipleAuxiliaries.contains(prev) || prev.endsWith("'ve") || prev.endsWith("'d")) {
             return results.sortedByDescending { looksLikePastParticiple(it) }.take(limit)
         }
