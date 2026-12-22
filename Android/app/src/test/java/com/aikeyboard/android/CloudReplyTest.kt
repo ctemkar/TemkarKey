@@ -21,6 +21,20 @@ class CloudReplyTest {
         assertEquals(1, capped.size)
         assertEquals("Thanks, I will check the report tonight.", capped[0])
     }
+    @Test fun syntheticBilingualThreadLabelsVoices() {
+        // Synthetic invented thread: Thai speaker + translator bot + short English replies.
+        val prompt = CloudReply.userPrompt("Chat", listOf(false to "สวัสดีค่ะ พรุ่งนี้เจอกันไหม", false to "EN: Hello, shall we meet tomorrow?", true to "Ok see you then", false to "Translation: Sure thing"), "")
+        assertTrue(prompt.contains("Them: สวัสดี"))
+        assertTrue(prompt.contains("Translator: Hello, shall we meet tomorrow?"))
+        assertTrue(prompt.contains("Me: Ok see you then"))
+        assertTrue(prompt.contains("Translator: Sure thing"))
+        val system = CloudReply.systemPrompt()
+        assertTrue(system.contains("Translator:"))
+        assertTrue(system.contains("language and terse style of the Me:"))
+        assertTrue(system.contains("never invent commitments"))
+        assertEquals(listOf("Ok", "Yes, exactly"), CloudReply.parseReplies("Ok" + "\n" + "Yes, exactly"))
+    }
+
     @Test fun notConfiguredWhenDisabled() {
         assertTrue(!CloudReply.isConfigured(false, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, "key")); assertTrue(!CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, ""))
         assertTrue(CloudReply.isConfigured(true, CloudReply.DEFAULT_ENDPOINT, CloudReply.DEFAULT_MODEL, "key")); assertEquals("gemini-3.5-flash-lite", CloudReply.DEFAULT_MODEL)
