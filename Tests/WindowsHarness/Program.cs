@@ -60,7 +60,7 @@ Check("No phrases while a word is half typed (Can you se)", !midWord.Any(s => s.
 store.RecordSentence("The pills still don't show up on the ios for the phrases and I need this fixed today please");
 var thR = engine.Predict("th", "", "th", null);
 Check("Long history sentence never shown as a suggestion (th)", !thR.Any(s => s.Split(' ').Length > 6), string.Join(",", thR));
-// Shared cross-platform vectors (Tests/shared_vectors.json). C# asserts prefix_matches and
+for (int i = 0; i < 10; i++) store.RecordWord("done", "me"); Thread.Sleep(800); var dGuess = store.GuessWords("D", null, new List<string> { "do", "did", "don't", "doctor", "doctor's" }, 6); Check("done x10 in D top5", dGuess.Take(5).Any(w => w.Equals("done", StringComparison.OrdinalIgnoreCase)), string.Join(",", dGuess)); Check("done x10 in D top3", dGuess.Take(3).Any(w => w.Equals("done", StringComparison.OrdinalIgnoreCase)), string.Join(",", dGuess)); var tellGuess = store.GuessWords("d", "me", new List<string> { "done", "do", "did" }, 6); Check("Tell me done first", tellGuess.FirstOrDefault()?.Equals("done", StringComparison.OrdinalIgnoreCase) == true, string.Join(",", tellGuess)); // Shared cross-platform vectors (Tests/shared_vectors.json). C# asserts prefix_matches and
 // relevant_phrases; llm_valid/normalize_casing/tidy_casing are Swift-only and reported skipped.
 {
     string? FindVectors() {
