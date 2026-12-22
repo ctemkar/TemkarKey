@@ -431,6 +431,21 @@ struct PhraseRowTests {
         check("v135-allows-send-you-the-email", store.grammarJunctionOK(context: "I'll send you ", phrase: "the email now."), "")
         check("llm-reply-10-words-ok", store.llmPhraseIsValid(context:"", phrase:"Thanks, I will check the report tonight.", prefix:""), "")
     check("llm-reply-12-words-fails", !store.llmPhraseIsValid(context:"", phrase:"Thanks, I will check the report, and send you an update tonight.", prefix:""), "")
-
+        let accTmp = FileManager.default.temporaryDirectory.appendingPathComponent("acceptance_\(UUID().uuidString).sqlite")
+    let acc = PersonalHistoryStore(databaseURL: accTmp)
+    acc.recordAcceptedSuggestion("zebra quokka lantern", context: "are you free", previousWord: "free")
+    acc.flush()
+    check("acceptance-not-authored", !acc.userVocabHas("zebra") && !acc.userVocabHas("quokka") && acc.acceptanceCount(context: "are you free", phrase: "zebra quokka lantern") == 1, "")
+    check("acceptance-boost-positive", acc.acceptanceBoost(context: "are you free", phrase: "zebra quokka lantern") > 0, "")
+    check("acceptance-boost-capped", PersonalHistoryStore.acceptanceBoostValue(count: 10000, exactContext: true) == 30 && PersonalHistoryStore.acceptanceBoostValue(count: 1, exactContext: true) < 30, "")
+    acc.recordAcceptedSuggestion("itinerary", context: "see the", previousWord: "the")
+    acc.flush()
+    check("word-completion-learned", acc.userVocabHas("itinerary"), "")
+    acc.recordAcceptance(context: "aren't", phrase: "sure yet")
+    acc.flush()
+    let ranked = acc.relevantPhrases(["good enough now", "sure yet"], sentence: "aren't ", hasTrailingSpace: true, prefix: "", previousWord: "aren't", topWords: ["good", "sure"], hasConversation: false, limit: 2)
+    check("acceptance-boosts-ranking", ranked.first == "sure yet", "\(ranked)")
+    try? FileManager.default.removeItem(at: accTmp)
+    
     }
 }

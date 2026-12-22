@@ -13,7 +13,7 @@ reply feature with your own API key.**
 
 ## On-device learning
 
-TemkarKey learns from text you type and from suggestions you insert, so
+TemkarKey learns personal history from text you type and from single-word completions you tap. Accepted multi-word generated phrases are stored separately on-device (context key, phrase, count, last-used time) only as a capped ranking signal, never as authored history, so
 predictions improve over time. This personal history (words, word pairs, and
 short phrases) is stored only in the app's private storage on your device. It
 is not uploaded, synced, or shared. On Android, app backup is disabled

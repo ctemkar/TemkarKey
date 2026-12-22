@@ -3,7 +3,10 @@
 A cross-platform predictive keyboard: next-word and phrase prediction from
 your own typing history, typo correction, grammar guards, and reply-phrase (phrase suggestions up to 6 words, generated replies up to 10 words, shown in smaller candidate text)
 suggestions from context. Learning happens on-device in a personal history
-store; generated/accepted suggestions are never learned as if you typed them.
+store. Typed text and single-word completions you tap teach personal history;
+accepted multi-word generated phrases are never learned as if you typed them —
+they only record a separate, capped acceptance signal that boosts that phrase
+in similar context.
 
 Current version is in [`VERSION`](VERSION); history is in
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -51,7 +54,7 @@ The Xcode project is generated with XcodeGen (`iOS/project.yml`,
 deployment target 17.0, Swift 6). A fresh clone does **not** build iOS
 as-is: `Deps/` at the repo root (llama.xcframework and the SmolLM2 GGUF model for the
 optional on-device LLM) is gitignored and must be supplied locally first.
-Run `bash iOS/fetch_deps.sh` to fetch and verify them (sources, expected layout, and overrides are documented in the script header; `--check` verifies only).
+Run `bash iOS/fetch_deps.sh` to fetch and verify them at pinned revisions with SHA-256 checks (sources, expected layout, and overrides are documented in the script header; `--check` verifies only).
 
 ### Windows
 
