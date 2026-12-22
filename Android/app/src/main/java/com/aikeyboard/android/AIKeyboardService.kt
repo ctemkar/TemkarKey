@@ -151,6 +151,18 @@ class AIKeyboardService : InputMethodService() {
 
         topBar.addView(cScroll)
         topBar.addView(pBtn)
+        val shotBtn = makeUtilityButton("📸", isDark).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply { marginEnd = dp(4) }
+            setOnClickListener {
+                val service = ConversationContextService.instance
+                if (service == null) {
+                    android.widget.Toast.makeText(this@AIKeyboardService, "Enable TemkarKey context in Accessibility settings first", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    service.captureScreenshotContext { ok -> mainHandler.post { android.widget.Toast.makeText(this@AIKeyboardService, if (ok) "Screenshot saved on-device (OCR coming; screen text context is active)" else "Screenshot failed", android.widget.Toast.LENGTH_LONG).show() } }
+                }
+            }
+        }
+        topBar.addView(shotBtn)
         topBar.addView(sBtn)
         root.addView(topBar)
 
