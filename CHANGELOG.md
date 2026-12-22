@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.42 (202612221156) — 2026-12-22
+- Acceptance learning (Swift Mac + iOS): typed text and single-word completions teach personal history; accepted multi-word generated phrases record a separate capped acceptance signal that only boosts ranking in similar context.
+
 ## v1.40 (202612221008) — 2026-12-22
 - Android: declare INTERNET permission (only) so cloud replies can reach the provider; previously cloud requests failed without it.
 - Permission audit: AndroidManifest, iOS entitlements/Info.plist, and Windows capabilities reviewed and documented; allowlist test asserts the Android manifest declares INTERNET and no other permissions.
