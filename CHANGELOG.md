@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.45 (202612221900) — 2026-12-22
+- Android acceptance-learning mirror of Swift: accepted_phrases table (same schema), capped log-scaled boost, three-way rule (typed + word completions authored; multi-word generated = acceptance signal only, never authored history), stable phrase re-ranking. JVM tests mirror the Swift cases; SQLite store parts are not JVM-testable without a device/Robolectric. C# mirror not done: Windows core has no personal-history store yet, so there is nothing clean to mirror into. Screenshot OCR (PR A) deferred: ML Kit bundled text recognition has no Thai script support, and Tesseract would need bundled eng+tha traineddata/native binaries, which conflicts with the no-binaries rule and size budget — options to be decided separately.
+
 ## v1.44 (202612221240) — 2026-12-22
 - Reply context: translator-aware prompts and Them:/Translator:/Me: labeling; replies follow your language and terse style, short acknowledgements allowed, no invented commitments or amounts. iOS one-tap copied context and screenshot share flow; Android own typed/sent messages included as Me: lines plus accessibility screenshot capture stored on-device (OCR TODO); Mac menu-bar context-captured indicator.
 
