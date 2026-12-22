@@ -80,6 +80,7 @@ func runSharedVectors() {
             let got = st.prefixMatches(prefix: s(c, "prefix"), previousWord: s(c, "previousWord"), limit: 8, includeUncensoredFallback: false, contextBefore: s(c, "contextBefore"))
             var ok = true
             if let first = c["expectFirst"] as? String { ok = ok && got.first == first }
+        if let minCount = c["expectMinCount"] as? Int { ok = ok && got.count >= minCount }
             for w in arr(c, "expectContains") { ok = ok && got.contains(w) }
             for w in arr(c, "expectExcludes") { ok = ok && !got.contains(w) }
             check(name, ok, got.joined(separator: ","))

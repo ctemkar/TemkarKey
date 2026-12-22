@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.48 (202612230100) - 2026-12-23
+- Context-aware completion: captured window/conversation words now boost prefix and next-word candidates by salience (recent, imperative, question, quoted/copy lines, names) on Mac, iOS, Android, and Windows, instead of dictionary frequency alone. Common context words such as "done" are no longer filtered out, and a single typed letter (for example "D" after "Tell me done") shows the candidate panel with "done" first.
+
 ## v1.47 (202612222300) — 2026-12-22
 - Cloud AI setup: Mac menu-bar Settings window and guided iOS/Android setup with Gemini defaults, masked key entry, explicit consent, free-key links, connection tests, persistent onboarding, and status. API keys use macOS/iOS Keychain and Android Keystore-backed AES-GCM; legacy preference keys must be re-entered, and cloud requests remain blocked until both enabled and consented.
 - Phrase completions: remove already-typed leading words and dedupe contained/equivalent completions across Apple and Android; "Oh\nYou s" keeps "slept a lot" (not "You slept a lot") while preserving distinct continuations. Added shared-logic and Android unit coverage.

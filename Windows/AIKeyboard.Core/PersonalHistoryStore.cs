@@ -316,6 +316,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
     {
         var own = UserWordPicks(prefix, previousWord, limit); if (prefix.Length == 0 && contextBefore != null) own = own.Where(w => PersonalNextWordAllowed(w, contextBefore)).ToList();
         var baseList = PrefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore);
+        if (!string.IsNullOrEmpty(contextBefore)) { var ctxWords = ContextWordMatches(prefix, contextBefore, prefix.Length == 0 ? 1 : limit); if (ctxWords.Count > 0) { var ctxSet = new HashSet<string>(ctxWords.Select(w => w.ToLowerInvariant())); var rest = baseList.Where(w => !ctxSet.Contains(w.ToLowerInvariant())).ToList(); if (prefix.Length == 0) rest.InsertRange(Math.Min(2, rest.Count), ctxWords); else rest.InsertRange(0, ctxWords); baseList = rest; } }
         if (own.Count == 0) return baseList;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return (prefix.Length == 0 ? baseList.Concat(own) : own.Concat(baseList)).Where(w => seen.Add(w)).Take(limit).ToList();
@@ -749,23 +750,67 @@ public sealed partial class PersonalHistoryStore : IDisposable
             .ToList();
     }
 
-    public static List<string> ContextWordMatches(string prefix, string conversationContext, int limit = 4)
+    // Captured-context words ranked by salience, not dictionary frequency:
+    // recent, quoted/copy lines, imperatives, questions and names score
+    // highest. Common words ("done", "thanks") are not filtered out.
+    public static List<(string Word, double Score)> SalientContextScores(string context)
     {
-        var lowerPrefix = prefix.Trim().ToLowerInvariant();
-        if (lowerPrefix.Length < 2 || string.IsNullOrEmpty(conversationContext)) return [];
-        var keywords = ExtractKeywords(conversationContext);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var matches = new List<string>();
-        foreach (var kw in keywords)
+        var text = StripMetadata(context ?? "");
+        if (string.IsNullOrWhiteSpace(text)) return new();
+        var quoted = new HashSet<string>();
+        foreach (var (open, close) in new[] { ('"', '"'), ('\u201c', '\u201d'), ('`', '`') })
         {
-            var lk = kw.ToLowerInvariant();
-            if (lk.StartsWith(lowerPrefix, StringComparison.Ordinal) && lk != lowerPrefix && seen.Add(lk))
+            var i = 0;
+            while (true)
             {
-                matches.Add(kw);
-                if (matches.Count >= limit) break;
+                var a = text.IndexOf(open, i); if (a < 0) break;
+                var b = text.IndexOf(close, a + 1); if (b < 0) break;
+                foreach (var w in text.Substring(a + 1, b - a - 1).ToLowerInvariant().Split(new[] { ' ', '\t', '\n', '\r', '.', ',', '!', '?', ';', ':', '(', ')', '[', ']' }, StringSplitOptions.RemoveEmptyEntries)) quoted.Add(w.Trim('\''));
+                i = b + 1;
             }
         }
-        return matches;
+        var stop = new HashSet<string> { "the","a","an","and","or","but","if","then","of","at","by","for","with","about","into","after","over","between","out","before","under","is","are","was","were","be","been","have","has","had","will","would","should","can","could","may","might","must","i","you","he","she","it","we","they","me","him","her","us","them","my","your","his","its","our","their","this","that","these","those","am","as","in","on","to","from","so","than","too","very","just","not" };
+        var imperatives = new HashSet<string> { "tell","say","write","type","send","reply","answer","confirm","check","please","ask","call","text","email","share","copy","paste","quote","note","remember","try","make","give","show","read","look","keep","add","remove","update","fix","run","open","close","start","stop","wait","let","use","take","put","set","get","bring","find","help" };
+        var toks = new List<(string Raw, string Word, int Sentence, bool First)>();
+        var sentence = 0; var first = true; var terminators = new Dictionary<int, char>(); var cur = "";
+        void Flush() { if (cur.Length > 0) { toks.Add((cur, cur.ToLowerInvariant(), sentence, first)); first = false; cur = ""; } }
+        foreach (var ch in text)
+        {
+            if (char.IsLetter(ch) || (ch == '\'' && cur.Length > 0)) cur += ch;
+            else { Flush(); if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') { terminators[sentence] = ch; sentence++; first = true; } }
+        }
+        Flush();
+        if (toks.Count == 0) return new();
+        var lastSentence = toks.Max(t => t.Sentence);
+        var firstWord = new Dictionary<int, string>();
+        foreach (var t in toks) firstWord.TryAdd(t.Sentence, t.Word);
+        var best = new Dictionary<string, double>(); var lastPos = new Dictionary<string, int>(); var counts = new Dictionary<string, int>();
+        for (var idx = 0; idx < toks.Count; idx++)
+        {
+            var t = toks[idx]; var w = t.Word.Trim('\'');
+            if (w.Length < 2 || stop.Contains(w)) continue;
+            var score = 2.0 * (idx + 1) / toks.Count;
+            if (t.Sentence == lastSentence) score += 1.5; else if (t.Sentence == lastSentence - 1) score += 0.75;
+            if (terminators.TryGetValue(t.Sentence, out var term) && term == '?') score += 1.0;
+            if (firstWord.TryGetValue(t.Sentence, out var fw) && imperatives.Contains(fw)) score += t.First ? 0.5 : 2.0;
+            if (quoted.Contains(w)) score += 3.0;
+            if (!t.First && char.IsUpper(t.Raw[0])) score += 1.5;
+            if (t.Raw.Length > 2 && t.Raw == t.Raw.ToUpperInvariant()) score += 0.5;
+            counts[w] = counts.GetValueOrDefault(w) + 1; lastPos[w] = idx;
+            if (score > best.GetValueOrDefault(w, -1)) best[w] = score;
+        }
+        return best.Select(kv => (kv.Key, kv.Value + Math.Min(0.9, 0.3 * Math.Max(0, counts.GetValueOrDefault(kv.Key, 1) - 1))))
+            .OrderByDescending(x => x.Item2).ThenByDescending(x => lastPos.GetValueOrDefault(x.Key)).ToList();
+    }
+
+    public static List<string> ContextWordMatches(string prefix, string conversationContext, int limit = 4)
+    {
+        var lower = (prefix ?? "").ToLowerInvariant();
+        if (string.IsNullOrEmpty(conversationContext)) return new();
+        if (lower.Length == 0) return SalientContextScores(conversationContext).Take(limit).Select(x => x.Word).ToList();
+        return SalientContextScores(conversationContext)
+            .Where(x => x.Word.StartsWith(lower) && x.Word != lower)
+            .Take(limit).Select(x => x.Word).ToList();
     }
 
     public static List<string> ContextPhraseMatches(string prefix, string conversationContext, int limit = 4)

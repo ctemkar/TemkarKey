@@ -173,7 +173,7 @@ final class PredictorEngine: @unchecked Sendable {
         let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         let allowEmptyContext = trimmed.isEmpty && !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // 1.7: an empty field goes on to the work item, which answers the other person's latest message when there is one.
-        guard allowEmptyContext || trimmed.isEmpty || (previousWord != nil && sentence.hasSuffix(" ")) || trimmed.count >= 5 || prefix.count >= 2 else {
+        guard allowEmptyContext || trimmed.isEmpty || (previousWord != nil && sentence.hasSuffix(" ")) || trimmed.count >= 5 || prefix.count >= 1 else {
             let g = store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: trimmed.isEmpty, have: [], count: 3)
             DispatchQueue.main.async { completion(g) }
             return

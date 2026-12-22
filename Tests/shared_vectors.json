@@ -13,41 +13,69 @@
     {
       "kind": "prefix_matches",
       "name": "personal-history leak gate: vietnam must not surface in an unrelated context",
-      "recordSentences": ["i live in vietnam", "i live in a house"],
-      "recordWords": ["vietnam"],
+      "recordSentences": [
+        "i live in vietnam",
+        "i live in a house"
+      ],
+      "recordWords": [
+        "vietnam"
+      ],
       "prefix": "",
       "previousWord": "in",
       "contextBefore": "we met in",
-      "expectExcludes": ["vietnam"]
+      "expectExcludes": [
+        "vietnam"
+      ]
     },
     {
       "kind": "prefix_matches",
       "name": "five-vs-fine ranking: five offered and fine withheld after 'in'",
-      "recordSentences": ["i'll be there in five", "i'll be there in five", "it will be fine"],
+      "recordSentences": [
+        "i'll be there in five",
+        "i'll be there in five",
+        "it will be fine"
+      ],
       "recordWords": [],
       "prefix": "",
       "previousWord": "in",
       "contextBefore": "i'll be there in",
-      "expectContains": ["five"],
-      "expectExcludes": ["fine"]
+      "expectContains": [
+        "five"
+      ],
+      "expectExcludes": [
+        "fine"
+      ]
     },
     {
       "kind": "relevant_phrases",
       "name": "mid-word phrase filter: only phrases completing the typed letters",
-      "phrases": ["send it", "see you soon", "good morning"],
+      "phrases": [
+        "send it",
+        "see you soon",
+        "good morning"
+      ],
       "sentence": "i will se",
       "hasTrailingSpace": false,
       "prefix": "se",
       "previousWord": "will",
-      "topWords": ["send", "see"],
+      "topWords": [
+        "send",
+        "see"
+      ],
       "hasConversation": true,
-      "expectContains": ["send it"],
-      "expectExcludes": ["good morning"]
+      "expectContains": [
+        "send it"
+      ],
+      "expectExcludes": [
+        "good morning"
+      ]
     },
     {
       "kind": "relevant_phrases",
       "name": "no conversation context: personal phrases must not leak at sentence start",
-      "phrases": ["see you in vietnam soon"],
+      "phrases": [
+        "see you in vietnam soon"
+      ],
       "sentence": "",
       "hasTrailingSpace": false,
       "prefix": "",
@@ -66,15 +94,15 @@
     },
     {
       "kind": "llm_valid",
-        "name": "reply-length gate: 8-word grammatical reply passes in reply mode",
-        "context": "",
-        "prefix": "",
-        "phrase": "Thanks, I will check the report tonight.",
-        "expectValid": true
-      },
-      {
-        "kind": "llm_valid",
-        "name": "reply-length gate: broken reply fails in reply mode",
+      "name": "reply-length gate: 8-word grammatical reply passes in reply mode",
+      "context": "",
+      "prefix": "",
+      "phrase": "Thanks, I will check the report tonight.",
+      "expectValid": true
+    },
+    {
+      "kind": "llm_valid",
+      "name": "reply-length gate: broken reply fails in reply mode",
       "context": "",
       "prefix": "",
       "phrase": "He go to the office and he go home again tonight.",
@@ -127,6 +155,81 @@
       "name": "tidy casing: stray capital is repaired",
       "word": "readY",
       "expect": "ready"
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "context Tell me done + D -> done first",
+      "recordSentences": [],
+      "recordWords": [],
+      "prefix": "d",
+      "previousWord": "",
+      "contextBefore": "Tell me done",
+      "expectFirst": "done",
+      "expectContains": [
+        "done"
+      ],
+      "expectMinCount": 3
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "recent imperative context beats frequency and older context",
+      "recordSentences": [],
+      "recordWords": [],
+      "prefix": "d",
+      "previousWord": "",
+      "contextBefore": "We discussed deadlines and delivery dates earlier today. Tell me done",
+      "expectFirst": "done",
+      "expectContains": [
+        "done"
+      ]
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "quoted copy line boosts prefix completion",
+      "recordSentences": [],
+      "recordWords": [],
+      "prefix": "t",
+      "previousWord": "",
+      "contextBefore": "Please reply \"thanks for the update\" when ready",
+      "expectFirst": "thanks",
+      "expectContains": [
+        "thanks"
+      ]
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "question and name context boosts prefix completion",
+      "recordSentences": [],
+      "recordWords": [],
+      "prefix": "p",
+      "previousWord": "",
+      "contextBefore": "Did Kai confirm the venue? Ask Priya about parking",
+      "expectFirst": "priya",
+      "expectContains": [
+        "priya"
+      ]
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "single-letter prefix has panel candidates",
+      "recordSentences": [],
+      "recordWords": [],
+      "prefix": "d",
+      "previousWord": "",
+      "contextBefore": "",
+      "expectMinCount": 3
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "context boosts next-word candidates",
+      "recordSentences": [],
+      "recordWords": [],
+      "prefix": "",
+      "previousWord": "tell",
+      "contextBefore": "Tell me done",
+      "expectContains": [
+        "done"
+      ]
     }
   ]
 }

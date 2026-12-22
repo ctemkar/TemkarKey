@@ -102,6 +102,7 @@ Check("Long history sentence never shown as a suggestion (th)", !thR.Any(s => s.
             }
             var ok = true;
             if (c.TryGetProperty("expectFirst", out var ef)) ok = ok && got.FirstOrDefault() == ef.GetString();
+            if (c.TryGetProperty("expectMinCount", out var em)) ok = ok && got.Count >= em.GetInt32();
             if (B(c, "expectEmpty")) ok = ok && got.Count == 0;
             foreach (var w in Arr(c, "expectContains")) ok = ok && got.Contains(w);
             foreach (var w in Arr(c, "expectExcludes")) ok = ok && !got.Contains(w);

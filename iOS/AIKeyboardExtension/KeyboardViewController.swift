@@ -338,15 +338,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
               !raw.isEmpty else {
             return []
         }
-        let tokens = raw.components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.count >= 3 && $0.count <= 24 && $0.allSatisfy { ch in ch.isASCII && ch.isLetter } }
-        var seen = Set<String>()
-        let unique = tokens.filter { seen.insert($0.lowercased()).inserted }
-        let lowerPrefix = prefix.lowercased()
-        if lowerPrefix.isEmpty {
-            return Array(unique.prefix(2))
-        }
-        return Array(unique.filter { $0.lowercased().hasPrefix(lowerPrefix) && $0.lowercased() != lowerPrefix }.prefix(2))
+        // Captured context ranked by salience (recent/imperative/question/
+        // quoted/name), not oldest-first; single-letter prefix included.
+        let salient = PersonalHistoryStore.salientContextScores(in: raw).map(\.word)
+        if prefix.isEmpty { return Array(salient.prefix(3)) }
+        let lower = prefix.lowercased()
+        return Array(salient.filter { $0.hasPrefix(lower) && $0 != lower }.prefix(3))
     }
 
     @objc private func pasteContextFromClipboard() {
