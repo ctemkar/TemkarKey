@@ -65,6 +65,14 @@ dotnet run --project Tests/WindowsHarness
 
 Core library and test harness only; see `Windows/README.md`.
 
+## Reply context
+
+Reply suggestions label voices as `Them:`, `Translator:`, and `Me:`. Translator-bot lines (for example `EN:` or `Translation:`) are used only to understand the other person; they never become your style or personal history. Replies follow the language and terse style of your `Me:` lines, may be short acknowledgements like "Ok", and must not invent commitments, prices, or amounts.
+
+- **Mac:** the window-context reader reads visible chat text (both sides) plus your own recent typed/sent messages. The menu bar shows `TemkarKey` and adds a check mark when window context is captured.
+- **Android:** incoming notifications and accessibility screen text are `Them:`; messages you type and send with TemkarKey are remembered per app in memory and included as `Me:` lines. The clipboard button captures copied context. The camera button (accessibility service enabled, Android 11+) saves a screenshot on-device only; Android OCR is not in the codebase yet, so screen-text context remains the usable source until OCR is added. Re-enable the accessibility service after updating so the screenshot capability takes effect.
+- **iPhone:** an iOS keyboard cannot screenshot the host app. Screenshot the chat, tap Share, choose TemkarKey, then return to the chat; the share extension reads the screenshot on-device and keeps context for 5 minutes. Or copy chat text and tap **Use copied context** in the keyboard; dismissing does nothing and copied text is never auto-learned. Your typed draft and history are the `Me:` source.
+
 ## Tests
 
 ```sh
