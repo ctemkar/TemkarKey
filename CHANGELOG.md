@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.41 (202612221142) — 2026-12-22
+- iOS: pin llama.cpp and model dependencies to exact revisions with SHA-256 verification in fetch_deps.sh.
+
 ## v1.40 (202612221008) — 2026-12-22
 - Android: declare INTERNET permission (only) so cloud replies can reach the provider; previously cloud requests failed without it.
 - Permission audit: AndroidManifest, iOS entitlements/Info.plist, and Windows capabilities reviewed and documented; allowlist test asserts the Android manifest declares INTERNET and no other permissions.
