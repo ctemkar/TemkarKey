@@ -1916,7 +1916,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let agree = Set(topWords.prefix(6).map { $0.lowercased() })
         let prev = previousWord.lowercased()
         let typed = prefix.lowercased().trimmingCharacters(in: .punctuationCharacters)
-        let phrases = phrases.enumerated().sorted { a, b in let ba = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: a.element); let bb = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: b.element); return ba != bb ? ba > bb : a.offset < b.offset }.map { $$0.element }
+        let phrases = phrases.enumerated().sorted { a, b in let ba = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: a.element); let bb = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: b.element); return ba != bb ? ba > bb : a.offset < b.offset }.map { $0.element }
         let ctxTokens = Set(contextText.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
         var seen = Set<String>()
         var out: [String] = []
