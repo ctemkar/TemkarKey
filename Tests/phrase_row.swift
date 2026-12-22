@@ -441,7 +441,7 @@ struct PhraseRowTests {
     check("word-completion-learned", acc.userVocabHas("itinerary"), "")
     acc.recordAcceptance(context: "aren't", phrase: "sure yet")
     acc.flush()
-    let ranked = acc.relevantPhrases(["your patience today", "your help today"], sentence: "thanks for ", hasTrailingSpace: true, prefix: "", previousWord: "for", topWords: [], hasConversation: false, limit: 2)
+    let ranked = acc.relevantPhrases(["good enough now", "sure yet"], sentence: "aren't ", hasTrailingSpace: true, prefix: "", previousWord: "for", topWords: [], hasConversation: false, limit: 2)
     check("acceptance-boosts-ranking", ranked.first == "sure yet", "\(ranked)")
     try? FileManager.default.removeItem(at: accTmp)
     check("llm-reply-long-ok", store.llmPhraseIsValid(context:"", phrase:"Thanks, I will check the report, and send you an update tonight.", prefix:"") && !store.llmPhraseIsValid(context:"I think ", phrase:"Thanks, I will check the report, and send you an update tonight.", prefix:""), "12-word reply passes in reply mode only"); check("llm-reply-long-broken-blocked", !store.llmPhraseIsValid(context:"", phrase:"He go to the office and he go home again tonight.", prefix:"") && !store.llmPhraseIsValid(context:"", phrase:"Thanks I will check the report and send you a detailed update with all of the numbers before the meeting tomorrow morning", prefix:""), "broken and over-20-word replies blocked"); check("v135-blocks-think-miss-the", !store.grammarJunctionOK(context: "I don't think ", phrase: "miss the old settings."), "")
