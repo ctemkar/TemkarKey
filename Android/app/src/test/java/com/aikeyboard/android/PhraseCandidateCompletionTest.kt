@@ -37,4 +37,16 @@ class PhraseCandidateCompletionTest {
             PhraseCandidateCompletion.dedupe(listOf("ⓘ Status", "a lot", "slept a lot"), 4)
         )
     }
+
+    @Test
+    fun doesNotStripWordsFromAnEarlierLine() {
+        assertEquals(
+            "Oh you slept",
+            PhraseCandidateCompletion.stripTypedWords("Oh you slept", "Oh\nYou ")
+        )
+        assertEquals(
+            "slept a lot",
+            PhraseCandidateCompletion.stripTypedWords("You slept a lot", "Oh\nYou ")
+        )
+    }
 }

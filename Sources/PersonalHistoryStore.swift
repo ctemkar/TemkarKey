@@ -734,8 +734,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     func sentenceMatches(startingWith text: String, conversationContext: String = "", limit: Int = 6) -> [String] {
-        let hasTrailingSpace = text.last?.isWhitespace == true
-        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentLine = String(text.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
+        let hasTrailingSpace = currentLine.last?.isWhitespace == true
+        var trimmed = currentLine.trimmingCharacters(in: .whitespacesAndNewlines)
         if hasTrailingSpace, !trimmed.isEmpty {
             var parts = trimmed.split(separator: " ").map(String.init)
             if let last = parts.last, let fix = typoCorrection(for: last) {
@@ -2014,10 +2015,16 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let maxWords = min(maxWords, 6) // hard cap: phrase suggestions <= 6 words
         let phrases = phrases.enumerated().sorted { a, b in let ba = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: a.element); let bb = acceptanceBoost(context: sentence.isEmpty ? contextText : sentence, phrase: b.element); return ba != bb ? ba > bb : a.offset < b.offset }.map { $0.element }
         let ctxTokens = Set(contextText.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
+        let phraseCtx: String = {
+            if atStart { return "" }
+            if midWord, sentence.lowercased().hasSuffix(typed), !typed.isEmpty { return String(sentence.dropLast(typed.count)) }
+            return sentence
+        }()
         var seen = Set<String>()
         var out: [String] = []
         for raw in phrases {
-            let phrase = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let completion = Self.completionPhrase(raw, context: phraseCtx) else { continue }
+            let phrase = completion.trimmingCharacters(in: .whitespacesAndNewlines)
             let tokens = phrase.split(separator: " ").map {
                 $0.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
             }.filter { !$0.isEmpty }
@@ -2039,7 +2046,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     if letters.isEmpty || t.contains(where: { $0.isNumber }) { return true }
                     if (TypoCorrector.shared.rank(of: letters) ?? Int.max) < 1500 { return true }
                     if ctxTokens.contains(letters) { return true }
-                    return userWordCount(letters) >= 1
+                    return userWordCount(letters) >= 1 || userVocabHas(letters)
                 }
                 guard supported else { continue }
             }
@@ -2052,11 +2059,6 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
             guard clean else { continue }
             // v1.13: the phrase has to continue the words already typed, not merely start with a common word.
-            let phraseCtx: String = {
-                if atStart { return "" }
-                if midWord, sentence.lowercased().hasSuffix(typed), !typed.isEmpty { return String(sentence.dropLast(typed.count)) }
-                return sentence
-            }()
             let leadIsPill = agree.contains(first) || (midWord && first.hasPrefix(typed))
             guard phraseContinuesContext(context: phraseCtx, phrase: phrase, trustLead: leadIsPill) else { continue }
             out.append(phrase)
@@ -2734,6 +2736,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// is one he has typed or a curated pair, or (one word of context) the pair is known. Stops "for the same time",
     /// "call you are typing ..." that are fine inside their own sentence but not after this context.
     func junctionNatural(context: String, phrase: String, relaxed: Bool = false) -> Bool {
+        let context = String(context.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
         var marked = Self.ctxTokensMarked(context)
         if !context.isEmpty, !(context.last?.isWhitespace ?? true), !marked.isEmpty { marked.removeLast() }
         if let b = marked.lastIndex(where: { $0.brk }) { marked = Array(marked[(b + 1)...]) }
@@ -2955,6 +2958,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     static func phraseContextWords(_ context: String) -> [String] {
+        let context = String(context.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
         var marked = ctxTokensMarked(context)
         if !context.isEmpty, !(context.last?.isWhitespace ?? true), !marked.isEmpty { marked.removeLast() }
         if let b = marked.lastIndex(where: { $0.brk }) { marked = Array(marked[(b + 1)...]) }
@@ -3865,7 +3869,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// prefix of an earlier kept phrase ("knock on the door." + "knock on the door, please.").
     static func completionPhrase(_ phrase: String, context: String) -> String? {
         let phraseWords = phrase.split(whereSeparator: \.isWhitespace).map(String.init)
-        let contextWords = context.split(whereSeparator: \.isWhitespace).map(String.init)
+        let currentLine = context.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+        let contextWords = currentLine.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !phraseWords.isEmpty, !contextWords.isEmpty else { return phrase }
         func key(_ word: String) -> String {
             word.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))

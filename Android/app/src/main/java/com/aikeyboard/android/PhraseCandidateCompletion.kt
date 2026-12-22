@@ -3,7 +3,7 @@ package com.aikeyboard.android
 object PhraseCandidateCompletion {
     fun stripTypedWords(phrase: String, context: String): String? {
         val phraseWords = phrase.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val contextWords = context.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val contextWords = context.substringAfterLast('\n').trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (phraseWords.isEmpty() || contextWords.isEmpty()) return phrase
         val maxMatch = minOf(contextWords.size, phraseWords.size)
         for (count in maxMatch downTo 1) {

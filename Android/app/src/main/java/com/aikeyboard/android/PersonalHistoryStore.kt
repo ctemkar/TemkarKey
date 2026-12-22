@@ -1071,8 +1071,9 @@ class PersonalHistoryStore private constructor(context: Context) :
     }
 
     fun sentenceMatches(text: String, conversationContext: String = "", limit: Int = 6): List<String> {
-        val hasTrailingSpace = text.lastOrNull()?.isWhitespace() == true
-        val trimmed = text.trim()
+        val currentLine = text.substringAfterLast('\n')
+        val hasTrailingSpace = currentLine.lastOrNull()?.isWhitespace() == true
+        val trimmed = currentLine.trim()
         val contextKeywords = extractKeywords(conversationContext)
 
         val allSaved = mutableListOf<String>()
@@ -2384,10 +2385,15 @@ class PersonalHistoryStore private constructor(context: Context) :
         val typed = prefix.lowercase().trim { !it.isLetterOrDigit() }
         val maxWords = minOf(maxWords, 6) // hard cap: phrase suggestions <= 6 words
         val ctxTokens = contextText.lowercase().split(Regex("[^\\p{L}']+")).filter { it.isNotEmpty() }.toSet()
+        val phraseCtx = when {
+            atStart -> ""
+            midWord && typed.isNotEmpty() && sentence.lowercase().endsWith(typed) -> sentence.dropLast(typed.length)
+            else -> sentence
+        }
         val seen = HashSet<String>()
         val out = ArrayList<String>()
         for (raw in phrases) {
-            val phrase = raw.trim()
+            val phrase = completionPhrase(raw, phraseCtx)?.trim() ?: continue
             val tokens = phrase.split(Regex("\\s+")).map { it.lowercase().trim { c -> !c.isLetterOrDigit() && c != '\'' && c != '’' } }
                 .filter { it.isNotEmpty() }
             val first = tokens.firstOrNull() ?: continue
@@ -2424,11 +2430,6 @@ class PersonalHistoryStore private constructor(context: Context) :
             }
             if (!clean) continue
             // v1.23 (parity with Swift v1.13/v1.15): the phrase has to continue the words already typed.
-            val phraseCtx = when {
-                atStart -> ""
-                midWord && typed.isNotEmpty() && sentence.lowercase().endsWith(typed) -> sentence.dropLast(typed.length)
-                else -> sentence
-            }
             val leadIsPill = first in agree || (midWord && first.startsWith(typed))
             if (!phraseContinuesContext(phraseCtx, phrase, leadIsPill)) continue
             out.add(phrase)
@@ -2865,8 +2866,9 @@ class PersonalHistoryStore private constructor(context: Context) :
     }
 
     fun phraseContextWords(context: String): List<String> {
-        var marked = ctxTokensMarkedK(context)
-        if (context.isNotEmpty() && context.lastOrNull()?.isWhitespace() != true && marked.isNotEmpty()) marked = marked.dropLast(1)
+        val currentLine = context.substringAfterLast('\n')
+        var marked = ctxTokensMarkedK(currentLine)
+        if (currentLine.isNotEmpty() && currentLine.lastOrNull()?.isWhitespace() != true && marked.isNotEmpty()) marked = marked.dropLast(1)
         val b = marked.indexOfLast { it.second }
         if (b >= 0) marked = marked.drop(b + 1)
         return marked.map { it.first.lowercase().replace('\u2019', '\'') }
