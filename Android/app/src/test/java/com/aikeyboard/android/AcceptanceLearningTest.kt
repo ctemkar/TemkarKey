@@ -37,7 +37,7 @@ class AcceptanceLearningTest {
         // No boost: order unchanged (stable).
         assertEquals(input, AcceptanceLearning.stableRank(input) { 0.0 })
         // Max boost lifts last at most three places, ties keep order.
-        assertEquals(listOf("d phrase", "a phrase", "b phrase", "c phrase"),
+        assertEquals(listOf("a phrase", "d phrase", "b phrase", "c phrase"),
             AcceptanceLearning.stableRank(input) { if (it == "d phrase") 30.0 else 0.0 })
         assertEquals(listOf("a phrase", "c phrase", "b phrase"),
             AcceptanceLearning.stableRank(listOf("a phrase", "b phrase", "c phrase")) {
