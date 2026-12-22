@@ -4296,7 +4296,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if let f = fix0, lw == f { return true }
             return lw.hasPrefix(lp0) && isPresentableWord(lw)
         }.forEach(add)
-        if let f = fix0, f != lp0, out.count < count { add(f) }         // v1.50: a word he types often/recently must not be buried under dictionary         // frequency ("D" -> Do/Did/Don't/Doctor, no "done"): his top personal         // completions take slots 2-3, keeping any context pick first.         if !prefix.isEmpty {             var slot = min(1, out.count)             for w in userWordPicks(prefix: prefix, previousWord: previousWord, limit: 3) where slot < 3 {                 if seen.insert(w.lowercased()).inserted { out.insert(w, at: slot); slot += 1 }             }         }
+        if let f = fix0, f != lp0, out.count < count { add(f) }         /* v1.50: personal completions take slots 2-3, context pick stays first */ if !prefix.isEmpty { var slot = min(1, out.count); for w in userWordPicks(prefix: prefix, previousWord: previousWord, limit: 3) where slot < 3 { if seen.insert(w.lowercased()).inserted { out.insert(w, at: slot); slot += 1 } } }
         if out.count >= count && (prefix.isEmpty || isKnownWord(prefix) || out.contains(where: { $0.lowercased().hasPrefix(prefix.lowercased()) && $0.count > prefix.count })) { return out }
         let prev = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
         if prefix.isEmpty {
