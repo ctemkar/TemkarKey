@@ -19,7 +19,7 @@ object AcceptanceLearning {
         if (selected.trim().contains(' ')) Signal.ACCEPTANCE_ONLY else Signal.AUTHORED
 
     fun contextTokens(context: String): List<String> =
-        context.lowercase().split { !it.isLetterOrDigit() && it != '\'' }.filter { it.isNotEmpty() }
+        context.lowercase().map { if (it.isLetterOrDigit() || it == '\'') it else ' ' }.joinToString("").split(' ').filter { it.isNotEmpty() }
 
     /** Last up-to-three context tokens, as in Swift acceptanceContextKey. */
     fun contextKey(context: String): String = contextTokens(context).takeLast(3).joinToString(" ")
