@@ -953,3 +953,34 @@ private static func foundationContinuations(sentence: String, incoming: String?,
 }
 #endif
 }
+
+
+// MARK: - Candidate panel show/hide decision (pure, unit-tested)
+
+/// Single source of truth for whether typing may show the candidate panel.
+/// v1.48 fixed PredictorEngine for one-letter prefixes, but the Mac
+/// controller still gated on prefix.count >= 2, so one typed letter in a
+/// short/empty field never reached the predictor and no panel appeared.
+/// Keep this logic here, in a file the CI test binaries compile, so the
+/// controller path itself is covered by tests.
+enum CandidatePanelDecision {
+    /// One typed letter is always enough to predict completions, even with
+    /// zero captured context. With no prefix (next-word prediction after a
+    /// space) a short sentence still needs a minimum length.
+    static func shouldPredict(prefix: String, sentence: String) -> Bool {
+        !prefix.isEmpty || sentence.count >= 5
+    }
+
+    /// Show the panel whenever there is at least one candidate that adds
+    /// something beyond the literal typed prefix. A literal-only list is
+    /// the only non-empty case that hides the panel.
+    static func shouldShow(candidates: [String], prefix: String) -> Bool {
+        candidates.contains { $0.lowercased() != prefix.lowercased() }
+    }
+
+    /// One support-readable diagnostic line: version, how many candidates
+    /// were computed, and whether any surrounding context was captured.
+    static func diagnosticLine(version: String, candidateCount: Int, contextCaptured: Bool, prefixCount: Int) -> String {
+        "TemkarKey panel diag version=\(version) candidates=\(candidateCount) contextCaptured=\(contextCaptured ? "Y" : "N") prefixCount=\(prefixCount)"
+    }
+}
