@@ -42,7 +42,7 @@ cd Android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-`compileSdk`/`targetSdk` 37, `minSdk` 26, JDK 17. The visible version is
+`compileSdk`/`targetSdk` 37, `minSdk` 26, JDK 17. Android permissions: exactly one uses-permission, INTERNET, for optional Cloud AI replies (keyboard works offline; no runtime permission is requested); accessibility/notification-listener are user-enabled bound services, not uses-permissions. No RECORD_AUDIO, READ_CONTACTS, POST_NOTIFICATIONS, or VIBRATE. The visible version is
 read from `../VERSION`.
 
 ### iOS
@@ -102,8 +102,8 @@ A keyboard sees everything typed, so the defaults matter:
   never hardcode an API key.
 - iOS requests open access and can read the clipboard for reply phrases;
   clipboard content must never be persisted into personal history.
-- Android declares INTERNET, RECORD_AUDIO (dictation), READ_CONTACTS,
-  POST_NOTIFICATIONS, and a notification-listener service (reply context).
+- Android declares exactly one uses-permission: INTERNET, for the optional Cloud AI replies (off unless you configure a provider/key; the keyboard works fully offline). It also declares bound services (accessibility and
+  notification-listener services, enabled only by you in system settings; these are not uses-permissions). It does NOT declare RECORD_AUDIO, READ_CONTACTS, POST_NOTIFICATIONS, or VIBRATE: no dictation, contacts, notification-posting, or vibration code exists yet (add the permission only with that feature). No runtime permission is requested, on first launch or later.
   Each permission should stay justified by a feature the user enabled.
 
 ## Repo notes

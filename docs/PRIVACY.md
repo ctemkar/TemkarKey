@@ -68,6 +68,8 @@ Models) generate suggestions without sending your text anywhere.
 
 ## Android permissions and services
 
+Android declares exactly one `uses-permission`: `INTERNET`, used only for the optional cloud replies above (off unless you configure a provider and your own key; the keyboard works fully offline, and no runtime permission is requested on first launch or later). The two services below are bound services you enable in system settings, not `uses-permission` entries. TemkarKey does NOT declare `RECORD_AUDIO`, `READ_CONTACTS`, `POST_NOTIFICATIONS`, or `VIBRATE`: it has no dictation, contacts, notification-posting, or vibration feature, so it does not access your microphone or contacts and does not post notifications. If such a feature is added later, its permission and this section must be added together.
+
 - **Notification access (optional, off until you grant it):** lets TemkarKey
   use an incoming message's text as conversation context for reply
   suggestions. Notification content is processed on device only and is not
@@ -75,17 +77,6 @@ Models) generate suggestions without sending your text anywhere.
 - **Accessibility context service (optional, off until you enable it):** reads
   the visible conversation in the current app to build reply context, on
   device only, for the same purpose.
-- **Contacts (if granted):** used on device to suggest contact names while
-  typing. Contacts are not uploaded.
-- **Microphone (if granted):** used for voice typing/dictation input. Audio is
-  processed for transcription; TemkarKey does not record or upload audio for
-  any other purpose.
-
-> Maintainer note (remove before publishing): as of 2026-12-21 the Android
-> manifest declares no `uses-permission` entries at all, so contacts/
-> microphone/cloud features cannot work on Android until the corresponding
-> permissions are added and declared in Play Console. Keep this section in
-> sync with the shipped manifest.
 
 ## Data deletion
 
