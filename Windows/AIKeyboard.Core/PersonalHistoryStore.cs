@@ -316,7 +316,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
     {
         var own = UserWordPicks(prefix, previousWord, limit); if (prefix.Length == 0 && contextBefore != null) own = own.Where(w => PersonalNextWordAllowed(w, contextBefore)).ToList();
         var baseList = PrefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore);
-        if (!string.IsNullOrEmpty(contextBefore)) { var ctxWords = ContextWordMatches(prefix, contextBefore, limit); if (ctxWords.Count > 0) { var ctxSet = new HashSet<string>(ctxWords.Select(w => w.ToLowerInvariant())); baseList = ctxWords.Concat(baseList.Where(w => !ctxSet.Contains(w.ToLowerInvariant()))).ToList(); } }
+        if (!string.IsNullOrEmpty(contextBefore)) { var ctxWords = ContextWordMatches(prefix, contextBefore, prefix.Length == 0 ? 1 : limit); if (ctxWords.Count > 0) { var ctxSet = new HashSet<string>(ctxWords.Select(w => w.ToLowerInvariant())); var rest = baseList.Where(w => !ctxSet.Contains(w.ToLowerInvariant())).ToList(); if (prefix.Length == 0) rest.InsertRange(Math.Min(2, rest.Count), ctxWords); else rest.InsertRange(0, ctxWords); baseList = rest; } }
         if (own.Count == 0) return baseList;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return (prefix.Length == 0 ? baseList.Concat(own) : own.Concat(baseList)).Where(w => seen.Add(w)).Take(limit).ToList();

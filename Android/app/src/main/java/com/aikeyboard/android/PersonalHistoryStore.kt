@@ -1046,7 +1046,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                     if (results.size < limit && seen.add(w.lowercase())) results.add(w)
                 }
             }
-            if (!contextBefore.isNullOrEmpty()) { val ctxNext = contextWordMatches("", contextBefore, 3).filter { it != prev }; if (ctxNext.isNotEmpty()) { val merged = ctxNext + results.filter { it.lowercase() !in ctxNext.toSet() }; results.clear(); results.addAll(merged) } }
+            if (!contextBefore.isNullOrEmpty()) { val ctxNext = contextWordMatches("", contextBefore, 1).filter { it != prev }; if (ctxNext.isNotEmpty()) { val rest = results.filter { it.lowercase() !in ctxNext.toSet() }.toMutableList(); rest.addAll(minOf(2, rest.size), ctxNext); results.clear(); results.addAll(rest) } }
             return results.take(limit)
         }
 

@@ -590,7 +590,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     if results.count >= limit { break }
                 }
             }
-            if let contextBefore, !contextBefore.isEmpty { let ctxNext = Self.contextWordMatches(prefix: "", in: contextBefore, limit: 3).filter { $0 != prev }; if !ctxNext.isEmpty { let ctxSet = Set(ctxNext); results = ctxNext + results.filter { !ctxSet.contains($0.lowercased()) } } }
+            if let contextBefore, !contextBefore.isEmpty { let ctxNext = Self.contextWordMatches(prefix: "", in: contextBefore, limit: 1).filter { $0 != prev }; if !ctxNext.isEmpty { let ctxSet = Set(ctxNext); var rest = results.filter { !ctxSet.contains($0.lowercased()) }; rest.insert(contentsOf: ctxNext, at: min(2, rest.count)); results = rest } }
             return Array(results.prefix(limit))
         }
         let pattern = prefix + "%"
