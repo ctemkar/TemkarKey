@@ -391,7 +391,7 @@ public sealed partial class PersonalHistoryStore
             var lw = h.ToLowerInvariant();
             if (prefix.Length == 0 || lw == lp || (fix0 != null && lw == fix0) || (lw.StartsWith(lp) && IsPresentableWord(lw))) Add(h);
         }
-        if (fix0 != null && fix0 != lp && outList.Count < count) Add(fix0);         // v1.50: frequent/recent personal completions take slots 2-3, not buried         // under dictionary frequency ("D" -> Do/Did/Don't/Doctor, no "done").         if (prefix.Length > 0)         {             var slot = Math.Min(1, outList.Count);             foreach (var w in UserWordPicks(prefix, previousWord, 3))             {                 if (slot >= 3) break;                 if (seen.Add(w.ToLowerInvariant())) { outList.Insert(slot, w); slot++; }             }         }
+        if (fix0 != null && fix0 != lp && outList.Count < count) Add(fix0);         /* v1.50: personal completions take slots 2-3 */ if (prefix.Length > 0) { var slot = Math.Min(1, outList.Count); foreach (var w in UserWordPicks(prefix, previousWord, 3)) { if (slot >= 3) break; if (seen.Add(w.ToLowerInvariant())) { outList.Insert(slot, w); slot++; } } }
         bool Completes() => outList.Any(w => w.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && w.Length > prefix.Length);
         if (outList.Count >= count && (prefix.Length == 0 || IsKnownWord(prefix) || Completes())) return outList;
         var prev = previousWord.ToLowerInvariant().Trim('.', ',', '!', '?', ';', ':', '"');
