@@ -31,7 +31,7 @@ struct TestRunner {
         precondition(snippets.count == 2, "Expected 2 style snippets")
         precondition(elapsedMs < 5.0, "Expected < 5 ms query time, got \(elapsedMs) ms")
 
-        let engine = PredictorEngine(store: store)
+        for _ in 0..<10 { store.recordWord("done", previousWord: "me") }; store.flush(); let dGuess = store.guessWords(prefix: "D", previousWord: nil, have: ["do", "did", "don't", "doctor", "doctor's"], count: 6); precondition(dGuess.prefix(5).map { $0.lowercased() }.contains("done"), "Expected done x10 in D top5, got \(dGuess)"); precondition(dGuess.prefix(3).map { $0.lowercased() }.contains("done"), "Expected done x10 in D top3, got \(dGuess)"); let tellGuess = store.guessWords(prefix: "d", previousWord: "me", have: ["done", "do", "did"], count: 6); precondition(tellGuess.first?.lowercased() == "done", "Expected Tell me done first, got \(tellGuess)"); let engine = PredictorEngine(store: store)
         let sema = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var predicted: [String] = []
         engine.predictSentences(sentence: "I am hea", prefix: "hea", previousWord: "am") { results in
