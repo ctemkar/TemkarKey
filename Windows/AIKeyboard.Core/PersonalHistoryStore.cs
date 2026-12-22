@@ -1011,6 +1011,8 @@ public sealed partial class PersonalHistoryStore : IDisposable
         ["hope"] = ["you", "to", "that", "this"],
         ["sounds"] = ["good", "great", "like"],
         ["looking"] = ["forward", "for", "at"],
+        ["slept"] = ["a lot", "very well", "well", "late", "early"],
+        ["woke"] = ["up late", "up early", "up", "up feeling"],
         ["forgot"] = ["to", "where", "what", "about", "that", "my"],
         ["forget"] = ["to", "about", "what", "where", "that", "it"],
         ["remember"] = ["where", "what", "when", "that", "how", "if"],

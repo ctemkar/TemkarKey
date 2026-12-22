@@ -77,7 +77,7 @@ final class WindowContextReader: @unchecked Sendable {
                 // The other person's messages: skip the field being typed in and secure fields.
                 collectVisibleText(from: win, depth: 0, maxDepth: 40, skip: focusedElement, into: &snippets)
                 if !snippets.isEmpty {
-                    let joined = snippets.suffix(14).joined(separator: " | ")
+                    let joined = Self.cleanWindowTexts(snippets).suffix(20).joined(separator: " | ")
                     parts.append("Visible: \(String(joined.suffix(1400)))")
                 }
             }
@@ -88,6 +88,7 @@ final class WindowContextReader: @unchecked Sendable {
             if !parts.contains(where: { $0.hasPrefix("Visible: ") }) { parts.append("Visible: " + banner) } else { parts.append(banner) }
         }
         let summary = parts.joined(separator: " | ")
+        Self.lastDiagnostic = summary.isEmpty ? (AXIsProcessTrusted() ? "empty: no visible AX text collected" : "empty: Accessibility not trusted") : "captured (summary.count) chars"
         lock.lock()
         lastFetchTime = now
         cachedContext = summary
@@ -116,6 +117,26 @@ final class WindowContextReader: @unchecked Sendable {
         return String(msg.prefix(300))
     }
 
+
+    // v1.46: filter UI chrome / chat-list noise (synthetic LINE-like
+    // pattern), keep conversation lines, label translator lines.
+    static func cleanWindowTexts(_ texts: [String]) -> [String] {
+        let chrome: Set<String> = ["search","chats","chat","home","friends","settings","send","type a message","message","more","back","call","video call","voice call","add friend","timeline","wallet","today","yesterday"]
+        var seen = Set<String>(); var out: [String] = []
+        for raw in texts {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let low = t.lowercased()
+            if t.count < 2 || chrome.contains(low) { continue }
+            if low.hasPrefix("search") && t.count < 20 { continue }
+            // timestamps / unread badges from chat-list rows
+            if t.range(of: "^[0-9]{1,2}:[0-9]{2} ?(am|pm)?$", options: [.regularExpression, .caseInsensitive]) != nil { continue }
+            if t.range(of: "^[0-9]+$", options: .regularExpression) != nil { continue }
+            let labelled = (low.contains("translator") || low.contains("translated")) ? "Translator: " + t : t
+            if seen.insert(labelled.lowercased()).inserted { out.append(labelled) }
+        }
+        return Array(out.suffix(40))
+    }
+    static private(set) var lastDiagnostic = "not captured yet"
     private func stringAttribute(_ attr: String, on element: AXUIElement) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success,
@@ -125,13 +146,13 @@ final class WindowContextReader: @unchecked Sendable {
     }
 
     private func collectVisibleText(from element: AXUIElement, depth: Int, maxDepth: Int, skip: AXUIElement? = nil, into out: inout [String]) {
-        guard depth <= maxDepth, out.count < 60 else { return }
+        guard depth <= maxDepth, out.count < 90 else { return }
         if let skip, CFEqual(skip, element) { return }
         if stringAttribute(kAXSubroleAttribute, on: element) == (kAXSecureTextFieldSubrole as String) { return }
 
         if let role = stringAttribute(kAXRoleAttribute, on: element),
            role == kAXStaticTextRole as String
-            || role == kAXTextAreaRole as String
+            || role == kAXTextAreaRole as String || ["AXWebArea","AXGroup","AXHeading","AXLink","AXCell","AXRow"].contains(role)
             || role == kAXTextFieldRole as String {
             if let text = stringAttribute(kAXValueAttribute, on: element)
                 ?? stringAttribute(kAXTitleAttribute, on: element)
@@ -150,7 +171,7 @@ final class WindowContextReader: @unchecked Sendable {
               let children = childrenRef as? [AXUIElement] else { return }
 
         // Focus on the tail of child lists where recent messages/content usually live
-        let slice = children.count > 16 ? Array(children.suffix(16)) : children
+        let slice = children.count > 24 ? Array(children.suffix(24)) : children
         for child in slice {
             if out.count >= 60 { break }
             collectVisibleText(from: child, depth: depth + 1, maxDepth: maxDepth, skip: skip, into: &out)

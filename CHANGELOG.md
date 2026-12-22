@@ -1,5 +1,10 @@
 # TemkarKey changelog
 
+## v1.46 (202612222200) — 2026-12-22
+- Collocation ranking: slept/woke/thank-you/see-you etc. multiword pills rank top-3 (You slept -> a lot), newline context preserved, function-word phrases gated, 5 scrollable/wrappable options on iOS/Mac, Android/Windows collocation mirror.
+- Mac window reading: AXWebArea/group/heading/link/cell/row text, chrome/chat-list filtering, translator labeling, capture diagnostic; context feeds phrase forecasting.
+- Cloud AI automated setup deferred to v1.47 with design in docs/CLOUD_AI_SETUP.md (no Terminal defaults).
+
 ## v1.45 (202612221900) — 2026-12-22
 - Android acceptance-learning mirror of Swift: accepted_phrases table (same schema), capped log-scaled boost, three-way rule (typed + word completions authored; multi-word generated = acceptance signal only, never authored history), stable phrase re-ranking. JVM tests mirror the Swift cases; SQLite store parts are not JVM-testable without a device/Robolectric. C# mirror not done: Windows core has no personal-history store yet, so there is nothing clean to mirror into. Screenshot OCR (PR A) deferred: ML Kit bundled text recognition has no Thai script support, and Tesseract would need bundled eng+tha traineddata/native binaries, which conflicts with the no-binaries rule and size budget — options to be decided separately.
 
