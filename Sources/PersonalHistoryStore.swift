@@ -1141,11 +1141,31 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "home": ["now", "soon", "later", "by", "at", "tomorrow"]
     ]
 
+    // v1.46: general verb/adverbial collocations. Multiword pills rank
+    // alongside single words; keyed by last word, plus two-word keys.
+    static let collocationContinuations: [String: [String]] = [
+        "slept": ["a lot", "very well", "well", "late", "early"],
+        "woke": ["up late", "up early", "up", "up feeling"],
+        "you slept": ["a lot", "very well", "well", "late", "early"],
+        "woke up": ["late", "early", "feeling", "at"],
+        "thank": ["you so much", "you very much", "you"],
+        "thank you": ["so much", "very much", "for"],
+        "see you": ["tomorrow", "later", "soon", "then"],
+        "feel": ["much better", "better", "good", "tired"],
+        "feeling": ["much better", "better", "good", "tired"],
+        "worked": ["very hard", "hard", "late", "well"],
+        "ate": ["a lot", "too much", "well"],
+        "drank": ["a lot", "too much", "some water"],
+        "walked": ["a lot", "home", "together"],
+        "waited": ["a long time", "for you", "too long"],
+        "miss": ["you so much", "you a lot", "you"],
+        "love": ["you so much", "you a lot", "you"],
+    ]
     static func contextualNextWords(for sentence: String) -> [String] {
         let words = sentence
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-            .split(separator: " ")
+            .components(separatedBy: .whitespacesAndNewlines)
             .map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "'"))) }
             .filter { !$0.isEmpty }
         if words.count >= 3 {
@@ -1154,8 +1174,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
         if words.count >= 2 {
             let twoKey = "\(words[words.count - 2]) \(words[words.count - 1])"
+            if let hit = collocationContinuations[twoKey] { return hit }
             if let hit = commonTwoWordNextWords[twoKey] { return hit }
         }
+        if let last = words.last, let hit = collocationContinuations[last] { return hit }
         if let last = words.last, let hit = commonOneWordNextWords[last] { return hit }
         return []
     }
@@ -4045,12 +4067,12 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 }
             }
         }
-        return (ws, Array((rec + ordered).prefix(4)))
+        return (ws, Array((rec + ordered).prefix(5)))
     }
 
     /// 2-4 word phrases that extend the top word pills (all complete real or learned words), his own
     /// sentences first, then n-grams, then common continuations. Never repeats a word pill or an excluded phrase.
-    func extendWordsToPhrases(words: [String], prefix: String, exclude: [String], limit: Int = 3, maxWords: Int = 4, context: String = "") -> [String] {
+    func extendWordsToPhrases(words: [String], prefix: String, exclude: [String], limit: Int = 5, maxWords: Int = 4, context: String = "") -> [String] {
         if !prefix.isEmpty && Self.isRepeatedLetterMash(prefix) { return [] }
         var seen = Set<String>()
         for e in exclude + words { seen.insert(e.lowercased().trimmingCharacters(in: .whitespaces)) }

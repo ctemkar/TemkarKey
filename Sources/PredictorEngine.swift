@@ -404,7 +404,7 @@ final class PredictorEngine: @unchecked Sendable {
             do { var seenN = Set<String>(); phraseCands = phraseCands.filter { seenN.insert(normP($0)).inserted } }
             phraseCands = phraseCands.filter { p in !phraseCands.contains { q in normP(q).count > normP(p).count && normP(q).hasPrefix(normP(p) + " ") } }
             do { let fctx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count)); phraseCands = phraseCands.filter { self.store.ownFragmentOK(context: fctx, phrase: $0) } }
-            var phraseList: [String] = Array(phraseCands.prefix(3))
+            var phraseList: [String] = Array(phraseCands.prefix(5))
             // Keep the bar full: a 4th word when there are fewer than 2 phrases.
             if phraseList.count < 3, wordPills.count > wordsFinal.count {
                 // Keep literal (offset 0) plus at least 3 completions when a prefix is typed.
@@ -414,7 +414,7 @@ final class PredictorEngine: @unchecked Sendable {
             do {
                 let actx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
                 let al = self.store.alignPhrases(words: wordsFinal, phrases: phraseList, prefix: prefix, context: actx, recalled: recalled)
-                wordsFinal = al.words; phraseList = Array(al.phrases.prefix(3))
+                wordsFinal = al.words; phraseList = Array(al.phrases.prefix(5))
             }
             wordsFinal = self.store.withLiteralAndPossessives(wordsFinal, prefix: prefix)   // keep literal/'s after align
             if !prefix.isEmpty { wordsFinal = self.store.moreCompletions(wordsFinal, prefix: prefix) }
@@ -423,7 +423,7 @@ final class PredictorEngine: @unchecked Sendable {
             let confNow: [String] = (prefix.isEmpty || endsPunct) ? PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence) : []
             if !confNow.isEmpty {
                 var seenC = Set<String>()
-                phraseList = Array((confNow + phraseList).filter { seenC.insert($0.lowercased()).inserted }.prefix(3))
+                phraseList = Array((confNow + phraseList).filter { seenC.insert($0.lowercased()).inserted }.prefix(5))
             }
             if !replyNow.isEmpty {
                 var seenR = Set<String>()

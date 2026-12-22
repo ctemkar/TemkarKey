@@ -203,7 +203,7 @@ final class CandidatePanel: NSPanel {
         // 1.8: first word row shows a few options + chevron for the rest (iOS-style).
         // 1.8: keep literal + 3 completions visible (screenshot bar); chevron for the rest.
         let hasLiteral = wordGroup.first.map { !$0.1.contains(" ") && $0.1 == typedLiteral } ?? false
-        let collapsedMax = hasLiteral ? 4 : 3
+        let collapsedMax = 5
         let wordsToShow: [(Int, String)]
         let wordsHidden: [(Int, String)]
         if !expandedMore && wordGroup.count > collapsedMax {

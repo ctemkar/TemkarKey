@@ -439,6 +439,8 @@ class PersonalHistoryStore private constructor(context: Context) :
         )
 
         private val commonContinuationPhrases = mapOf(
+        "slept" to listOf("a lot", "very well", "well", "late", "early"),
+        "woke" to listOf("up late", "up early", "up", "up feeling"),
             "forgot" to listOf("where you were", "what you said", "to tell you", "about that"),
             "forget" to listOf("about it", "to tell you", "where you were", "what I said"),
             "remember" to listOf("where you were", "what you said", "when we met"),

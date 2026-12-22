@@ -1295,7 +1295,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 let actx = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
                 let al = store.alignPhrases(words: uniqueWords, phrases: uniquePhrases, prefix: prefix, context: actx, recalled: recalled)
                 uniqueWords = al.words
-                uniquePhrases = Array(al.phrases.prefix(3))
+                uniquePhrases = Array(al.phrases.prefix(5))
             }
             // Literal + 's must survive alignPhrases (otherwise Yesterday's disappears).
             uniqueWords = store.withLiteralAndPossessives(uniqueWords, prefix: prefix)
@@ -1540,7 +1540,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
         }()
         let hasLit = !typedNowForCollapse.isEmpty && words.first == typedNowForCollapse
-        let collapseN = hasLit ? 4 : 3
+        let collapseN = 5
         let collapsed = (!expandedWordMore && words.count > collapseN) ? Array(words.prefix(collapseN)) : words
         currentCandidates = collapsed
         currentPhrases = phrases
@@ -1715,7 +1715,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private func attachPhraseStackIfNeeded() {
         if phraseStack.superview !== phraseScrollView {
             phraseScrollView.addSubview(phraseStack)
-            let w = phraseStack.widthAnchor.constraint(equalTo: phraseScrollView.frameLayoutGuide.widthAnchor)
+            let w = phraseStack.widthAnchor.constraint(greaterThanOrEqualTo: phraseScrollView.frameLayoutGuide.widthAnchor)
             let h = phraseStack.heightAnchor.constraint(equalTo: phraseScrollView.frameLayoutGuide.heightAnchor)
             phraseStackWidthConstraint = w
             phraseStackHeightConstraint = h
