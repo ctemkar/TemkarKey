@@ -3646,7 +3646,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }()
         if hasNonTimeColon || (trimmed.filter({ $0 == "\"" }).count % 2 == 1) { return false }
         let rawTokens = trimmed.split(separator: " ").map(String.init)
-        guard rawTokens.count >= 2 && rawTokens.count <= (isReply ? 20 : 6) else { return false }
+        guard rawTokens.count >= 2 && rawTokens.count <= (isReply ? 10 : 6) else { return false }
         for tok in rawTokens {
             guard llmWordOK(tok) else { return false }
         }
