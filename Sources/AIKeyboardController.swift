@@ -197,7 +197,7 @@ final class AIKeyboardController: IMKInputController {
                     guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
                     self.currentCandidates = suggestions
                 self.searchApps = false
-                    Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                    Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                     let initSel = self.initialTabIndex(for: suggestions)
                     self.selectedIndex = initSel
                     self.hasNavigatedCandidates = false
@@ -254,7 +254,7 @@ final class AIKeyboardController: IMKInputController {
                             guard let self, self.isServerActive, self.predictionGeneration == expectedGen, !suggestions.isEmpty else { return }
                             self.currentCandidates = suggestions
                 self.searchApps = false
-                            Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                            Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                             let initSel = self.initialTabIndex(for: suggestions)
                             self.selectedIndex = initSel
                             self.hasNavigatedCandidates = false
@@ -325,7 +325,7 @@ final class AIKeyboardController: IMKInputController {
 
         if showAppSuggestions(query: updatedSentence) { return insertedCapital }
         searchApps = false
-        guard currentPrefix.count >= 2 || updatedSentence.count >= 5 else {
+        guard CandidatePanelDecision.shouldPredict(prefix: currentPrefix, sentence: updatedSentence) else {
             return insertedCapital
         }
 
@@ -339,11 +339,11 @@ final class AIKeyboardController: IMKInputController {
                 guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
                 self.currentCandidates = suggestions
                 self.searchApps = false
-                Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                 let initSel = self.initialTabIndex(for: suggestions)
                 self.selectedIndex = initSel
                 self.hasNavigatedCandidates = false
-                if suggestions.isEmpty {
+                if !CandidatePanelDecision.shouldShow(candidates: suggestions, prefix: currentPrefix) {                     CandidatePanel.shared.hidePanel()                 } else {                     CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel
                     CandidatePanel.shared.hidePanel()
                 } else {
                     CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
@@ -909,7 +909,7 @@ final class AIKeyboardController: IMKInputController {
         currentCandidates = matches
         selectedIndex = 0
         hasNavigatedCandidates = false
-        Self.testKeyLog("show n=\(matches.count) (reset sel) search-apps")
+        Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(matches.count) (reset sel) search-apps")
         CandidatePanel.shared.show(candidates: matches, selectedIndex: 0, client: client) { [weak self] idx in
             guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
             self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
@@ -983,5 +983,26 @@ final class AIKeyboardController: IMKInputController {
            let p = PersonalHistoryStore.UserPersona(rawValue: raw) {
             PersonalHistoryStore.activePersona = p
         }
+    }
+}
+
+
+extension AIKeyboardController {
+    /// Support diagnostic, always on (no typed text is recorded): version,
+    /// candidate count and whether surrounding context was captured.
+    /// Readable at ~/Library/Application Support/AIKeyboard/panel-diagnostic.log
+    /// and in the unified log (subsystem com.local.inputmethod.AIKeyboard).
+    static func panelDiagnosticLog(candidateCount: Int, contextCaptured: Bool, prefixCount: Int) {
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+        let line = CandidatePanelDecision.diagnosticLine(version: version, candidateCount: candidateCount, contextCaptured: contextCaptured, prefixCount: prefixCount)
+        imkLogger.info("\(line, privacy: .public)")
+        let dir = NSHomeDirectory() + "/Library/Application Support/AIKeyboard"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let url = URL(fileURLWithPath: dir + "/panel-diagnostic.log")
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 65536 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        let data = (line + "\n").data(using: .utf8)!
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() } else { try? data.write(to: url) }
     }
 }
