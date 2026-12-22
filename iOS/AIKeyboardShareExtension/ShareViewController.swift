@@ -154,7 +154,7 @@ final class ShareViewController: UIViewController {
             try? trimmed.write(to: dir.appendingPathComponent("context.txt"), atomically: true, encoding: .utf8)
         }
 
-        statusLabel.text = "Context captured! Tap 📋 in TemkarKey."
+        statusLabel.text = "Context captured for 5 minutes. Return to your chat — replies will use it."
         statusLabel.textColor = .systemGreen
         previewLabel.text = String(trimmed.suffix(200))
 
