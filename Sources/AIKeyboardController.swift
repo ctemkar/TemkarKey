@@ -343,7 +343,7 @@ final class AIKeyboardController: IMKInputController {
                 let initSel = self.initialTabIndex(for: suggestions)
                 self.selectedIndex = initSel
                 self.hasNavigatedCandidates = false
-                if !CandidatePanelDecision.shouldShow(candidates: suggestions, prefix: currentPrefix) {                     CandidatePanel.shared.hidePanel()                 } else {                     CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel
+                if !CandidatePanelDecision.shouldShow(candidates: suggestions, prefix: currentPrefix) {
                     CandidatePanel.shared.hidePanel()
                 } else {
                     CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
