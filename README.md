@@ -51,7 +51,7 @@ The Xcode project is generated with XcodeGen (`iOS/project.yml`,
 deployment target 17.0, Swift 6). A fresh clone does **not** build iOS
 as-is: `Deps/` at the repo root (llama.xcframework and the SmolLM2 GGUF model for the
 optional on-device LLM) is gitignored and must be supplied locally first.
-Run `bash iOS/fetch_deps.sh` to fetch and verify them (sources, expected layout, and overrides are documented in the script header; `--check` verifies only).
+Run `bash iOS/fetch_deps.sh` to fetch and verify them at pinned revisions with SHA-256 checks (sources, expected layout, and overrides are documented in the script header; `--check` verifies only).
 
 ### Windows
 
