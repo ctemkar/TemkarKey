@@ -40,8 +40,9 @@ class SharedVectorsTest {
             "personal-history leak gate",
             "five-vs-fine ranking",
             "mid-word phrase filter",
-            "reply-length gate: 12-word grammatical reply passes",
-            "reply-length gate: broken reply fails",
+            "reply-length gate: 12-word grammatical reply fails",
+        "reply-length gate: 8-word grammatical reply passes in reply mode",
+            "reply-length gate: broken reply fails in reply mode",
             "sentence finishing: capitalize sentence start",
             "sentence finishing: pronoun I is never lowercased"
         )

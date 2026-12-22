@@ -457,7 +457,7 @@ public sealed partial class PersonalHistoryStore
 
     /// <summary>One low-confidence phrase so the phrase row is never empty.</summary>
     public string? GuessPhrase(IEnumerable<string> candidates, string sentence, bool hasTrailingSpace, string prefix,
-        string previousWord, IReadOnlyList<string> topWords, int maxWords = 7)
+        string previousWord, IReadOnlyList<string> topWords, int maxWords = 6)
     {
         var atStart = string.IsNullOrWhiteSpace(sentence);
         var typed = prefix.ToLowerInvariant();
@@ -466,7 +466,7 @@ public sealed partial class PersonalHistoryStore
         {
             var phrase = raw.Trim();
             var tokens = phrase.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(t => t.ToLowerInvariant().Trim('.', ',', '!', '?', ';', ':', '"')).Where(t => t.Length > 0).ToList();
-            if (tokens.Count == 0 || tokens.Count > maxWords) continue;
+            if (tokens.Count == 0 || tokens.Count > Math.Min(maxWords, 6)) continue;
             if (!atStart && tokens.Count < 2) continue;
             if (typed.Length > 0 && !tokens[0].StartsWith(typed)) continue;
             if (prev.Length > 0 && typed.Length == 0 && tokens.Contains(prev)) continue;
@@ -522,7 +522,7 @@ public sealed partial class PersonalHistoryStore
             var tokens = phrase.Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 .Select(t => t.ToLowerInvariant().Trim(t.Where(c => !char.IsLetterOrDigit(c) && c != '\'' && c != '’').Distinct().ToArray()))
                 .Where(t => t.Length > 0).ToList();
-            if (tokens.Count == 0 || tokens.Count > maxWords || !seen.Add(phrase.ToLowerInvariant())) continue;
+            if (tokens.Count == 0 || tokens.Count > Math.Min(maxWords, 6) || !seen.Add(phrase.ToLowerInvariant())) continue;
             var first = tokens[0];
             if (midWord)
             {

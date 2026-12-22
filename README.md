@@ -1,7 +1,7 @@
 # TemkarKey
 
 A cross-platform predictive keyboard: next-word and phrase prediction from
-your own typing history, typo correction, grammar guards, and reply-phrase
+your own typing history, typo correction, grammar guards, and reply-phrase (phrase suggestions up to 6 words, generated replies up to 10 words, shown in smaller candidate text)
 suggestions from context. Learning happens on-device in a personal history
 store. Typed text and single-word completions you tap teach personal history;
 accepted multi-word generated phrases are never learned as if you typed them —
