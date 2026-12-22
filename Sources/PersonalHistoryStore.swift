@@ -2464,7 +2464,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 sqlite3_bind_int(stmt, 2, Int32(limit))
             } else {
                 let esc = prefix.lowercased().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-                let sql = "SELECT v.display, v.count, v.last_used FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND v.display != ? ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT ?;"
+                let sql = "SELECT v.display, v.count, v.last_used FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND v.display != ? ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT ?;"
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
                 sqlite3_bind_text(stmt, 1, esc, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(stmt, 2, prefix, -1, SQLITE_TRANSIENT)
@@ -2473,15 +2473,15 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
             defer { sqlite3_finalize(stmt) }
             var recentRows: [String] = []
-            let recentCut = Date().timeIntervalSince1970 - 6 * 3600
+            let recentCut = Date().timeIntervalSince1970 - 3 * 86400
             while sqlite3_step(stmt) == SQLITE_ROW {
                 guard let c = sqlite3_column_text(stmt, 0) else { continue }
                 let w = String(cString: c)
                 let lastUsed = prefix.isEmpty ? 0 : sqlite3_column_double(stmt, 2)
-                if prefix.count >= 2, recentRows.count < 1, lastUsed > recentCut {
+                if prefix.count >= 1, recentRows.count < 1, lastUsed > recentCut {
                     // A word he typed in the last 3 days (any app) is a current topic word: it goes first, whatever its count.
                     let lw = w.lowercased()
-                    if !(Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500) { recentRows.append(w); continue }
+                    let nRecent = Int(sqlite3_column_int(stmt, 1)); if nRecent >= 3 || !(Self.commonEnglishWordSet.contains(lw) || (TypoCorrector.shared.rank(of: lw) ?? Int.max) < 1500) { recentRows.append(w); continue }
                 }
                 if !prefix.isEmpty {
                     // A common dictionary word he has typed only once or twice ("their", "do") is not "his"
@@ -4296,7 +4296,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if let f = fix0, lw == f { return true }
             return lw.hasPrefix(lp0) && isPresentableWord(lw)
         }.forEach(add)
-        if let f = fix0, f != lp0, out.count < count { add(f) }
+        if let f = fix0, f != lp0, out.count < count { add(f) }; /* v1.50: personal completions take slots 2-3, context pick stays first */ if !prefix.isEmpty { var slot = min(1, out.count); for w in userWordPicks(prefix: prefix, previousWord: previousWord, limit: 3) where slot < 3 { if seen.insert(w.lowercased()).inserted { out.insert(w, at: slot); slot += 1 } } }
         if out.count >= count && (prefix.isEmpty || isKnownWord(prefix) || out.contains(where: { $0.lowercased().hasPrefix(prefix.lowercased()) && $0.count > prefix.count })) { return out }
         let prev = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
         if prefix.isEmpty {

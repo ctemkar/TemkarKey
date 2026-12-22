@@ -1668,8 +1668,8 @@ class PersonalHistoryStore private constructor(context: Context) :
             val esc = prefix.lowercase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             readableDatabase.rawQuery(
                 "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE ? ESCAPE '\\' AND v.display != ? " +
-                    "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT ?;",
-                arrayOf(esc + "%", prefix, prev, (limit * 3).toString())
+                    "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT ?;",
+                arrayOf(esc + "%", prefix, prev, (limit * 12).toString())
             ).use { c ->
                 while (c.moveToNext()) {
                     val w = c.getString(0); val lw = w.lowercase()
@@ -2274,7 +2274,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                 lw == lp || (fix0 != null && lw == fix0) || (lw.startsWith(lp) && isPresentableWord(lw))
             }
         }.forEach(::add)
-        if (fix0 != null && fix0 != lp && out.size < count) add(fix0)
+        if (fix0 != null && fix0 != lp && out.size < count) add(fix0); /* v1.50: personal completions take slots 2-3 */ if (prefix.isNotEmpty()) { var slot = minOf(1, out.size); for (w in userWordPicks(prefix, previousWord, 3)) { if (slot >= 3) break; if (seen.add(w.lowercase())) { out.add(slot, w); slot++ } } }
         fun completes() = out.any { it.lowercase().startsWith(lp) && it.length > prefix.length }
         if (out.size >= count && (prefix.isEmpty() || isKnownWord(prefix) || completes())) return out
         val prev = previousWord.lowercase().trim { !it.isLetter() && it != '\'' }

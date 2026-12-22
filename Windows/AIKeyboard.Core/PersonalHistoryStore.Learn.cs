@@ -141,12 +141,12 @@ public sealed partial class PersonalHistoryStore
             {
                 var esc = prefix.ToLowerInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
                 cmd.CommandText = "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE $pat ESCAPE '\\' AND v.display != $typed " +
-                    "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = $p AND p.lower = v.lower) DESC, v.count DESC, v.last_used DESC LIMIT $lim;";
+                    "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = $p AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT $lim;";
                 cmd.Parameters.AddWithValue("$pat", esc + "%");
                 cmd.Parameters.AddWithValue("$typed", prefix);
                 cmd.Parameters.AddWithValue("$p", prev);
             }
-            cmd.Parameters.AddWithValue("$lim", string.IsNullOrEmpty(prefix) ? limit : limit * 3);
+            cmd.Parameters.AddWithValue("$lim", string.IsNullOrEmpty(prefix) ? limit : limit * 12);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -391,7 +391,7 @@ public sealed partial class PersonalHistoryStore
             var lw = h.ToLowerInvariant();
             if (prefix.Length == 0 || lw == lp || (fix0 != null && lw == fix0) || (lw.StartsWith(lp) && IsPresentableWord(lw))) Add(h);
         }
-        if (fix0 != null && fix0 != lp && outList.Count < count) Add(fix0);
+        if (fix0 != null && fix0 != lp && outList.Count < count) Add(fix0);         /* v1.50: personal completions take slots 2-3 */ if (prefix.Length > 0) { var slot = Math.Min(1, outList.Count); foreach (var w in UserWordPicks(prefix, previousWord, 3)) { if (slot >= 3) break; if (seen.Add(w.ToLowerInvariant())) { outList.Insert(slot, w); slot++; } } }
         bool Completes() => outList.Any(w => w.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && w.Length > prefix.Length);
         if (outList.Count >= count && (prefix.Length == 0 || IsKnownWord(prefix) || Completes())) return outList;
         var prev = previousWord.ToLowerInvariant().Trim('.', ',', '!', '?', ';', ':', '"');
