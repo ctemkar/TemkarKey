@@ -1,7 +1,12 @@
 package com.aikeyboard.android
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -14,6 +19,8 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class ConversationContextService : AccessibilityService() {
     private var lastScan = 0L
+
+    companion object { @Volatile var instance: ConversationContextService? = null }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val now = SystemClock.uptimeMillis()
@@ -38,6 +45,27 @@ class ConversationContextService : AccessibilityService() {
             val child = try { node.getChild(i) } catch (_: Exception) { null }
             collect(child, depth + 1, out)
         }
+    }
+
+    override fun onServiceConnected() { instance = this }
+
+    /** Screenshot context (API 30+): capture and store app-privately only.
+     * TODO: Android has no OCR in this codebase yet, so the image is not read or sent anywhere;
+     * on-screen text extraction above remains the usable context until OCR is added. */
+    fun captureScreenshotContext(done: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) { done(false); return }
+        takeScreenshot(0, Executors.newSingleThreadExecutor(), object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                try {
+                    val bitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                    val file = File(filesDir, "screenshot-context.png")
+                    FileOutputStream(file).use { out -> bitmap?.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                    result.hardwareBuffer.close()
+                    done(bitmap != null)
+                } catch (_: Exception) { done(false) }
+            }
+            override fun onFailure(errorCode: Int) { done(false) }
+        })
     }
 
     override fun onInterrupt() {}
