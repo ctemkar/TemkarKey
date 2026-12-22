@@ -18,6 +18,7 @@ object CloudReply {
     const val PREF_ENDPOINT = "cloud_endpoint"
     const val PREF_MODEL = "cloud_model"
     const val PREF_API_KEY = "cloud_api_key"
+    const val PREF_CONSENT = "cloud_consent"
     const val DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
@@ -72,8 +73,14 @@ object CloudReply {
         return out
     }
 
-    fun isConfigured(enabled: Boolean, endpoint: String, model: String, apiKey: String): Boolean =
-        enabled && endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
+    fun isConfigured(enabled: Boolean, consented: Boolean, endpoint: String, model: String, apiKey: String): Boolean =
+        enabled && consented && isValidEndpoint(endpoint) && model.isNotBlank() && apiKey.isNotBlank()
+
+    fun isValidEndpoint(endpoint: String): Boolean {
+        val uri = runCatching { URL(endpoint).toURI() }.getOrNull() ?: return false
+        val local = uri.host in setOf("localhost", "127.0.0.1", "::1")
+        return uri.host != null && (uri.scheme.equals("https", true) || local && uri.scheme.equals("http", true))
+    }
 }
 
 class CloudReplyClient {
@@ -82,7 +89,8 @@ class CloudReplyClient {
     @Volatile private var cacheKey: String = ""
     @Volatile private var cacheResult: List<String> = emptyList()
 
-    fun fetch(endpoint: String, model: String, apiKey: String, system: String, user: String, callback: (List<String>) -> Unit) {
+    fun fetch(enabled: Boolean, consented: Boolean, endpoint: String, model: String, apiKey: String, system: String, user: String, callback: (List<String>) -> Unit) {
+        if (!CloudReply.isConfigured(enabled, consented, endpoint, model, apiKey)) return
         val key = endpoint + "|" + model + "|" + user
         if (key == cacheKey && cacheResult.isNotEmpty()) { callback(cacheResult); return }
         if (System.currentTimeMillis() < failUntilMs) return
@@ -92,15 +100,54 @@ class CloudReplyClient {
                     .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", system)).put(JSONObject().put("role", "user").put("content", user)))
                 val conn = URL(endpoint).openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"; conn.connectTimeout = 4000; conn.readTimeout = 8000; conn.doOutput = true
+                conn.instanceFollowRedirects = false
                 conn.setRequestProperty("Content-Type", "application/json")
                 if (apiKey.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $apiKey")
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) { failUntilMs = System.currentTimeMillis() + 60_000; return@execute }
+                if (conn.responseCode !in 200..299) { failUntilMs = System.currentTimeMillis() + 60_000; conn.disconnect(); return@execute }
                 val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
                 val content = JSONObject(text).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
                 val replies = CloudReply.parseReplies(content)
                 if (replies.isNotEmpty()) { cacheKey = key; cacheResult = replies; callback(replies) }
+                conn.disconnect()
             } catch (e: Exception) { failUntilMs = System.currentTimeMillis() + 60_000 }
+        }
+    }
+
+    fun testConnection(
+        enabled: Boolean,
+        consented: Boolean,
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        callback: (String) -> Unit
+    ) {
+        if (!CloudReply.isConfigured(enabled, consented, endpoint, model, apiKey)) {
+            callback("Enable cloud AI, consent, and enter a valid endpoint, model, and key first.")
+            return
+        }
+        executor.execute {
+            val status = try {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put("max_tokens", 8)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")))
+                val conn = URL(endpoint).openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 5000
+                conn.readTimeout = 8000
+                conn.doOutput = true
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("Authorization", "Bearer $apiKey")
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                conn.disconnect()
+                if (code in 200..299) "Connection successful." else "Connection failed (HTTP $code)."
+            } catch (_: Exception) {
+                "Connection failed (network or endpoint error)."
+            }
+            callback(status)
         }
     }
 }

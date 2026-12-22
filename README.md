@@ -98,7 +98,9 @@ On-device prediction is the default on every platform; nothing leaves the device
 | Groq | https://api.groq.com/openai/v1/chat/completions | openai/gpt-oss-120b | ~100 requests/day |
 | OpenRouter | https://openrouter.ai/api/v1/chat/completions | pick a :free model | ~50 requests/day |
 
-On iOS and Android, use the Cloud AI replies (free, optional) settings section (preset picker/buttons fill endpoint and model). On macOS, set TEMKARKEY_LLM_ENABLED=1 together with TEMKARKEY_LLM_ENDPOINT, TEMKARKEY_LLM_MODEL, and TEMKARKEY_LLM_KEY.
+On macOS, open the TemkarKey menu-bar menu and choose **Settings**. On iPhone or Android, open the TemkarKey app and use **Cloud AI setup**. Each flow provides the Gemini endpoint/model, a link to Google AI Studio for a free key, explicit consent, and a connection test. iOS reads the clipboard only after you tap **Paste key**. Cloud sending stays off unless both the enable toggle and consent are saved. The optional onboarding card can be skipped and is not shown again after dismissal.
+
+API keys are stored in macOS/iOS Keychain (shared with the iOS keyboard through its Keychain access group) and encrypted with Android Keystore-backed AES-GCM. If secure storage is unavailable, the key is not saved and cloud AI stays off. When upgrading from an earlier version that stored a key in ordinary preferences, re-enter the key in the setup screen and save it again; old preference keys are not automatically imported.
 
 ## Privacy
 
@@ -108,9 +110,7 @@ A keyboard sees everything typed, so the defaults matter:
   Never commit a history database or export to this repo.
 - Android backup is disabled (`android:allowBackup="false"`) so the
   learned-history database is not copied into cloud/device backups.
-- Cloud reply suggestions are opt-in and off by default on Mac (TEMKARKEY_LLM_* environment or UserDefaults) and Android (in-app Settings: endpoint/model/API key). When enabled, recent conversation context and your draft are sent to the configured OpenAI-compatible endpoint; never in password/secure fields. Templates/history remain the offline fallback. The optional remote-LLM path on macOS is opt-in via environment/plist
-  configuration and is disabled in secure fields. Keep it HTTPS-only and
-  never hardcode an API key.
+- Cloud reply suggestions are opt-in and off by default on every platform. A saved enable toggle and explicit consent are both required before a cloud request; secure/password fields are always excluded. Recent conversation context and your draft go only to the configured HTTPS OpenAI-compatible endpoint after opt-in. Templates/history remain the offline fallback. Never hardcode or log an API key.
 - iOS requests open access and can read the clipboard for reply phrases;
   clipboard content must never be persisted into personal history.
 - Android declares exactly one uses-permission: INTERNET, for the optional Cloud AI replies (off unless you configure a provider/key; the keyboard works fully offline). It also declares bound services (accessibility and

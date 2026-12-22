@@ -1,5 +1,10 @@
 # TemkarKey changelog
 
+## v1.47 (202612222300) — 2026-12-22
+- Cloud AI setup: Mac menu-bar Settings window and guided iOS/Android setup with Gemini defaults, masked key entry, explicit consent, free-key links, connection tests, persistent onboarding, and status. API keys use macOS/iOS Keychain and Android Keystore-backed AES-GCM; legacy preference keys must be re-entered, and cloud requests remain blocked until both enabled and consented.
+- Phrase completions: remove already-typed leading words and dedupe contained/equivalent completions across Apple and Android; "Oh\nYou s" keeps "slept a lot" (not "You slept a lot") while preserving distinct continuations. Added shared-logic and Android unit coverage.
+- Mac candidate panel: removed the unused `hasLiteral` value.
+
 ## v1.46 (202612222200) — 2026-12-22
 - Collocation ranking: slept/woke/thank-you/see-you etc. multiword pills rank top-3 (You slept -> a lot), newline context preserved, function-word phrases gated, 5 scrollable/wrappable options on iOS/Mac, Android/Windows collocation mirror.
 - Mac window reading: AXWebArea/group/heading/link/cell/row text, chrome/chat-list filtering, translator labeling, capture diagnostic; context feeds phrase forecasting.

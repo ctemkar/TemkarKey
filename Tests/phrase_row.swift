@@ -12,8 +12,9 @@ func check(_ name: String, _ ok: Bool, _ detail: String) {
 
 func phrases(_ store: PersonalHistoryStore, sentence: String, words: [String]) -> [String] {
     let hasTrailing = sentence.hasSuffix(" ") || sentence.hasSuffix("\n")
-    let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-    let parts = trimmed.split(separator: " ").map(String.init)
+    let currentLine = String(sentence.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
+    let trimmed = currentLine.trimmingCharacters(in: .whitespaces)
+    let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
     let prefix = hasTrailing ? "" : (parts.last ?? "")
     let ctx: String = {
         if prefix.isEmpty { return sentence }
@@ -292,6 +293,41 @@ struct PhraseRowTests {
         check("casing-bang-capitalizes", store.normalizeMidSentenceCasing(context: "Sounds good! ", phrase: "let's start the project.") == "Let's start the project.", "")
         let deduped = PersonalHistoryStore.dedupeNearDuplicatePhrases(["knock on the door.", "knock on the door, please.", "let me check"], limit: 3)
         check("dedupe-near-dup", deduped == ["knock on the door.", "let me check"], "\(deduped)")
+        let prefixDB = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("phrase_prefix_\(UUID().uuidString).sqlite")
+        let prefixStore = PersonalHistoryStore(databaseURL: prefixDB)
+        defer { try? FileManager.default.removeItem(at: prefixDB) }
+        prefixStore.recordSentence("You slept a lot")
+        prefixStore.recordSentence("You should have waited till")
+        prefixStore.flush()
+        let phraseContext = "Oh\nYou "
+        let rawPrefixPhrases = ["You slept a lot", "slept a lot", "a lot", "should have waited till"]
+        let completions = rawPrefixPhrases.compactMap {
+            PersonalHistoryStore.completionPhrase($0, context: phraseContext)
+        }
+        let alignedPrefixPhrases = prefixStore.alignPhrases(
+            words: ["slept", "should", "so"], phrases: completions,
+            prefix: "s", context: phraseContext, recalled: []
+        ).phrases
+        check("phrase-prefix-completion-keeps-slept", alignedPrefixPhrases.contains("slept a lot"), "\(alignedPrefixPhrases)")
+        check("phrase-prefix-completion-drops-you", !alignedPrefixPhrases.contains("You slept a lot"), "\(alignedPrefixPhrases)")
+        check("phrase-prefix-completion-keeps-distinct", alignedPrefixPhrases.contains("should have waited till"), "\(alignedPrefixPhrases)")
+        let contained = PersonalHistoryStore.dedupeNearDuplicatePhrases(
+            completions, limit: 4
+        )
+        check("phrase-prefix-containment-dedupe", contained == ["slept a lot", "should have waited till"], "\(contained)")
+        let gatedPrefixPhrases = prefixStore.relevantPhrases(
+            rawPrefixPhrases, sentence: "Oh\nYou s", hasTrailingSpace: false, prefix: "s",
+            previousWord: "You", topWords: ["slept", "should", "so"], hasConversation: false, limit: 4
+        )
+        check("phrase-prefix-gate-normalizes-before-filtering", gatedPrefixPhrases.contains("slept a lot") && !gatedPrefixPhrases.contains("You slept a lot"), "\(gatedPrefixPhrases)")
+        check("phrase-prefix-gate-keeps-distinct", gatedPrefixPhrases.contains("should have waited till"), "\(gatedPrefixPhrases)")
+        let generatedPrefixPhrases = phrases(prefixStore, sentence: "Oh\nYou s", words: ["slept", "should", "so"])
+        check("phrase-prefix-generated-keeps-slept", generatedPrefixPhrases.contains("slept a lot"), "\(generatedPrefixPhrases)")
+        check("phrase-prefix-generated-drops-you", !generatedPrefixPhrases.contains("You slept a lot"), "\(generatedPrefixPhrases)")
+        check("phrase-prefix-generated-keeps-distinct", generatedPrefixPhrases.contains("should have waited till"), "\(generatedPrefixPhrases)")
+        check("phrase-prefix-generated-no-containment", PersonalHistoryStore.dedupeNearDuplicatePhrases(generatedPrefixPhrases, limit: 10) == generatedPrefixPhrases, "\(generatedPrefixPhrases)")
+        check("phrase-prefix-newline-boundary", PersonalHistoryStore.phraseContextWords("Oh\nYou ") == ["you"], "")
+        check("phrase-prefix-no-cross-line-strip", PersonalHistoryStore.completionPhrase("Oh you slept", context: "Oh\nYou ") == "Oh you slept", "")
         let repWhere = store.replySuggestions(to: "Where should we meet?")
         check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
 

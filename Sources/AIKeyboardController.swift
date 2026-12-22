@@ -960,11 +960,22 @@ final class AIKeyboardController: IMKInputController {
         personaRoot.submenu = sub
         menu.addItem(personaRoot)
         menu.addItem(NSMenuItem.separator())
+        let cloudStatus = NSMenuItem(title: CloudAISettingsWindow.menuStatus, action: nil, keyEquivalent: "")
+        cloudStatus.isEnabled = false
+        menu.addItem(cloudStatus)
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openCloudAISettings), keyEquivalent: "")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(NSMenuItem.separator())
         let stamp = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
         let versionItem = NSMenuItem(title: "TemkarKey v\(stamp)", action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)
         return menu
+    }
+
+    @objc private func openCloudAISettings() {
+        CloudAISettingsWindow.show()
     }
 
     @objc private func selectPersona(_ sender: NSMenuItem) {

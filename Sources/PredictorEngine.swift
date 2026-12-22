@@ -429,6 +429,7 @@ final class PredictorEngine: @unchecked Sendable {
                 var seenR = Set<String>()
                 phraseList = Array((replyNow + phraseList).filter { seenR.insert($0.lowercased()).inserted }.prefix(3))
             }
+            let completionContext = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
             // 1.5: mid-word the Mac bar is one row of 6; keep room for the phrases that extend the top words
             // (words came first and filled all 6 slots, so the phrases never showed).
             // 1.8: with a typed prefix keep literal + 3 completions even when phrases fill the row.
@@ -438,7 +439,7 @@ final class PredictorEngine: @unchecked Sendable {
             let immediateList = recalled + (prefix.isEmpty
                 ? (phraseList + wordsFinal)
                 : (midWords + phraseList + Array(wordsFinal.dropFirst(midWords.count))))
-            let immediate = self.showable(immediateList, recalled: recalled + replyNow + confNow, prefix: prefix)
+            let immediate = self.showable(immediateList, recalled: recalled + replyNow + confNow, prefix: prefix, context: completionContext)
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
@@ -491,7 +492,7 @@ final class PredictorEngine: @unchecked Sendable {
                     guard !expandedLLM.isEmpty || (priorityRules.count + otherRules.count) != basePhrases.count else { return }
                     let ph = PersonalHistoryStore.dedupeNearDuplicatePhrases(priorityRules + Array(expandedLLM.prefix(2)) + otherRules, limit: 3)
                     guard !ph.isEmpty else { return }
-                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(expandedLLM.prefix(3)), prefix: snapPrefix)
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(expandedLLM.prefix(3)), prefix: snapPrefix, context: phraseCtx)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
                         completion(final)
@@ -516,7 +517,7 @@ final class PredictorEngine: @unchecked Sendable {
                             || self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
                     }
                     let ph = Array((rulesOK + Array(ok.prefix(1))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
-                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: prefix)
+                    let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: prefix, context: phraseCtx)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
                         completion(final)
@@ -581,7 +582,7 @@ final class PredictorEngine: @unchecked Sendable {
                     let ph = Array(([lr] + phraseList).filter { seenF.insert($0.lowercased()).inserted }.prefix(3))
                     finalList = recalled + ph + wordsFinal + gatedLLM
                 }
-                let final = self.showable(finalList, recalled: recalled + replyNow + llmReplies.prefix(1), prefix: prefix)
+                let final = self.showable(finalList, recalled: recalled + replyNow + llmReplies.prefix(1), prefix: prefix, context: completionContext)
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
                     completion(final)
@@ -867,10 +868,15 @@ final class PredictorEngine: @unchecked Sendable {
 
     /// Final pass: complete words only (no fragments or misspellings), one pill per word, his exact
     /// casing, recalled sentences untouched. Never empty.
-    private func showable(_ items: [String], recalled: [String], prefix: String) -> [String] {
+    private func showable(_ items: [String], recalled: [String], prefix: String, context: String) -> [String] {
+        let recalledCompletions = recalled.compactMap { PersonalHistoryStore.completionPhrase($0, context: context) }
+        let items = items.compactMap { item -> String? in
+            guard item.contains(" ") else { return item }
+            return PersonalHistoryStore.completionPhrase(item, context: context)
+        }
         // v1.12: recalled sentences bypassed the word filter; drop them too when they carry junk/typos.
-        let kept = items.filter { (recalled.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix)) && !self.store.pillHasJunk($0, typedPrefix: prefix) }
-        var deduped = self.deduplicate(kept.map { recalled.contains($0) || (!prefix.isEmpty && $0 == prefix) ? $0 : self.ownCase($0) }).map { self.store.tidyCasing($0) }
+        let kept = items.filter { (recalledCompletions.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix)) && !self.store.pillHasJunk($0, typedPrefix: prefix) }
+        var deduped = self.deduplicate(kept.map { recalledCompletions.contains($0) || (!prefix.isEmpty && $0 == prefix) ? $0 : self.ownCase($0) }).map { self.store.tidyCasing($0) }
         #if os(macOS)
         // v1.12: Mac shows only real completed words, no literal-typed first slot (iOS/Android keep it).
         if !prefix.isEmpty {

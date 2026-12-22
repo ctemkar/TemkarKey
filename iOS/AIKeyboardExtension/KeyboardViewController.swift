@@ -1484,6 +1484,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if !typedPrefix.isEmpty { words = sharedStore.moreCompletions(words, prefix: typedPrefix) }
         if !typedPrefix.isEmpty { words = sharedStore.preferCommonPrefixOrder(words, prefix: typedPrefix) }
         var phrases = phrasesIn
+        let textBefore = textDocumentProxy.documentContextBeforeInput ?? ""
+        let completionContext = typedPrefix.isEmpty || !textBefore.lowercased().hasSuffix(typedPrefix.lowercased())
+            ? textBefore : String(textBefore.dropLast(typedPrefix.count))
+        phrases = PersonalHistoryStore.dedupeNearDuplicatePhrases(phrases.compactMap { phrase in
+            guard phrase.contains(" ") else { return phrase }
+            return PersonalHistoryStore.completionPhrase(phrase, context: completionContext)
+        }, limit: 3)
         // 1.10: "Yes, correct," -> "that's what I meant" even without a copied message.
         let confEndsPunct = (textDocumentProxy.documentContextBeforeInput ?? "").last.map { ",.;:!?".contains($0) } ?? false
         if typedPrefix.isEmpty || confEndsPunct, textDocumentProxy.isSecureTextEntry != true {

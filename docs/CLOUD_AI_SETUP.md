@@ -1,7 +1,11 @@
-# Cloud AI setup (v1.47 design, deferred from v1.46)
+# Cloud AI setup (v1.47)
 
-Goal: automated BYOK setup, no Terminal defaults commands.
-- Mac Settings window: provider picker (Gemini default), prefilled endpoint/model, secure key field, enable toggle + consent, Get free key (https://aistudio.google.com/apikey), Test connection, menu status Cloud AI: on/off/error.
-- iOS/Android: Get free key link, paste-from-clipboard on explicit tap only, test connection, clear status.
-- First-run onboarding card when cloud off: 3 steps, skippable, never blocks typing.
-- Store-safe: BYOK only, no embedded key, consent before any send, Keychain/Keystore where feasible; document any defaults storage.
+Cloud replies are optional and use your own provider API key. On-device prediction remains the default.
+
+1. Get a free key from your provider, such as [Google AI Studio](https://aistudio.google.com/apikey).
+2. In Cloud AI settings, choose a provider or enter its endpoint and model, enter your key, and test the connection.
+3. Enable cloud replies, consent to sending conversation context and drafts, and save the settings.
+
+The Mac menu-bar Settings window provides provider presets (Gemini by default), a masked key field, connection testing, and status. iOS and Android provide guided settings, including an explicit tap to paste from the clipboard, connection testing, and status. Their onboarding can be skipped and does not block typing; Mac also offers a skippable card in Settings.
+
+No key is bundled with the app. New keys are stored in macOS or iOS Keychain (shared between the iOS app and keyboard) or encrypted with an Android Keystore-backed key. Other settings, including enablement and consent, are stored in preferences. Keys saved by older versions in preferences must be re-entered; the old preference may remain until replaced. Cloud requests require enablement and consent and are not used in secure fields. Providers may use submitted content according to their own policies.
