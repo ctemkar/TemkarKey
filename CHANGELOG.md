@@ -59,6 +59,9 @@
 - Casing: already-typed letters are never re-capitalized mid-word, shouted completion suffixes are lowered (typed "statemen" completes to "statements", not "statemenTS"), mid-sentence candidates lowercase unless I/proper noun/brand.
 - install.sh always rebuilds (stale build/ cannot reinstall an old binary), kills the input method before syncing, restarts it, and verifies installed version matches VERSION and the process is running.
 - Diagnostic: each prediction logs version, candidate count, contextCaptured Y/N to ~/Library/Application Support/AIKeyboard/panel-diagnostic.log (no typed text).- Added 18 Swift phrase-row tests covering guards 32-37 and mental verb "miss".
+## v1.50 (202612230248) - 2026-12-23
+- Personal frequency: a word typed often/recently now surfaces for a single-letter prefix ("D" no longer shows only Do/Did/Don't/Doctor when "done" is typed repeatedly). Personal picks rank by frequency plus recency; Swift recent promotion covers 1-letter prefixes and common words typed 3+ times over a true 3-day window; guessWords reserves slots 2-3 for top personal completions on Swift, Android, and Windows, keeping context picks first ("Tell me done" still first). Seed tests teach "done" x10 (Swift + Windows harness).
+
 
 Visible version is 1.N (CFBundleShortVersionString / Android versionName, label "TemkarKey v1.N"); the timestamp stamp stays as the internal CFBundleVersion used by the tests.
 N goes up by one for each build that passes e2e and is installed. Each release is tagged v1.N.
