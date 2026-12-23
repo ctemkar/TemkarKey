@@ -1307,6 +1307,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if !prefix.isEmpty {
             uniqueWords = PersonalHistoryStore.pinContextPick(uniqueWords, prefix: prefix, context: contextText, atStart: atStart)
         }
+            uniqueWords = store.numberAgreeHis(uniqueWords, context: sentence, prefix: prefix)
+            let typoCompletions = store.typoPrefixFallback(prefix: prefix, existing: uniqueWords)
+            if !typoCompletions.isEmpty { uniqueWords = typoCompletions.map(matchCase) }
             // 1.7: answer the other person's latest message (copied / share-extension context). The extension can't read the chat UI.
             if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: contextText, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
                 let replies = store.replySuggestions(to: incoming)
@@ -1321,7 +1324,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             // (it repeated "Where is the coconut oil for the body" in every empty chat). Phrase row keeps only the
             // version pill; the word row still shows starters (I / Hi / The ...).
             if trimmedNow.isEmpty && !hasConversation { uniquePhrases = [] }
-            let shownPhrases = uniquePhrases
+            let agreementContext = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
+            let shownPhrases = uniquePhrases.filter { PersonalHistoryStore.numberAgreementOK(context: agreementContext, phrase: $0) }
             if Task.isCancelled { return }
             await MainActor.run {
                 // v1.2: drop a stale result (the text changed while this one was computed).
@@ -1380,6 +1384,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                                 !priority.contains($0) && store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: true)
                             }
                             let mergedPhrases = PersonalHistoryStore.dedupeNearDuplicatePhrases(priority + Array(gatedPhrases.prefix(2)) + rulesOK, limit: 3)
+                                .filter { PersonalHistoryStore.numberAgreementOK(context: phraseCtx, phrase: $0) }
                             self.updateCandidateBar(words: Array(updatedWords.prefix(12)), phrases: mergedPhrases)
                         }
                     }
@@ -2241,8 +2246,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let trimmedHead = head.trimmingCharacters(in: .whitespaces)
         let atSentenceStart = trimmedHead.isEmpty || ".!?\n".contains(trimmedHead.last!)
         if brand == nil && word.first?.isUppercase == true && !atSentenceStart { dbg("F"); return nil }
-        guard let fix = brand ?? sharedStore.autocorrection(for: word), brand != nil || fix.lowercased() != word.lowercased() else { dbg("G"); return nil }
-        if brand == nil && !sharedStore.isOverrideCorrection(word) {
+        let agreement = brand == nil ? sharedStore.agreementCorrection(for: word, context: String(head)) : nil
+        guard let fix = brand ?? agreement ?? sharedStore.autocorrection(for: word), brand != nil || fix.lowercased() != word.lowercased() else { dbg("G"); return nil }
+        if brand == nil && !PersonalHistoryStore.numberAgreementOK(context: String(head), phrase: fix) { return nil }
+        if brand == nil && agreement == nil && !sharedStore.isOverrideCorrection(word) {
             // System dictionary veto: never "fix" a word iOS itself considers correctly spelled.
             let checker = UITextChecker()
             let range = checker.rangeOfMisspelledWord(in: word, range: NSRange(location: 0, length: word.utf16.count),

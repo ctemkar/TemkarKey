@@ -2031,6 +2031,36 @@ final class PersonalHistoryStore: @unchecked Sendable {
         typoCorrection(for: word, isPartial: false)
     }
 
+    func agreementCorrection(for word: String, context: String) -> String? {
+        let lower = word.lowercased()
+        rejectionLock.lock()
+        let rejected = isRejected(lower)
+        rejectionLock.unlock()
+        guard !rejected, !Self.numberAgreementOK(context: context, phrase: lower) else { return nil }
+        let tokens = Self.ctxTokens(context).map { $0.lowercased() }
+        guard let last = tokens.last else { return nil }
+        let singular: [String: String] = ["are": "is", "have": "has", "do": "does"]
+        let plural: [String: String] = ["is": "are", "has": "have", "does": "do"]
+        var proposed: String?
+        if ["he", "she", "it"].contains(last) {
+            proposed = singular[lower]
+            if proposed == nil, Self.thirdPersonBareVerbs.contains(lower) { proposed = Self.thirdPersonForm(lower) }
+        } else if ["you", "we", "they"].contains(last) {
+            proposed = plural[lower]
+            if proposed == nil {
+                proposed = Self.thirdPersonBareVerbs.first { Self.thirdPersonForm($0) == lower }
+            }
+        } else if last == "i" {
+            proposed = lower == "is" || lower == "are" ? "am" : plural[lower]
+        } else if let wantsPlural = Self.determinerNumber(last), !Self.adjectiveLike.contains(lower) {
+            proposed = wantsPlural ? Self.pluralForm(lower) : Self.singularForm(lower)
+        }
+        guard let fix = proposed, fix != lower,
+              TypoCorrector.shared.rank(of: fix) != nil,
+              Self.numberAgreementOK(context: context, phrase: fix) else { return nil }
+        return fix
+    }
+
     /// The user undid an autocorrect. Their word is kept for the rest of this session; it is kept
     /// for good (and learned) only when they undo the same fix again in a later session, so one
     /// stray backspace doesn't switch off a correction like "becasue" -> "because" forever.
@@ -2324,33 +2354,152 @@ final class PersonalHistoryStore: @unchecked Sendable {
         Self.numberAgree(words, context: context, prefix: prefix, byUse: { a, b in
             let na = self.userWordCount(a), nb = self.userWordCount(b)
             guard max(na, nb) >= 3 else { return nil }
-            let aIsPlural = a.count > b.count
+            let aIsPlural = Self.pluralForm(b) == a
             if na >= 2 * max(nb, 1) { return aIsPlural }
             if nb >= 2 * max(na, 1) { return !aIsPlural }
             return nil
         })
     }
 
+    private static let singularDeterminers: Set<String> = ["a", "an", "one", "each", "every", "this", "that", "another", "single"]
+    private static let pluralDeterminers: Set<String> = ["zero", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "many", "several", "these", "those", "few", "both", "multiple", "various"]
+    private static let irregularPlurals: [String: String] = [
+        "person": "people", "child": "children", "man": "men", "woman": "women",
+        "foot": "feet", "tooth": "teeth", "mouse": "mice", "goose": "geese", "ox": "oxen"
+    ]
+    private static let invariantNouns: Set<String> = ["fish", "sheep", "deer", "species", "series", "news"]
+
+    private static func determinerNumber(_ word: String) -> Bool? {
+        if singularDeterminers.contains(word) { return false }
+        if pluralDeterminers.contains(word) { return true }
+        if let n = Double(word), n >= 0 { return n != 1 }
+        let parts = word.split(separator: "-").map(String.init)
+        if parts.count > 1, parts.allSatisfy({ singularDeterminers.contains($0) || pluralDeterminers.contains($0) }) {
+            return true
+        }
+        return nil
+    }
+
+    private static func pluralForm(_ word: String) -> String {
+        if let irregular = irregularPlurals[word] { return irregular }
+        if word.hasSuffix("y"), word.count > 1, let before = word.dropLast().last, !"aeiou".contains(before) {
+            return String(word.dropLast()) + "ies"
+        }
+        if ["s", "x", "z", "ch", "sh"].contains(where: { word.hasSuffix($0) }) { return word + "es" }
+        return word + "s"
+    }
+
+    private static func thirdPersonForm(_ word: String) -> String {
+        if word == "have" { return "has" }
+        if word.hasSuffix("o") { return word + "es" }
+        return pluralForm(word)
+    }
+
+    private static func singularForm(_ word: String) -> String? {
+        if let irregular = irregularPlurals.first(where: { $0.value == word }) { return irregular.key }
+        var candidates: [String] = []
+        if word.hasSuffix("ies"), word.count > 3 { candidates.append(String(word.dropLast(3)) + "y") }
+        if word.hasSuffix("es"), word.count > 3 { candidates.append(String(word.dropLast(2))) }
+        if word.hasSuffix("s"), word.count > 2 { candidates.append(String(word.dropLast())) }
+        return candidates.first {
+            pluralForm($0) == word && TypoCorrector.shared.rank(of: $0) != nil
+        }
+    }
+
+    /// Reject definite number conflicts without rewriting the user's text.
+    static func numberAgreementOK(context: String, phrase: String) -> Bool {
+        let contextWords = ctxTokens(context).map { $0.lowercased() }
+        let phraseWords = ctxTokens(phrase).map { $0.lowercased() }
+        let words = contextWords + phraseWords
+        guard !phraseWords.isEmpty, words.count >= 2 else { return true }
+        let singularSubjects: Set<String> = ["he", "she", "it"]
+        let pluralSubjects: Set<String> = ["you", "we", "they"]
+        let singularVerbs: Set<String> = ["is", "has", "does"]
+        let pluralVerbs: Set<String> = ["are", "have", "do"]
+        for i in 1..<words.count where i >= contextWords.count {
+            let prev = words[i - 1], word = words[i]
+            if let plural = determinerNumber(prev) {
+                if singularVerbs.contains(word) || pluralVerbs.contains(word) {
+                    if plural && singularVerbs.contains(word) { return false }
+                    if !plural && pluralVerbs.contains(word) { return false }
+                    continue
+                }
+                if !plural, !invariantNouns.contains(word), singularForm(word) != nil,
+                   !thirdPersonSingularVerbs.contains(word) { return false }
+                if plural, singularForm(word) == nil,
+                   !invariantNouns.contains(word),
+                   !adjectiveLike.contains(word),
+                   TypoCorrector.shared.rank(of: pluralForm(word)) != nil,
+                   i == words.count - 1 { return false }
+            }
+            if singularSubjects.contains(prev) || pluralSubjects.contains(prev) || prev == "i" {
+                let bareLicensed = i >= 2 && (allModals.contains(words[i - 2]) || bareVerbLicensers.contains(words[i - 2]))
+                if singularSubjects.contains(prev) {
+                    if bareLicensed {
+                        if singularVerbs.contains(word) || thirdPersonSingularVerbs.contains(word) { return false }
+                        continue
+                    }
+                    if singularVerbs.contains(word) { continue }
+                    if pluralVerbs.contains(word) || thirdPersonBareVerbs.contains(word) { return false }
+                } else {
+                    if singularVerbs.contains(word) || thirdPersonSingularVerbs.contains(word)
+                        || thirdPersonBareVerbs.contains(where: { thirdPersonForm($0) == word }) { return false }
+                }
+            }
+            if i >= 2, !adjectiveLike.contains(prev), let plural = determinerNumber(words[i - 2]) {
+                if plural && singularVerbs.contains(word) { return false }
+                if !plural && pluralVerbs.contains(word) { return false }
+                if !plural && thirdPersonBareVerbs.contains(word) { return false }
+                if plural && thirdPersonBareVerbs.contains(where: { thirdPersonForm($0) == word }) { return false }
+            }
+            if i >= 2, adjectiveLike.contains(prev), let plural = determinerNumber(words[i - 2]),
+               !adjectiveLike.contains(word), !invariantNouns.contains(word) {
+                if !plural, singularForm(word) != nil, !thirdPersonSingularVerbs.contains(word) { return false }
+                if plural, singularForm(word) == nil,
+                   TypoCorrector.shared.rank(of: pluralForm(word)) != nil,
+                   i == words.count - 1 { return false }
+            }
+        }
+        return true
+    }
+
     static func numberAgree(_ words: [String], context: String, prefix: String, byUse: ((String, String) -> Bool?)? = nil) -> [String] {
-        guard words.count >= 2, !prefix.isEmpty else { return words }
-        let lw = words.prefix(3).map { $0.lowercased() }
+        guard words.count >= 2 else { return words }
+        let before = !prefix.isEmpty && context.hasSuffix(prefix) ? String(context.dropLast(prefix.count)) : context
+        let forms: [(String, String)] = [("is", "are"), ("has", "have"), ("does", "do")]
+        let first = words[0].lowercased()
+        if let pair = forms.first(where: { $0.0 == first || $0.1 == first }),
+           let j = words.firstIndex(where: { $0.lowercased() == (pair.0 == first ? pair.1 : pair.0) }),
+           !numberAgreementOK(context: before, phrase: words[0]),
+           numberAgreementOK(context: before, phrase: words[j]) {
+            var result = words
+            result.swapAt(0, j)
+            return result
+        }
+        if let j = words.firstIndex(where: { candidate in
+            let other = candidate.lowercased()
+            return (thirdPersonBareVerbs.contains(first) && thirdPersonForm(first) == other)
+                || (thirdPersonBareVerbs.contains(other) && thirdPersonForm(other) == first)
+        }), j != 0, !numberAgreementOK(context: before, phrase: words[0]),
+           numberAgreementOK(context: before, phrase: words[j]) {
+            var result = words
+            result.swapAt(0, j)
+            return result
+        }
+        let lw = words.map { $0.lowercased() }
         func pairIdx() -> Int? {
-            for i in 1..<lw.count { let a = lw[0], b = lw[i]; if min(a.count, b.count) < 3 { continue }; if b == a + "s" || a == b + "s" || b == a + "es" || a == b + "es" { return i } }
+            for i in 1..<lw.count { let a = lw[0], b = lw[i]; if min(a.count, b.count) < 2 { continue }; if pluralForm(a) == b || pluralForm(b) == a { return i } }
             return nil
         }
         guard let j = pairIdx() else { return words }
         var toks = ctxTokens(context).map { $0.lowercased() }
-        if !(context.last?.isWhitespace ?? true), !toks.isEmpty { toks.removeLast() }
-        let sing: Set<String> = ["a", "an", "this", "each", "every", "one", "another", "single"]   // not "the" (his "the tests", "the words")
-        let plur: Set<String> = ["these", "those", "many", "several", "few", "both", "all", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "multiple", "various", "more", "most", "other", "some"]
+        if !prefix.isEmpty, !(context.last?.isWhitespace ?? true), !toks.isEmpty { toks.removeLast() }
         var want: Bool? = nil   // true = plural
         for t in toks.reversed().prefix(3) {
-            if t.allSatisfy({ $0.isNumber }) { want = t != "1"; break }
-            if plur.contains(t) { want = true; break }
-            if sing.contains(t) { want = false; break }
+            if let number = determinerNumber(t) { want = number; break }
         }
         guard let plural = want ?? byUse?(lw[0], lw[j]) else { return words }
-        let firstIsPlural = lw[0].count > lw[j].count
+        let firstIsPlural = pluralForm(lw[j]) == lw[0]
         if firstIsPlural == plural { return words }
         var w = words; w.swapAt(0, j); return w
     }
@@ -3358,6 +3507,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// Checks grammatical agreement, verb form, article (a/an), and word repetition at the
     /// junction between context and phrase. Applied to BOTH rule phrases and LLM continuations.
     func grammarJunctionOK(context: String, phrase: String) -> Bool {
+        guard Self.numberAgreementOK(context: context, phrase: phrase) else { return false }
         let p = phrase.split(separator: " ").map {
             String($0).lowercased().replacingOccurrences(of: "’", with: "'")
                 .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
@@ -4271,6 +4421,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     func guessWords(prefix: String, previousWord: String, atStart: Bool, have: [String], count: Int = 3) -> [String] {
+        let typoCompletions = typoPrefixFallback(prefix: prefix, existing: have)
+        if !typoCompletions.isEmpty { return Array(typoCompletions.prefix(max(count, have.count))) }
         // After a comma / semicolon a new clause starts: suggest clause openers, not words that follow the word before the comma.
         if prefix.isEmpty, let lastCh = previousWord.last, ",;:".contains(lastCh) {
             let lpw = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
@@ -4324,9 +4476,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         } else {
             TypoCorrector.shared.topCompletions(prefix, limit: 6).forEach(add)
             Self.commonEnglishWords.filter { $0.lowercased().hasPrefix(prefix.lowercased()) && $0.lowercased() != prefix.lowercased() }.prefix(6).forEach(add)
-            // Closest dictionary matches only when they start with the same letters ("qui" -> not "who").
-            if out.count < count { fuzzyWordMatches(for: prefix, limit: 6).filter { $0.lowercased().hasPrefix(String(prefix.lowercased().prefix(2))) }.forEach(add) }
-            if out.count < count { Self.fillerWords.forEach(add) }
+            if out.count < count { fuzzyWordMatches(for: prefix, limit: 6).filter { $0.lowercased().hasPrefix(lp0) }.forEach(add) }
             // Only complete real words (or ones he learned) are ever shown: no typed fragment or misspelling.
             out.removeAll { w in
                 let lw = w.lowercased()
@@ -4335,6 +4485,16 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
         }
         return Array(out.prefix(max(count, have.count)))
+    }
+
+    func typoPrefixFallback(prefix: String, existing: [String]) -> [String] {
+        let p = prefix.lowercased()
+        guard p.count >= 4, !isKnownWord(p), !isOverrideCorrection(p),
+              !existing.contains(where: { $0.lowercased().hasPrefix(p) && $0.count > p.count }),
+              TypoCorrector.shared.topCompletions(p, limit: 1).isEmpty else { return [] }
+        if let fix = typoCorrection(for: p, isPartial: true),
+           (TypoCorrector.shared.rank(of: fix) ?? Int.max) < 3000 { return [] }
+        return TypoCorrector.shared.typoPrefixCompletions(p, limit: 8)
     }
 
     /// True when a pill is made only of complete real words (dictionary or learned): never a typed
@@ -5044,6 +5204,48 @@ final class TypoCorrector: @unchecked Sendable {
             idx += 1
         }
         return found.sorted { $0.0 < $1.0 }.prefix(limit).map { $0.1 }
+    }
+
+    /// Completions whose beginning is one edit away from an unfinished word.
+    func typoPrefixCompletions(_ prefix: String, limit: Int = 6) -> [String] {
+        let bytes = Array(prefix.lowercased().utf8)
+        guard bytes.count >= 4, bytes.count < 30, limit > 0,
+              bytes.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { return [] }
+        var variants = Set<String>()
+        func add(_ candidate: [UInt8]) {
+            variants.insert(String(decoding: candidate, as: UTF8.self))
+        }
+        for i in bytes.indices {
+            var deleted = bytes
+            deleted.remove(at: i)
+            add(deleted)
+            for letter in UInt8(97)...UInt8(122) where bytes[i] != letter {
+                var changed = bytes
+                changed[i] = letter
+                add(changed)
+            }
+            if i + 1 < bytes.count, bytes[i] != bytes[i + 1] {
+                var swapped = bytes
+                swapped.swapAt(i, i + 1)
+                add(swapped)
+            }
+        }
+        for i in 0...bytes.count {
+            for letter in UInt8(97)...UInt8(122) {
+                var inserted = bytes
+                inserted.insert(letter, at: i)
+                add(inserted)
+            }
+        }
+        var found = Set<String>()
+        for variant in variants {
+            if variant.utf8.count > bytes.count, let rank = rankByWord[variant],
+               rank < 20000, targetable[rank] { found.insert(variant) }
+            for word in topCompletions(variant, limit: limit) where word.utf8.count > bytes.count {
+                if let rank = rankByWord[word], rank < 20000 { found.insert(word) }
+            }
+        }
+        return Array(found.sorted { rankByWord[$0]! < rankByWord[$1]! }.prefix(limit))
     }
 
     /// Best (lowest) frequency rank among longer words that start with prefix, or nil if none.

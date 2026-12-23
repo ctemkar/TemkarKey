@@ -435,6 +435,7 @@ final class PredictorEngine: @unchecked Sendable {
             // (words came first and filled all 6 slots, so the phrases never showed).
             // 1.8: with a typed prefix keep literal + 3 completions even when phrases fill the row.
             let minWords = prefix.isEmpty ? 3 : 4
+            wordsFinal = self.store.numberAgreeHis(wordsFinal, context: ctxSentence, prefix: prefix)
             let midWords: [String] = phraseList.isEmpty ? wordsFinal
                 : Array(wordsFinal.prefix(max(minWords, 6 - recalled.count - min(2, phraseList.count))))
             let immediateList = recalled + (prefix.isEmpty
@@ -870,13 +871,23 @@ final class PredictorEngine: @unchecked Sendable {
     /// Final pass: complete words only (no fragments or misspellings), one pill per word, his exact
     /// casing, recalled sentences untouched. Never empty.
     private func showable(_ items: [String], recalled: [String], prefix: String, context: String) -> [String] {
+        let typoCompletions = store.typoPrefixFallback(prefix: prefix, existing: items)
+        if !typoCompletions.isEmpty {
+            return Array(typoCompletions.prefix(6)).map {
+                CandidateCasing.normalize(candidate: $0, typedPrefix: prefix, context: context)
+            }
+        }
         let recalledCompletions = recalled.compactMap { PersonalHistoryStore.completionPhrase($0, context: context) }
         let items = items.compactMap { item -> String? in
             guard item.contains(" ") else { return item }
             return PersonalHistoryStore.completionPhrase(item, context: context)
         }
         // v1.12: recalled sentences bypassed the word filter; drop them too when they carry junk/typos.
-        let kept = items.filter { (recalledCompletions.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix)) && !self.store.pillHasJunk($0, typedPrefix: prefix) }
+        let kept = items.filter {
+            (recalledCompletions.contains($0) || self.store.isShowablePill($0, typedPrefix: prefix))
+                && !self.store.pillHasJunk($0, typedPrefix: prefix)
+                && (!$0.contains(" ") || PersonalHistoryStore.numberAgreementOK(context: context, phrase: $0))
+        }
         var deduped = self.deduplicate(kept.map { recalledCompletions.contains($0) || (!prefix.isEmpty && $0 == prefix) ? $0 : self.ownCase($0) }).map { self.store.tidyCasing($0) }
         #if os(macOS)
         // v1.12: Mac shows only real completed words, no literal-typed first slot (iOS/Android keep it).

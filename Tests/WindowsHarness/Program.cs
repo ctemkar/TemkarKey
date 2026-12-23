@@ -22,12 +22,69 @@ var partial = new[] { "hel","pro","tom","beau","comf","importa" }.Where(p => sto
 Check("Half-typed words not corrected", partial.Count == 0, string.Join(",", partial));
 Check("adn corrected while typing", store.TypoCorrection("adn", true) == "and", store.TypoCorrection("adn", true) ?? "nil");
 Check("quite is a known word", store.IsKnownWord("quite"), "");
+Check("singular determiner autocorrects plural noun", store.Autocorrection("days", "a ") == "day", store.Autocorrection("days", "a ") ?? "nil");
+Check("one takes a singular noun", store.Autocorrection("days", "one ") == "day", store.Autocorrection("days", "one ") ?? "nil");
+Check("plural determiner pluralizes noun", store.Autocorrection("day", "these ") == "days", store.Autocorrection("day", "these ") ?? "nil");
+Check("numeric quantifier pluralizes noun", store.Autocorrection("day", "3 ") == "days", store.Autocorrection("day", "3 ") ?? "nil");
+Check("numeric 21 pluralizes noun", store.Autocorrection("day", "21 ") == "days", store.Autocorrection("day", "21 ") ?? "nil");
+Check("written twenty pluralizes noun", store.Autocorrection("day", "twenty ") == "days", store.Autocorrection("day", "twenty ") ?? "nil");
+Check("hyphenated twenty-one pluralizes noun", NumberAgreement.Apply("twenty-one ", "day") == "days", NumberAgreement.Apply("twenty-one ", "day"));
+Check("numeric phrase is not mangled", NumberAgreement.Apply("in ", "five and then") == "five and then", NumberAgreement.Apply("in ", "five and then"));
+Check("singular subject takes is", store.Autocorrection("are", "she ") == "is", store.Autocorrection("are", "she ") ?? "nil");
+Check("plural subject takes are", store.Autocorrection("is", "these ") == "are", store.Autocorrection("is", "these ") ?? "nil");
+Check("singular subject takes has", store.Autocorrection("have", "he ") == "has", store.Autocorrection("have", "he ") ?? "nil");
+Check("plural subject takes have", store.Autocorrection("has", "they ") == "have", store.Autocorrection("has", "they ") ?? "nil");
+Check("singular subject takes does", store.Autocorrection("do", "she ") == "does", store.Autocorrection("do", "she ") ?? "nil");
+Check("plural subject takes do", store.Autocorrection("does", "they ") == "do", store.Autocorrection("does", "they ") ?? "nil");
+Check("third-person verb takes -s", store.Autocorrection("walk", "he ") == "walks", store.Autocorrection("walk", "he ") ?? "nil");
+Check("plural subject removes verb -s", store.Autocorrection("walks", "they ") == "walk", store.Autocorrection("walks", "they ") ?? "nil");
+Check("phrase noun and verb both agree", NumberAgreement.Apply("a ", "days are here") == "day is here", NumberAgreement.Apply("a ", "days are here"));
+Check("plural phrase noun and verb both agree", NumberAgreement.Apply("these ", "day is ready") == "days are ready", NumberAgreement.Apply("these ", "day is ready"));
+Check("adjective remains singular before plural noun", NumberAgreement.Apply("these ", "good ideas") == "good ideas", NumberAgreement.Apply("these ", "good ideas"));
+Check("standalone adjective remains unchanged", NumberAgreement.Apply("these ", "great") == "great", NumberAgreement.Apply("these ", "great"));
+Check("preposition ends noun phrase agreement", NumberAgreement.Apply("a ", "day on weekends") == "day on weekends", NumberAgreement.Apply("a ", "day on weekends"));
+Check("adjective and noun do not affect prepositional phrase", NumberAgreement.Apply("a ", "good day on weekends") == "good day on weekends", NumberAgreement.Apply("a ", "good day on weekends"));
+Check("correct head and verb but not later noun", NumberAgreement.Apply("a ", "good days are on weekends") == "good day is on weekends", NumberAgreement.Apply("a ", "good days are on weekends"));
+Check("conjunction ends agreement", NumberAgreement.Apply("a ", "day and weekends") == "day and weekends", NumberAgreement.Apply("a ", "day and weekends"));
+Check("punctuation ends agreement", NumberAgreement.Apply("a ", "day, weekends") == "day, weekends", NumberAgreement.Apply("a ", "day, weekends"));
+Check("noun object is not inflected after verb", NumberAgreement.Apply("a ", "day has weekends") == "day has weekends", NumberAgreement.Apply("a ", "day has weekends"));
+Check("plural numeral phrase takes plural verb", NumberAgreement.Apply("twenty-one days ", "is ready") == "are ready", NumberAgreement.Apply("twenty-one days ", "are ready"));
+Check("one day does not become one days", NumberAgreement.Apply("one ", "days") == "day", NumberAgreement.Apply("one ", "days"));
+Check("adjective is not pluralized", NumberAgreement.Apply("these ", "famous") == "famous", NumberAgreement.Apply("these ", "famous"));
+Check("invariant noun is not stripped", NumberAgreement.Apply("a ", "news") == "news", NumberAgreement.Apply("a ", "news"));
+Check("ambiguous verb form is not rewritten as a noun", NumberAgreement.Apply("a ", "walks") == "walks", NumberAgreement.Apply("a ", "walks"));
+Check("modal verb is not changed", NumberAgreement.Apply("she will ", "walk") == "walk", NumberAgreement.Apply("she will ", "walk"));
+Check("modal question keeps base verb", NumberAgreement.Apply("Can she ", "go") == "go", NumberAgreement.Apply("Can she ", "go"));
+Check("modal question removes third-person suffix", NumberAgreement.Apply("Could he ", "goes") == "go", NumberAgreement.Apply("Could he ", "goes"));
+Check("this is remains singular", NumberAgreement.Apply("this ", "is") == "is", NumberAgreement.Apply("this ", "is"));
 List<string> P(string s, string p, string? pw) => engine.Predict(s, "", p, pw);
+var typoPrefix = P("You are difi", "difi", "are");
+Check("typo-aware prefix completes multiple words", typoPrefix.Take(5).Contains("difficult") && typoPrefix.Take(5).Contains("different") &&
+    !typoPrefix.Take(5).Any(w => w is "during" or "did" or "die"), string.Join(",", typoPrefix));
+var prefixDict = new TypoCorrector(new[] { "planetary", "planetarium", "banana", "Planeland" });
+foreach (var typo in new[] { "plxne", "plnet", "planett", "plna", "xlan" })
+{
+    var completions = prefixDict.TypoPrefixCompletions(typo);
+    Check($"one-edit prefix completion: {typo}", completions.Contains("planetary"), string.Join(",", completions));
+}
+Check("typo completion rejects distant words and names", prefixDict.TypoPrefixCompletions("plxne").SequenceEqual(new[] { "planetary", "planetarium" }),
+    string.Join(",", prefixDict.TypoPrefixCompletions("plxne")));
+var preservedTypo = P("becasue", "becasue", null);
+Check("explicit typo correction stays first", preservedTypo.FirstOrDefault() == "because", string.Join(",", preservedTypo));
+store.RecordWord("have", "she"); Thread.Sleep(800);
+var agreementPredictions = P("she ", "", "she");
+Check("predictor applies agreement to emitted candidates", agreementPredictions.Contains("has") && !agreementPredictions.Contains("have"), string.Join(",", agreementPredictions));
+store.RecordSentence("We need a days are ready"); Thread.Sleep(800);
+var recalledAgreement = P("we need a ", "", "a");
+Check("recall agrees without changing typed casing", recalledAgreement.Contains("we need a day is ready"), string.Join(" | ", recalledAgreement));
+var recalledPartial = P("we need a da", "da", "a");
+Check("recall preserves partially typed word and casing", recalledPartial.Contains("we need a days is ready"), string.Join(" | ", recalledPartial));
 var q = P("quite", "quite", null); Check("Typing quite -> quite first, not quiet", q.FirstOrDefault() == "quite", string.Join(",", q));
 var there = P("I'll be there in ", "", "in"); Check("I'll be there in -> five first", there.FirstOrDefault() == "five", string.Join(",", there));
 var bec = P("becasue ", "", "becasue"); Check("Corrected-word context (becasue -> because's next words)", bec.Take(3).SequenceEqual(new[] { "I", "of", "it" }) || bec.Contains("I"), string.Join(",", bec));
 var thier = P("thier ", "", "thier"); Check("Corrected-word context (thier -> own/new)", thier.Contains("own"), string.Join(",", thier));
 store.RejectAutocorrection("tounge"); Check("Backspace undo makes word stick", store.Autocorrection("tounge") == null, store.Autocorrection("tounge") ?? "nil");
+store.RejectAutocorrection("days"); Check("Backspace undo preserves agreement correction", store.Autocorrection("days", "one ") == null, store.Autocorrection("days", "one ") ?? "nil");
 // personal-history leak
 for (int i = 0; i < 4; i++) store.RecordWord("vietnam", "in");
 store.RecordSentence("come visit me in Vietnam");

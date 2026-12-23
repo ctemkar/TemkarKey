@@ -144,6 +144,15 @@ public sealed partial class PersonalHistoryStore
 
     public string? Autocorrection(string word) => TypoCorrection(word, isPartial: false);
 
+    /// <summary>Correct a finished word using its preceding text, including clear number-agreement errors.</summary>
+    public string? Autocorrection(string word, string precedingText)
+    {
+        if (Rejected.Contains(word)) return null;
+        var corrected = TypoCorrection(word, isPartial: false) ?? word;
+        var agreed = NumberAgreement.Apply(precedingText, corrected);
+        return agreed.Equals(word, StringComparison.Ordinal) ? null : agreed;
+    }
+
     /// <summary>The user undid an autocorrect: keep their word from now on.</summary>
     public void RejectAutocorrection(string original)
     {

@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.56 - 2026-12-23
+- Improve number agreement in word and phrase candidates and guard autocorrections against agreement conflicts.
+- Improve typo-aware completion of unfinished words without unrelated short suggestions.
+
 ## v1.55 (202612231719) - 2026-12-23
 - iOS compile fix: restore conversation-context and sentence-start values used when pinning salient context words.
 - Repair XcodeGen source/resource indentation and compile-gate iOS 26 scroll-edge APIs for older SDKs.

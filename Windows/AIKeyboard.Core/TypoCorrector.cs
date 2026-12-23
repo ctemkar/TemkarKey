@@ -89,6 +89,47 @@ public sealed class TypoCorrector
         return found.OrderBy(f => f.Rank).Take(limit).Select(f => f.Word).ToList();
     }
 
+    /// <summary>Frequent longer words whose beginning differs from the typed prefix by one edit.</summary>
+    public List<string> TypoPrefixCompletions(string prefix, int limit = 6)
+    {
+        var p = prefix.ToLowerInvariant();
+        if (p.Length < 4 || p.Length >= 30 || !p.All(c => c is >= 'a' and <= 'z') || limit <= 0)
+            return [];
+
+        var variants = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < p.Length; i++)
+        {
+            variants.Add(p.Remove(i, 1));
+            for (var c = 'a'; c <= 'z'; c++)
+                if (p[i] != c) variants.Add(p[..i] + c + p[(i + 1)..]);
+            if (i + 1 < p.Length && p[i] != p[i + 1])
+                variants.Add(p[..i] + p[i + 1] + p[i] + p[(i + 2)..]);
+        }
+        for (var i = 0; i <= p.Length; i++)
+            for (var c = 'a'; c <= 'z'; c++)
+                variants.Add(p[..i] + c + p[i..]);
+
+        var found = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var variant in variants)
+        {
+            int lo = 0, hi = _sorted.Length;
+            while (lo < hi)
+            {
+                var mid = (lo + hi) >> 1;
+                if (string.CompareOrdinal(_sorted[mid], variant) < 0) lo = mid + 1;
+                else hi = mid;
+            }
+            for (var i = lo; i < _sorted.Length && _sorted[i].StartsWith(variant, StringComparison.Ordinal); i++)
+            {
+                var word = _sorted[i];
+                var rank = _rank[word];
+                if (word.Length > p.Length && rank < 20000 && _targetable[rank])
+                    found[word] = rank;
+            }
+        }
+        return found.OrderBy(x => x.Value).Take(limit).Select(x => x.Key).ToList();
+    }
+
     /// <summary>Best (lowest) rank among longer words starting with prefix, or null.</summary>
     public int? BestCompletionRank(string prefix)
     {
