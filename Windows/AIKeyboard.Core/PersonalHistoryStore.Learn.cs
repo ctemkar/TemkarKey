@@ -409,8 +409,7 @@ public sealed partial class PersonalHistoryStore
         else
         {
             foreach (var w in TypoCorrector.Shared.TopCompletions(prefix, 6)) Add(w);
-            if (outList.Count < count) foreach (var w in FuzzyWordMatches(prefix, limit: 6).Where(w => w.StartsWith(lp.Length >= 2 ? lp[..2] : lp, StringComparison.OrdinalIgnoreCase))) Add(w);
-            if (outList.Count < count) foreach (var w in FillerWords) Add(w);
+            if (outList.Count < count) foreach (var w in FuzzyWordMatches(prefix, limit: 6).Where(w => w.StartsWith(lp, StringComparison.OrdinalIgnoreCase))) Add(w);
             // Only complete real words (or ones he learned): never the typed fragment or a misspelling.
             outList.RemoveAll(w => w.ToLowerInvariant() == lp && !(IsPresentableWord(lp) && ShouldEchoTypedWord(lp)));
         }

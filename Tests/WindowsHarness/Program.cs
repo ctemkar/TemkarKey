@@ -71,6 +71,8 @@ Check("typo completion rejects distant words and names", prefixDict.TypoPrefixCo
     string.Join(",", prefixDict.TypoPrefixCompletions("plxne")));
 var preservedTypo = P("becasue", "becasue", null);
 Check("explicit typo correction stays first", preservedTypo.FirstOrDefault() == "because", string.Join(",", preservedTypo));
+var preservedPrefix = P("one days", "days", "one");
+Check("agreement preserves typed word prefix", !preservedPrefix.Contains("day"), string.Join(",", preservedPrefix));
 store.RecordWord("have", "she"); Thread.Sleep(800);
 var agreementPredictions = P("she ", "", "she");
 Check("predictor applies agreement to emitted candidates", agreementPredictions.Contains("has") && !agreementPredictions.Contains("have"), string.Join(",", agreementPredictions));

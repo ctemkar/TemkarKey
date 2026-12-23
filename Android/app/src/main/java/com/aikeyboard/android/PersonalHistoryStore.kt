@@ -811,6 +811,11 @@ class PersonalHistoryStore private constructor(context: Context) :
         return fix
     }
 
+    fun grammarAgreementCorrection(word: String, context: String): String? {
+        val rejected = rejectedAutocorrections.contains(word.trim().lowercase())
+        return GrammarNumberAgreement.correctionIfAllowed(word, context, rejected, ::isKnownWord)
+    }
+
     /**
      * The user undid an autocorrect. Their word is kept for the rest of this session; it is kept
      * for good (and learned) only when they undo the same fix again in a later session, so one
@@ -1572,6 +1577,17 @@ class PersonalHistoryStore private constructor(context: Context) :
 
     fun dictionaryCompletions(prefix: String, limit: Int = 6): List<String> = typoCorrector.topCompletions(prefix, limit)
 
+    fun prefixTypoCompletions(prefix: String, limit: Int = 8): List<String> =
+        typoCorrector.prefixTypoCompletions(prefix, limit)
+
+    fun matchesTypedPrefix(word: String, prefix: String): Boolean {
+        val typed = prefix.lowercase()
+        val candidate = word.lowercase()
+        if (typed.isEmpty() || candidate.startsWith(typed) || candidate == typed) return true
+        val correction = typoCorrection(prefix, isPartial = true) ?: typoCorrection(prefix)
+        return candidate == correction?.lowercase() || typoCorrector.isOneEditPrefixMatch(typed, candidate)
+    }
+
     fun userVocabHas(lower: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM user_vocab WHERE lower = ? LIMIT 1;", arrayOf(lower)).use { it.moveToFirst() }
 
@@ -1630,30 +1646,7 @@ class PersonalHistoryStore private constructor(context: Context) :
 
     /** 1.4 (parity with Swift 1.3): singular vs plural from the nearest determiner ("every 5 minutes", "these choices", "a sentence"). */
     fun numberAgree(words: List<String>, context: String, prefix: String): List<String> {
-        if (words.size < 2 || prefix.isEmpty()) return words
-        val lw = words.take(3).map { it.lowercase() }
-        var j = -1
-        for (i in 1 until lw.size) {
-            val a = lw[0]; val b = lw[i]
-            if (minOf(a.length, b.length) < 3) continue
-            if (b == a + "s" || a == b + "s" || b == a + "es" || a == b + "es") { j = i; break }
-        }
-        if (j < 0) return words
-        val toks = ctxTokens(context).map { it.lowercase() }.toMutableList()
-        if (context.isNotEmpty() && !context.last().isWhitespace() && toks.isNotEmpty()) toks.removeAt(toks.size - 1)
-        val sing = setOf("a", "an", "this", "each", "every", "one", "another", "single")
-        val plur = setOf("these", "those", "many", "several", "few", "both", "all", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "multiple", "various", "more", "most", "other", "some")
-        var want: Boolean? = null
-        for (t in toks.reversed().take(3)) {
-            if (t.all { it.isDigit() }) { want = t != "1"; break }
-            if (t in plur) { want = true; break }
-            if (t in sing) { want = false; break }
-        }
-        val plural = want ?: return words
-        val firstIsPlural = lw[0].length > lw[j].length
-        if (firstIsPlural == plural) return words
-        val w = words.toMutableList(); val tmp = w[0]; w[0] = w[j]; w[j] = tmp
-        return w
+        return GrammarNumberAgreement.correctCandidates(words, context, prefix, ::isKnownWord)
     }
 
     fun userWordPicks(prefix: String, previousWord: String?, limit: Int = 3): List<String> {
@@ -3056,6 +3049,7 @@ class PersonalHistoryStore private constructor(context: Context) :
     fun grammarJunctionOK(context: String, phrase: String): Boolean {
         val p = phrase.split(Regex("\\s+")).map { normTok(it) }.filter { it.isNotEmpty() }
         if (p.isEmpty()) return false
+        if (!GrammarNumberAgreement.isValidPhrase(context, phrase, ::isKnownWord)) return false
         for (i in 1 until p.size) if (p[i] == p[i - 1]) return false
         if (p.size >= 3 && p.toSet().size == 1) return false
         if (phrase.count { it == ',' } >= 2) return false

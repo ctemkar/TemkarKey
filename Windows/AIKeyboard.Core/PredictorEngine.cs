@@ -120,9 +120,16 @@ public sealed class PredictorEngine
             var shown = Deduplicate(combined.Where(c => (recalled != null && c == recalled) || _store.IsShowablePill(c, prefix))
                 .Select(c => recalled != null && c == recalled
                     ? AgreeRecalledSentence(sentence, c)
-                    : OwnCase(NumberAgreement.Apply(agreementContext, c))))
+                    : OwnCase(AgreeCandidate(agreementContext, prefix, c))))
                 .Take(6).ToList();
                 return shown.Count > 0 ? shown : ["the", "a", "to"];
+    }
+
+    private static string AgreeCandidate(string context, string prefix, string candidate)
+    {
+        var agreed = NumberAgreement.Apply(context, candidate);
+        return prefix.Length > 0 && candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            !agreed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? candidate : agreed;
     }
 
     private static List<string> RankWordsForSentence(List<string> candidates, string sentence, string prefix)
