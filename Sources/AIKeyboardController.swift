@@ -194,10 +194,10 @@ final class AIKeyboardController: IMKInputController {
                 previousWord: prevWord
             ) { [weak self] suggestions in
                 Task { @MainActor [weak self] in
-                    guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
+                    guard let self else { return }; guard self.isServerActive, self.predictionGeneration == expectedGen else { return }
                     self.currentCandidates = suggestions
                 self.searchApps = false
-                    Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)", topCandidate: suggestions.first ?? "-", pinned: (PersonalHistoryStore.salientContextScores(in: prevSentences)[(suggestions.first ?? "").lowercased()] ?? 0) >= 3.5, contextScore: PersonalHistoryStore.salientContextScores(in: prevSentences)[(suggestions.first ?? "").lowercased()] ?? 0)
+                    Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count, topCandidate: suggestions.first ?? "-", pinned: (PersonalHistoryStore.salientContextScores(in: prevSentences).first(where: { $0.word == (suggestions.first ?? "").lowercased() })?.score ?? 0) >= 3.5, contextScore: PersonalHistoryStore.salientContextScores(in: prevSentences).first(where: { $0.word == (suggestions.first ?? "").lowercased() })?.score ?? 0); Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
                     let initSel = self.initialTabIndex(for: suggestions)
                     self.selectedIndex = initSel
                     self.hasNavigatedCandidates = false
@@ -251,7 +251,7 @@ final class AIKeyboardController: IMKInputController {
                         previousWord: prevWord
                     ) { [weak self] suggestions in
                         Task { @MainActor [weak self] in
-                            guard let self, self.isServerActive, self.predictionGeneration == expectedGen, !suggestions.isEmpty else { return }
+                            guard let self else { return }; guard self.isServerActive, self.predictionGeneration == expectedGen, !suggestions.isEmpty else { return }
                             self.currentCandidates = suggestions
                 self.searchApps = false
                             Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
@@ -336,7 +336,7 @@ final class AIKeyboardController: IMKInputController {
             previousWord: prevWord
         ) { [weak self] suggestions in
             Task { @MainActor [weak self] in
-                guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
+                guard let self else { return }; guard self.isServerActive, self.predictionGeneration == expectedGen else { return }
                 self.currentCandidates = suggestions
                 self.searchApps = false
                 Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)")

@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.54 (202612231604) - 2026-12-23
+- Mac compile fix: split `guard let self, self.isServerActive, ...` into two guards (lines 197/254/339); diagnostic topCandidate/pinned/contextScore now passed to panelDiagnosticLog (not testKeyLog) and salientContextScores tuple array is read via first(where:) instead of a String subscript. Audited other v1.52/v1.53 Swift changes - no other compile risks found. macOS CI still manual-only (billing blocked), Swift tests not executed.
+
 ## v1.53 (202612231530) - 2026-12-23
 - Forecasting: added common two-word continuations going to -> the/to/bed/home/be, thank you for -> your/the/all, what time -> is/does/do; see you now tomorrow/later first (was soon/later/there/tomorrow). Phrase filler no longer appends of/to/for/the/a/it (grammar-unsafe after slept-type verbs); safe now/again/please only. Added common typos wiht/taht/jsut/becuase/freind/calender/enviroment. Swift/Kotlin/C# table parity.
 - Replies: terse intent templates for how are you, happy birthday, congratulations, good morning/night, see you tomorrow/later, sorry, and what time, before generic fallbacks. Synthetic tests for the six forecast cases and reply intents. CI billing blocked; macOS manual-only.
