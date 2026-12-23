@@ -1,20 +1,40 @@
 name: CI
 
+# Trimmed to stop Actions billing burn on this private repo: macOS runners
+# bill at a 10x multiplier, so the macOS job no longer runs automatically.
+# It is manual-only (workflow_dispatch with run_macos=true) and otherwise
+# runs locally; see docs/RELEASING.md. Android + Windows run on PRs and on
+# pushes to main. Push is limited to main so a PR branch does not trigger
+# both a push run and a pull_request run for the same commits.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      run_macos:
+        description: 'Run the macOS core logic job only (10x billing); leave off to run Android + Windows'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   macos-core:
     name: macOS core logic
+    # Manual only: never on push/pull_request (10x macOS billing).
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +45,7 @@ jobs:
 
   windows-core:
     name: Windows core harness
+    if: github.event_name != 'workflow_dispatch' || !inputs.run_macos
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +59,7 @@ jobs:
 
   android:
     name: Android unit tests + debug build
+    if: github.event_name != 'workflow_dispatch' || !inputs.run_macos
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
