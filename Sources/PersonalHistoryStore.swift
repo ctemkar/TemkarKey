@@ -1586,7 +1586,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         for ch in text {
             if ch.isLetter || (ch == "'" && !cur.isEmpty) { cur.append(ch) } else {
                 flush()
-                if ch == "." || ch == "!" || ch == "?" || ch.isNewline { terminators[sentence] = ch; sentence += 1; first = true }
+                if ch == "." || ch == "!" || ch == "?" || ch.isNewline || ch == "|" { terminators[sentence] = ch; sentence += 1; first = true }
             }
         }
         flush()
@@ -1599,10 +1599,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
             let w = t.word.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
             guard w.count >= 2, !stop.contains(w) else { continue }
             var score = 2.0 * Double(idx + 1) / Double(toks.count)
-            if t.sentence == lastSentence { score += 1.5 } else if t.sentence == lastSentence - 1 { score += 0.75 }
+            let segDist = lastSentence - t.sentence
+            if segDist >= 0 && segDist < 5 { score += [1.5, 0.9, 0.55, 0.35, 0.2][segDist] }
             if terminators[t.sentence] == "?" { score += 1.0 }
             if let fw = firstWord[t.sentence], imperatives.contains(fw) { score += t.first ? 0.5 : 2.0 }
             if quoted.contains(w) { score += 3.0 }
+            let directiveVerbs: Set<String> = ["tell", "say", "reply", "respond", "answer", "send", "type", "write"]
+            if idx > 0 { let prev = toks[max(0, idx - 4)..<idx].filter { $0.sentence == t.sentence }; if prev.contains(where: { directiveVerbs.contains($0.word) }) { score = max(score, 4.8) } }
             if !t.first, let f = t.raw.first, f.isUppercase { score += 1.5 }
             if t.raw.count > 2, t.raw == t.raw.uppercased() { score += 0.5 }
             counts[w, default: 0] += 1; lastPos[w] = idx

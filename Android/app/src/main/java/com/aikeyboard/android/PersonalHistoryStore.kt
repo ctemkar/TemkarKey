@@ -34,7 +34,7 @@ fun salientContextScores(context: String): List<Pair<String, Double>> {
     for (ch in context) {
         if (ch.isLetter() || (ch == '\'' && cur.isNotEmpty())) cur.append(ch) else {
             flush()
-            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') { terminators[sentence] = ch; sentence++; first = true }
+            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '|') { terminators[sentence] = ch; sentence++; first = true }
         }
     }
     flush()
@@ -47,12 +47,13 @@ fun salientContextScores(context: String): List<Pair<String, Double>> {
         val w = t.word.trim('\'')
         if (w.length < 2 || stop.contains(w)) continue
         var score = 2.0 * (idx + 1) / toks.size
-        if (t.sentence == lastSentence) score += 1.5 else if (t.sentence == lastSentence - 1) score += 0.75
+        val segDist = lastSentence - t.sentence; if (segDist in 0..4) score += doubleArrayOf(1.5,0.9,0.55,0.35,0.2)[segDist]
         if (terminators[t.sentence] == '?') score += 1.0
         val fw = firstWord[t.sentence]
         if (fw != null && imperatives.contains(fw)) score += if (t.first) 0.5 else 2.0
         if (quoted.contains(w)) score += 3.0
-        if (!t.first && t.raw.first().isUpperCase()) score += 1.5
+        val directiveVerbs = setOf("tell","say","reply","respond","answer","send","type","write"); if (idx > 0 && toks.subList(maxOf(0,idx-4),idx).any { it.sentence == t.sentence && it.word in directiveVerbs }) score = maxOf(score, 4.8)
+            if (!t.first && t.raw.first().isUpperCase()) score += 1.5
         if (t.raw.length > 2 && t.raw == t.raw.uppercase()) score += 0.5
         counts[w] = (counts[w] ?: 0) + 1; lastPos[w] = idx
         if (score > (best[w] ?: -1.0)) best[w] = score
