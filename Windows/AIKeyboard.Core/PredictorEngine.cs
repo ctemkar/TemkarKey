@@ -154,7 +154,7 @@ public sealed class PredictorEngine
         return result;
     }
 
-    /// <summary>A single word he has typed before keeps his exact casing (WhatsApp, Nirun, emails).</summary>
+    /// <summary>A single word he has typed before keeps his exact casing (WhatsApp, Maple, emails).</summary>
     private string OwnCase(string item) => item.Contains(' ') ? item : (_store.UserDisplay(item) ?? item);
 
     private static string ClipLine(string line)

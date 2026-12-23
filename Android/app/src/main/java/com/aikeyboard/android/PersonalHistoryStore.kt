@@ -1162,7 +1162,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                 return allSaved.take(limit)
             }
             val lowerCtx = conversationContext.lowercase()
-            // Reply triggers come from the other person's text, never from Chetan's own "Me:" lines.
+            // Reply triggers come from the other person's text, never from Jordan's own "Me:" lines.
             val recentCtx = lowerCtx.lines().filterNot { it.trimStart().startsWith("me:") }.joinToString("\n").takeLast(240)
             val reciprocalPairs = listOf(
                 "good morning" to listOf("Good morning!", "Good morning! How are you?"),

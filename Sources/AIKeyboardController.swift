@@ -887,7 +887,7 @@ final class AIKeyboardController: IMKInputController {
         return (prev, prefix)
     }
 
-    /// Apps where Chetan talks to coding/AI assistants or runs commands. Text typed there (prompts,
+    /// Apps where Jordan talks to coding/AI assistants or runs commands. Text typed there (prompts,
     /// code, commands) is not his messaging style, and editors such as Cursor report half-typed words,
     /// so nothing is learned from them.
     static let noLearningApps: Set<String> = [

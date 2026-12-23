@@ -246,7 +246,7 @@ N goes up by one for each build that passes e2e and is installed. Each release i
 - Nearby-key typo guessing: slips such as "gjr" -> "the", "cakk" -> "call" (exact-prefix completions keep their place).
 - Phrase suggestions extend the words currently shown (alignPhrases on Mac, iPhone and Android); mid-word phrases stay visible on the Mac bar.
 - Singular/plural follows his own usage when there is no determiner (numberAgreeHis).
-- Empty field after learning still leads with starters (I / Hi / The), not a learned name such as "Chetan".
+- Empty field after learning still leads with starters (I / Hi / The), not a learned name such as "Jordan".
 - Tests: iOS/Android checks for nearby-key fixes, phrase-extends-words, and empty starters.
 - Mac: "send the app to " offers his recent topic phrase first again ("the internal test"); the final Mac stage keeps the same layout as the first bar.
 - Nearby-key fix goes first when the only completions are names he never typed ("what os" -> is), and is not added for 2 letters that start common words ("bi" -> big, bill).

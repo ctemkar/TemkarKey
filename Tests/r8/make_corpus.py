@@ -13,6 +13,6 @@ t=sqlite3.connect(B+'/train.sqlite')
 t.executemany("delete from style_sentences where sentence=?", [(s,) for s in test]); t.commit(); t.close()
 eng=[l for l in open(B+'/english.txt').read().splitlines() if l.strip()]
 with open(B+'/corpus.tsv','w') as f:
-    for s in test: f.write('chetan\t'+' '.join(s.split())+'\n')
+    for s in test: f.write('jordan\t'+' '.join(s.split())+'\n')
     for s in eng: f.write('english\t'+s+'\n')
 print('candidates',len(cand),'test',len(test),'english',len(eng))

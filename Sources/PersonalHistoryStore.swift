@@ -67,7 +67,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     kSecMatchLimit as String: kSecMatchLimitOne
                 ]
                 #if os(iOS)
-                query[kSecAttrAccessGroup as String] = "A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS"
+                query[kSecAttrAccessGroup as String] = "YOURTEAMID.com.local.inputmethod.AIKeyboardiOS"
                 #endif
                 var result: CFTypeRef?
                 guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
@@ -87,7 +87,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     kSecAttrAccount as String: account
                 ]
                 #if os(iOS)
-                query[kSecAttrAccessGroup as String] = "A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS"
+                query[kSecAttrAccessGroup as String] = "YOURTEAMID.com.local.inputmethod.AIKeyboardiOS"
                 #endif
                 let data = Data(key.utf8)
                 let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
@@ -112,7 +112,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     kSecAttrAccount as String: account
                 ]
                 #if os(iOS)
-                query[kSecAttrAccessGroup as String] = "A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS"
+                query[kSecAttrAccessGroup as String] = "YOURTEAMID.com.local.inputmethod.AIKeyboardiOS"
                 #endif
                 let status = SecItemDelete(query as CFDictionary)
                 return Int32(status == errSecItemNotFound ? errSecSuccess : status)
@@ -774,7 +774,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 return Array(allSaved.prefix(limit))
             }
             let lowerCtx = conversationContext.lowercased()
-            // Reply triggers come from the other person's text, never from Chetan's own "Me:" lines.
+            // Reply triggers come from the other person's text, never from Jordan's own "Me:" lines.
             let othersCtx = lowerCtx.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("me:") }.joined(separator: "\n")
             let recentCtx = String(othersCtx.suffix(240))
             let isQuestion = conversationContext.contains("?")
@@ -2048,7 +2048,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     /// Phrase suggestions that fit the sentence (round 7b policy, same on every platform):
     /// - mid-word ("Can you se"): a phrase may show when its first word completes the typed letters
-    ///   and the rest fits (every later word is common, in the conversation, or one Chetan uses)
+    ///   and the rest fits (every later word is common, in the conversation, or one Jordan uses)
     /// - after a space: the first word must be among the top 6 next words or a strong bigram
     ///   (curated collocation, or used after the previous word at least twice)
     /// - at the start of a message: with a conversation to reply to, or a short phrase of common words
@@ -2089,7 +2089,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 if !prev.isEmpty && tokens.contains(prev) { continue }
             }
             // Off-topic guard: every word after the first (all words at a start without
-            // conversation) must be common, mentioned in the conversation, or one Chetan really uses.
+            // conversation) must be common, mentioned in the conversation, or one Jordan really uses.
             if !(atStart && hasConversation) {
                 let checked = atStart ? tokens : Array(tokens.dropFirst())
                 let supported = checked.allSatisfy { t in
@@ -4555,7 +4555,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return nil
     }
 
-    /// "see you", "thank you": a curated collocation, or Chetan used this word after the previous one twice+.
+    /// "see you", "thank you": a curated collocation, or Jordan used this word after the previous one twice+.
     func isStrongBigram(_ prev: String, _ word: String) -> Bool {
         guard !prev.isEmpty else { return false }
         if Self.commonNextWordBigrams[prev]?.contains(where: { $0.lowercased() == word }) == true { return true }

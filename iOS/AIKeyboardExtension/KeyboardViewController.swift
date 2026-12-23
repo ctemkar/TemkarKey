@@ -1075,7 +1075,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 } else {
                     try? FileManager.default.removeItem(at: ctxURL)
                 }
-                // Chetan's own recent messages ("Me:" lines) let phrases build on what he already said.
+                // Jordan's own recent messages ("Me:" lines) let phrases build on what he already said.
                 let ownRecent = SentInConversation.shared.recent().map { "Me: " + $0 }.joined(separator: "\n")
                 let nl = String(Character(UnicodeScalar(10))); let labeledPasted = pastedContext.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Them:") || l.hasPrefix("Me:")) ? l : "Them: " + l }.joined(separator: nl); let labeledPrev = prevSentences.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Me:") || l.hasPrefix("Them:")) ? l : "Me: " + l }.joined(separator: nl); let fieldLine = fieldHint.isEmpty ? "" : "[field: " + fieldHint + "]"; let conversationCtx = [fieldLine, ownRecent, labeledPrev, afterInput, labeledPasted].filter { !$0.isEmpty }.joined(separator: "\n")
                 let effectivePrevWord: String? = {
@@ -1109,7 +1109,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let keepCapital = prefix.first?.isUppercase == true || (prefix.isEmpty && (self?.isShifted == true))
             func matchCase(_ word: String) -> String {
                 let lower = word.lowercased()
-                // A word he typed before keeps his exact casing (Nirun, WhatsApp, +84900, emails).
+                // A word he typed before keeps his exact casing (Maple, WhatsApp, +84900, emails).
                 if let own = store.casedDisplay(lower) {
                     if own == own.lowercased(), keepCapital, let f = own.first { return f.uppercased() + own.dropFirst() }
                     return own
@@ -1267,7 +1267,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                                          previousWord: hasTrailingSpace ? prevLower : "", topWords: Array(uniqueWords.prefix(6))) {
                 uniquePhrases = [g]
             }
-            // Phrase pills are 2+ words (a lone word such as "chetan" belongs in the word row).
+            // Phrase pills are 2+ words (a lone word such as "jordan" belongs in the word row).
             uniquePhrases = recalled + uniquePhrases.filter { store.isShowablePill($0, typedPrefix: prefix) && $0.split(separator: " ").count >= 2 }
             if trimmedNow.isEmpty && !hasConversation {
                 // Empty field with nothing to reply to: only his own / starter sentences, no keyword templates

@@ -8,7 +8,7 @@
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>A6P8B9V3F4.com.local.inputmethod.AIKeyboardiOS</string>
+		<string>YOURTEAMID.com.local.inputmethod.AIKeyboardiOS</string>
 	</array>
 </dict>
 </plist>

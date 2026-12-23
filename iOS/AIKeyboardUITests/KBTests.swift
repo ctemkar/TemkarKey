@@ -268,7 +268,7 @@ import XCTest
         check("generated-not-learned", !back, "accepted=[\(accepted)] words=\(r.words) phrases=\(r.phrases)")
       } else { log("SKIP generated-not-learned (no phrase pill) words=\(r.words) phrases=\(r.phrases)") }
       clear(); usleep(2_500_000); r = rows()
-      check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("chetan") }, "words=\(r.words) phrases=\(r.phrases)")
+      check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("jordan") }, "words=\(r.words) phrases=\(r.phrases)")
       clear()
       log("TAIL-SUMMARY fails=\(fails)")
       return
@@ -297,8 +297,8 @@ import XCTest
       clear(); return
     }
     if mode == "persist" {
-      pills("persist_Nir"); typeStr("Nir"); pills("persist_typed_Nir")
-      clear(); typeStr("Chetan's "); pills("persist_Chetans_")
+      pills("persist_Map"); typeStr("Map"); pills("persist_typed_Map")
+      clear(); typeStr("Jordan's "); pills("persist_Jordans_")
       clear(); typeStr("my WhatsApp"); pills("persist_my_WhatsApp")
       clear(); typeStr("Whats"); pills("persist_Whats")
       clear(); return
@@ -375,11 +375,11 @@ import XCTest
       } else { check("accept-word-one-space", false, "no word pill") }
       }
       // learn once + recall
-      clear(); typeStr("Chetan's Nirun condo"); check("typed-learn-sentence", fieldText().lowercased() == "chetan's nirun condo", "field=[\(fieldText())]"); submit()
-      clear(); typeStr("Nir"); usleep(2_500_000); r = rows()
-      check("learn-Nir", r.words.prefix(4).contains("Nirun"), "words=\(r.words)")
-      clear(); typeStr("Chetan's "); usleep(2_500_000); r = rows()
-      check("learn-Chetans-space", r.words.contains("Nirun") || r.phrases.contains { $0.hasPrefix("Nirun") }, "words=\(r.words) phrases=\(r.phrases)")
+      clear(); typeStr("Jordan's Maple condo"); check("typed-learn-sentence", fieldText().lowercased() == "jordan's maple condo", "field=[\(fieldText())]"); submit()
+      clear(); typeStr("Map"); usleep(2_500_000); r = rows()
+      check("learn-Map", r.words.prefix(4).contains("Maple"), "words=\(r.words)")
+      clear(); typeStr("Jordan's "); usleep(2_500_000); r = rows()
+      check("learn-Jordans-space", r.words.contains("Maple") || r.phrases.contains { $0.hasPrefix("Maple") }, "words=\(r.words) phrases=\(r.phrases)")
       clear(); typeStr("my WhatsApp number is +84 900 000 000"); check("typed-recall-sentence", fieldText().lowercased() == "my whatsapp number is +84 900 000 000", "field=[\(fieldText())]"); submit()
       clear(); typeStr("my WhatsApp"); usleep(2_500_000); r = rows()
       check("recall-pill-shown", r.phrases.contains { $0.lowercased().hasPrefix("my whatsapp number is +84 900 000 000") } || r.words.contains { $0.lowercased().hasPrefix("my whatsapp number") }, "words=\(r.words) phrases=\(r.phrases)")
@@ -389,7 +389,7 @@ import XCTest
       let ins = fieldText()
       check("recall-inserted", ins.lowercased().trimmingCharacters(in: .whitespaces) == "my whatsapp number is +84 900 000 000" && ins.hasSuffix(" ") && !ins.hasSuffix("  "), "field=[\(ins)]")
       // R9: phrases built from the word pills; check the visible pills and the inserted text
-      for (t, frag) in [("quic", "quic"), ("tha", "tha"), ("beca", "beca"), ("Nir", "Nir"), ("my Whats", "Whats")] {
+      for (t, frag) in [("quic", "quic"), ("tha", "tha"), ("beca", "beca"), ("Map", "Map"), ("my Whats", "Whats")] {
         clear(); typeStr(t); usleep(2_500_000); r = rows()
         let wl = r.words.map { $0.lowercased() }
         let ext = r.phrases.filter { ph in !ph.hasPrefix("ⓘ") && ph.contains(" ") && wl.contains((ph.split(separator: " ").first.map(String.init) ?? "").lowercased()) }
@@ -530,7 +530,7 @@ import XCTest
       }
       // R8: empty field after learning shows starters, not a lone learned word
       clear(); usleep(2_500_000); r = rows()
-      check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("chetan") }, "words=\(r.words) phrases=\(r.phrases)")
+      check("empty-starters-after-learning", ["I", "Hi", "The"].contains(r.words.first ?? "") && !r.words.prefix(3).contains { $0.lowercased().hasPrefix("jordan") }, "words=\(r.words) phrases=\(r.phrases)")
       // 1.8: iPhone reply context = text he copied (Full Access). Copy the other person's message, reopen the
       // keyboard (viewDidAppear reads a changed clipboard) or tap the paste button, then the phrases must answer it.
       do {
@@ -587,11 +587,11 @@ import XCTest
     for s in (mode == "learn" ? ["I live in ", "let me ", "then ", "colour ", "quiet "] : ["th", "wh", "Can you se", "I live in ", "let me ", "then ", "colour ", "quiet ", "xyzq", "the qu"]) {
       clear(); typeStr(s); pills(s)
     }
-    // 3. learn once: Chetan's Nirun condo
-    clear(); typeStr("Chetan's Nirun condo"); log("typed=[\(fieldText())]"); submit()
-    clear(); typeStr("Nir"); pills("learn_Nir")
-    clear(); typeStr("Chetan's "); pills("learn_Chetans_")
-    clear(); typeStr("Chetan's N"); pills("learn_Chetans_N")
+    // 3. learn once: Jordan's Maple condo
+    clear(); typeStr("Jordan's Maple condo"); log("typed=[\(fieldText())]"); submit()
+    clear(); typeStr("Map"); pills("learn_Map")
+    clear(); typeStr("Jordan's "); pills("learn_Jordans_")
+    clear(); typeStr("Jordan's M"); pills("learn_Jordans_M")
     // 4. full sentence recall
     clear(); typeStr("my WhatsApp number is +84 900 000 000"); log("typed=[\(fieldText())]"); submit()
     clear(); typeStr("my WhatsApp"); pills("recall_my_WhatsApp")
@@ -600,7 +600,7 @@ import XCTest
     shot("d_recall_inserted")
     clear(); typeStr("Whats"); pills("word_Whats")
     clear(); typeStr("whatsapp "); pills("word_whatsapp_space")
-    clear(); typeStr("Chetan's Nirun "); pills("word_after_Nirun")
+    clear(); typeStr("Jordan's Maple "); pills("word_after_Maple")
     clear()
   }
   func test_ac() throws { try setupAndRun(mode: "ac") }

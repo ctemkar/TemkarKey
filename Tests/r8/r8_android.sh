@@ -2,7 +2,7 @@
 A="$HOME/Library/Android/sdk/platform-tools/adb -s emulator-5554"
 OUT=$HOME/emu_test/r7c/android_r8.txt; : > $OUT
 P=com.aikeyboard.android
-$A install -r /Users/ctemkar/.gemini/tasks/c_9edc15adfaf1f9ec/workspace/AIKeyboard/Android/app/build/outputs/apk/debug/app-debug.apk >/dev/null 2>&1
+$A install -r $HOME/.gemini/tasks/c_9edc15adfaf1f9ec/workspace/AIKeyboard/Android/app/build/outputs/apk/debug/app-debug.apk >/dev/null 2>&1
 $A shell am force-stop $P; sleep 1
 $A shell "run-as $P sh -c 'rm -f databases/history.db* shared_prefs/aikeyboard_autocorrect.xml; mkdir -p files; touch files/test_suggest_log'"
 field() { $A shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; $A shell cat /sdcard/u.xml | tr '>' '\n' | grep 'EditText' | grep 'focused="true"' | grep -o ' text="[^"]*"' | head -1 | sed 's/^ text=//'; }
@@ -14,17 +14,17 @@ start
 clear; $A logcat -c; $A shell input tap 540 1767; echo "CASE[empty] {$(sug)}" >> $OUT
 for s in th wh "Can%syou%sse" "I%slive%sin%s" "let%sme%s" "then%s" "colour%s" "quiet%s" xyzq "the%squ"; do case1 "$s"; done
 for w in becasue adn thier acheive; do clear; $A shell input text "$w"; $A shell input keyevent KEYCODE_SPACE; sleep 1; echo "AUTOCORRECT[$w] -> $(field)" >> $OUT; done
-clear; $A shell "input text \"Chetan\\'s%sNirun%scondo.\""; sleep 1
+clear; $A shell "input text \"Jordan\\'s%sMaple%scondo.\""; sleep 1
 echo "typed1 field=$(field)" >> $OUT
-for s in "Nir" "Chetan\\'s%s" "Chetan\\'s%sN"; do case1 "$s"; done
+for s in "Map" "Jordan\\'s%s" "Jordan\\'s%sN"; do case1 "$s"; done
 clear; $A shell "input text \"my%sWhatsApp%snumber%sis%s+84%s900%s000%s000.\""; sleep 1
 echo "typed2 field=$(field)" >> $OUT
 case1 "my%sWhatsApp"
 $A shell input keyevent KEYCODE_TAB; sleep 1; echo "RECALL inserted field=$(field)" >> $OUT
-for s in "Whats" "whatsapp%s" "Chetan\\'s%sNirun%s"; do case1 "$s"; done
+for s in "Whats" "whatsapp%s" "Jordan\\'s%sMaple%s"; do case1 "$s"; done
 echo "--- restart (force-stop, relaunch) ---" >> $OUT
 $A shell am force-stop $P; sleep 1; start
-for s in "Nir" "Whats" "Chetan\\'s%s" "my%sWhatsApp"; do case1 "$s"; done
+for s in "Map" "Whats" "Jordan\\'s%s" "my%sWhatsApp"; do case1 "$s"; done
 clear
 # ---- r8 e2e additions ----
 echo "--- r8 ---" >> $OUT
@@ -41,7 +41,7 @@ clear; $A shell input text "quicly"; $A shell input keyevent KEYCODE_SPACE; slee
 # ---- r9: phrases built from the word pills (pills + inserted text) ----
 echo "--- r9 ---" >> $OUT
 $A shell am force-stop $P; sleep 1; start
-for s in quic tha beca Nir "my%sWhats"; do
+for s in quic tha beca Map "my%sWhats"; do
   clear; $A logcat -c; $A shell "input text \"$s\""; echo "R9CASE[$s] {$(sug)}" >> $OUT
   if [ "$s" = "my%sWhats" ]; then M=recall; else M=ext; fi
   TP=$(python3 $HOME/emu_test/r7c/android_tapphrase.py $M); sleep 1
