@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.53 (202612231530) - 2026-12-23
+- Forecasting: added common two-word continuations going to -> the/to/bed/home/be, thank you for -> your/the/all, what time -> is/does/do; see you now tomorrow/later first (was soon/later/there/tomorrow). Phrase filler no longer appends of/to/for/the/a/it (grammar-unsafe after slept-type verbs); safe now/again/please only. Added common typos wiht/taht/jsut/becuase/freind/calender/enviroment. Swift/Kotlin/C# table parity.
+- Replies: terse intent templates for how are you, happy birthday, congratulations, good morning/night, see you tomorrow/later, sorry, and what time, before generic fallbacks. Synthetic tests for the six forecast cases and reply intents. CI billing blocked; macOS manual-only.
+
 ## v1.52 (202612231500) - 2026-12-23
 - Real-window context pin: visible lines joined with " | " are now segment boundaries, directive phrases (tell/say/reply/respond/answer/send/type/write + target within 4 words) pin the matching prefix word anywhere in recent context, and the last five visible segments get decaying recency weight. Root cause: "tell me done" buried in a whole Muse window was not sentence-initial, the last-sentence bonus went to footer/UI text, and suffix-only truncation could drop recent-at-start order.
 - Window reader keeps head+tail visible text, collects up to 180 snippets / 40 children per level. Diagnostic log now includes topCandidate, pinned Y/N, and contextScore (candidate name only; typed text still only prefixCount). Synthetic long-window tests: tell-me-done at end and reversed at start, D -> Done first. Swift/Kotlin/C# parity.
