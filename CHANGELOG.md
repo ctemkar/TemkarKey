@@ -2,6 +2,7 @@
 
 ## v1.55 (202612231719) - 2026-12-23
 - iOS compile fix: restore conversation-context and sentence-start values used when pinning salient context words.
+- Repair XcodeGen source/resource indentation and compile-gate iOS 26 scroll-edge APIs for older SDKs.
 - Genericize personal identifiers and remove the embedded Apple development team ID.
 
 ## v1.54 (202612231604) - 2026-12-23

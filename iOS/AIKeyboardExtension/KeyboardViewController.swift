@@ -444,6 +444,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         candidateScrollView.contentInsetAdjustmentBehavior = .never
         candidateScrollView.clipsToBounds = true
         candidateScrollView.translatesAutoresizingMaskIntoConstraints = false
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             // iOS 26+ scroll views blur/fade content under their edges ("scroll edge effect"),
             // which made the phrase pills at the top of the keyboard look blurred. Turn it off.
@@ -454,6 +455,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 scroll.rightEdgeEffect.isHidden = true
             }
         }
+        #endif
 
         phraseScrollView.showsHorizontalScrollIndicator = false
         phraseScrollView.alwaysBounceHorizontal = true

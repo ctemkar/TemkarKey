@@ -19,8 +19,8 @@ targets:
       - path: ../Sources/PersonalHistoryStore.swift
       - path: ../Sources/PredictorEngine.swift
       - path: ../Deps/smollm2-135m-q4_k_m.gguf
-      buildPhase: resources
-    - path: AIKeyboardiOS/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: AIKeyboardiOS/PrivacyInfo.xcprivacy
         buildPhase: resources
     dependencies:
       - framework: ../Deps/llama.xcframework
@@ -60,8 +60,8 @@ targets:
       - path: AIKeyboardExtension/uncensored_words.zlib
         buildPhase: resources
       - path: AIKeyboardExtension/en_words_freq.txt
-      buildPhase: resources
-    - path: AIKeyboardExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: AIKeyboardExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../Sources/PersonalHistoryStore.swift
     dependencies:
@@ -89,8 +89,8 @@ targets:
     platform: iOS
     sources:
       - path: AIKeyboardShareExtension
-    - path: AIKeyboardShareExtension/PrivacyInfo.xcprivacy
-      buildPhase: resources
+      - path: AIKeyboardShareExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - sdk: Vision.framework
     entitlements:
