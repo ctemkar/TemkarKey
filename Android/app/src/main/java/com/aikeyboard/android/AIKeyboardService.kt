@@ -912,7 +912,7 @@ class AIKeyboardService : InputMethodService() {
             val nbWords = if (prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
             val wordsForNb = store.withLiteralAndPossessives(store.refineWordRow(store.preferCommonPrefixOrder(uniqueWords, prefix), prefix, ctxSentence), prefix)
             val uniqueWordsNb = if (nbWords.isEmpty()) wordsForNb else run {
-                val uniqueWords = wordsForNb
+                val uniqueWords = pinContextPick(wordsForNb, prefix, fullContext, atStart)
                 val top = matchCase(nbWords[0]); val lpN = prefix.lowercase()
                 // 1.5: only common words or his own count as real completions ("oswald" does not);
                 // 2 letters that start common words ("bi" -> big, bill) get no correction.
@@ -968,7 +968,7 @@ class AIKeyboardService : InputMethodService() {
                 }
             }
 
-            val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(uniqueWordsNb, uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
+            val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(pinContextPick(uniqueWordsNb, prefix, fullContext, atStart), uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
             // 1.7: after align (which keeps phrases that extend word pills), put reply-to-message phrases first.
             var aligned = aligned0
             if (!isSecureField()) {

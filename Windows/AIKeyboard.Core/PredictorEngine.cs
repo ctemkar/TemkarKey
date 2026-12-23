@@ -106,7 +106,8 @@ public sealed class PredictorEngine
                     && sentenceMatches.Count > 0 ? phraseList.Concat(wordPills)
                     : wordPills.Concat(phraseList));
 
-                var shown = Deduplicate(combined.Where(c => (recalled != null && c == recalled) || _store.IsShowablePill(c, prefix)).Select(c => recalled != null && c == recalled ? c : OwnCase(c))).Take(6).ToList();
+                if (prefix.Length > 0) combined = PersonalHistoryStore.PinContextPick(combined.ToList(), prefix, previousContext, atStart);
+            var shown = Deduplicate(combined.Where(c => (recalled != null && c == recalled) || _store.IsShowablePill(c, prefix)).Select(c => recalled != null && c == recalled ? c : OwnCase(c))).Take(6).ToList();
                 return shown.Count > 0 ? shown : ["the", "a", "to"];
     }
 

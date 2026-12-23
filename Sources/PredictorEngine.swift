@@ -419,6 +419,7 @@ final class PredictorEngine: @unchecked Sendable {
             wordsFinal = self.store.withLiteralAndPossessives(wordsFinal, prefix: prefix)   // keep literal/'s after align
             if !prefix.isEmpty { wordsFinal = self.store.moreCompletions(wordsFinal, prefix: prefix) }
             if !prefix.isEmpty { wordsFinal = self.store.preferCommonPrefixOrder(wordsFinal, prefix: prefix) }
+        if !prefix.isEmpty { let before = String(ctxSentence.dropLast(prefix.count)); let atStart = before.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(before.last ?? " "); wordsFinal = PersonalHistoryStore.pinContextPick(wordsFinal, prefix: prefix, context: convContext, atStart: atStart) }
             let endsPunct = ctxSentence.last.map { ",.;:!?".contains($0) } ?? false
             let confNow: [String] = (prefix.isEmpty || endsPunct) ? PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence) : []
             if !confNow.isEmpty {
