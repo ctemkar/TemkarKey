@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.55 (202612231719) - 2026-12-23
+- iOS compile fix: restore conversation-context and sentence-start values used when pinning salient context words.
+- Genericize personal identifiers and remove the embedded Apple development team ID.
+
 ## v1.54 (202612231604) - 2026-12-23
 - Mac compile fix: split `guard let self, self.isServerActive, ...` into two guards (lines 197/254/339); diagnostic topCandidate/pinned/contextScore now passed to panelDiagnosticLog (not testKeyLog) and salientContextScores tuple array is read via first(where:) instead of a String subscript. Audited other v1.52/v1.53 Swift changes - no other compile risks found. macOS CI still manual-only (billing blocked), Swift tests not executed.
 

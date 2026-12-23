@@ -9,7 +9,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEVELOPMENT_TEAM: ""
     CURRENT_PROJECT_VERSION: "202612230100"
-    MARKETING_VERSION: "1.48"
+    MARKETING_VERSION: "1.55"
 targets:
   AIKeyboardiOS:
     type: application

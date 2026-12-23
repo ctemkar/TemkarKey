@@ -1106,6 +1106,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 return (typoList + knownExact + multiWordNext + contextWords, wordMatches, fuzzyMatches, uncensoredFallback, fallbackWords, sentenceMatches, conversationCtx, pastedContext, isKnown, typoFix != nil, !multiWordNext.isEmpty)
             }.value
             if Task.isCancelled { return }
+            let contextText = sqliteResults.6
             let keepCapital = prefix.first?.isUppercase == true || (prefix.isEmpty && (self?.isShifted == true))
             func matchCase(_ word: String) -> String {
                 let lower = word.lowercased()
@@ -1222,6 +1223,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
             // Never empty: pad to at least 3 words with a guess (starters, completions, closest matches).
             let trimmedNow = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let beforeTypedWord = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
+            let atStart = beforeTypedWord.trimmingCharacters(in: .whitespaces).isEmpty ||
+                ".!?".contains(beforeTypedWord.last ?? " ")
             let guessedWords = store.guessWords(prefix: prefix, previousWord: prevWord ?? "", atStart: trimmedNow.isEmpty || ".!?".contains(trimmedNow.last!),
                                                 have: Array(uniqueWords.prefix(3)), count: 3)
             var seenW = Set<String>()
@@ -1258,7 +1262,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             var uniquePhrases = Self.relevantPhrases(
                 rawPhrases,
                 sentence: sentence, hasTrailingSpace: hasTrailingSpace, prefix: prefix, previousWord: prevLower,
-                topWords: Array(uniqueWords.prefix(6)), hasConversation: hasConversation, store: store, contextText: sqliteResults.6)
+                topWords: Array(uniqueWords.prefix(6)), hasConversation: hasConversation, store: store, contextText: contextText)
             // Round 9: phrases built from the top word pills; his own sentences stay first.
             let extPhrases = store.extendWordsToPhrases(words: Array(uniqueWords.prefix(3)), prefix: prefix,
                                                         exclude: uniquePhrases + recalled, limit: 3, context: sentence)
@@ -1298,9 +1302,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             uniqueWords = store.withLiteralAndPossessives(uniqueWords, prefix: prefix)
             if !prefix.isEmpty { uniqueWords = store.moreCompletions(uniqueWords, prefix: prefix) }
             if !prefix.isEmpty { uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix) }
-        if !prefix.isEmpty { uniqueWords = PersonalHistoryStore.pinContextPick(uniqueWords, prefix: prefix, context: contextText, atStart: atStart) }
+        if !prefix.isEmpty {
+            uniqueWords = PersonalHistoryStore.pinContextPick(uniqueWords, prefix: prefix, context: contextText, atStart: atStart)
+        }
             // 1.7: answer the other person's latest message (copied / share-extension context). The extension can't read the chat UI.
-            if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: sqliteResults.6, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
+            if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: contextText, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
                 let replies = store.replySuggestions(to: incoming)
                 let replyNow: [String] = trimmedNow.isEmpty ? replies
                     : (prefix.isEmpty ? replies.compactMap { PersonalHistoryStore.replyContinuation($0, typed: sentence) } : [])
@@ -1323,7 +1329,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             #if canImport(FoundationModels)
             if #available(iOS 26.0, *) {
-                let convCtx = sqliteResults.6
+                let convCtx = contextText
                 let hasPasted = !sqliteResults.7.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let shouldQueryLLM = (hasTrailingSpace && !sentence.isEmpty) || sentence.count >= 4 || (sentence.isEmpty && (hasPasted || !prevSentences.isEmpty))
                 let alreadyRunningSame = await MainActor.run { () -> Bool in
