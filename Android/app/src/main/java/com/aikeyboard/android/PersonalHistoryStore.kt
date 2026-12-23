@@ -3438,6 +3438,15 @@ val BRAND_CASING: Map<String, String> = run {
 }
 
 /** 1.10: natural continuations after a confirmation opening, without an incoming message. Curated, never learned. */
+// v1.51: salient imperative/recent context pick is slot 1, beating personal/dictionary.
+fun pinContextPick(row: List<String>, prefix: String, context: String, atStart: Boolean): List<String> {
+    val top = salientContextScores(context).firstOrNull { it.first.startsWith(prefix.lowercase()) && it.first != prefix.lowercase() } ?: return row
+    if (top.second < 3.5) return row
+    val pick = top.first
+    val cased = if (atStart || prefix.firstOrNull()?.isUpperCase() == true) pick.replaceFirstChar { it.uppercase() } else pick
+    return listOf(cased) + row.filter { it.lowercase() != pick }
+}
+
 fun confirmationContinuations(sentence: String): List<String> {
     val t = sentence.lowercase().replace('’', '\'').trimEnd()
     if (t.isEmpty()) return emptyList()

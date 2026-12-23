@@ -1621,6 +1621,16 @@ final class PersonalHistoryStore: @unchecked Sendable {
             .prefix(limit).map(\.word)
     }
 
+    // v1.51: a salient imperative/recent context word matching the prefix is slot 1.
+    // guessWords personal/dictionary slots and later rerankers must not demote it
+    // (real Mac: context "tell me done", typed D, Done was not first).
+    static func pinContextPick(_ row: [String], prefix: String, context: String, atStart: Bool) -> [String] {
+        guard let top = salientContextScores(in: context).first(where: { $0.word.hasPrefix(prefix.lowercased()) && $0.word != prefix.lowercased() }), top.score >= 3.5 else { return row }
+        let pick = top.word
+        let cased = (atStart || prefix.first?.isUppercase == true) ? pick.prefix(1).uppercased() + pick.dropFirst() : pick
+        return [cased] + row.filter { $0.lowercased() != pick }
+    }
+
     static func contextPhraseMatches(prefix: String, in conversationContext: String, limit: Int = 4) -> [String] {
         let lowerPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard lowerPrefix.count >= 1, !conversationContext.isEmpty else { return [] }

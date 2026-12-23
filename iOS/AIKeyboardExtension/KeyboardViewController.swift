@@ -1298,6 +1298,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             uniqueWords = store.withLiteralAndPossessives(uniqueWords, prefix: prefix)
             if !prefix.isEmpty { uniqueWords = store.moreCompletions(uniqueWords, prefix: prefix) }
             if !prefix.isEmpty { uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix) }
+        if !prefix.isEmpty { uniqueWords = PersonalHistoryStore.pinContextPick(uniqueWords, prefix: prefix, context: contextText, atStart: atStart) }
             // 1.7: answer the other person's latest message (copied / share-extension context). The extension can't read the chat UI.
             if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: sqliteResults.6, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
                 let replies = store.replySuggestions(to: incoming)

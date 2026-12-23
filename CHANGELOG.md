@@ -1,5 +1,10 @@
 # TemkarKey changelog
 
+## v1.51 (202612230947)
+
+- Context pick pinned to slot 1: a salient imperative/recent window-context word matching the typed prefix (e.g. Kai's "tell me done" + typed `D`) now beats dictionary `Do`, personal-frequency slots, and later rerankers (`preferCommonPrefixOrder`/`refineWordRow`/literal) on macOS, iOS, Android, and Windows. Sentence-start/typed-capital casing gives `Done`; mid-sentence gives `done`. Root cause: context words were only merged into the candidate pool, then guessWords personal slots and common-prefix reranking demoted them.
+
+
 ## v1.48 (202612230100) - 2026-12-23
 - Context-aware completion: captured window/conversation words now boost prefix and next-word candidates by salience (recent, imperative, question, quoted/copy lines, names) on Mac, iOS, Android, and Windows, instead of dictionary frequency alone. Common context words such as "done" are no longer filtered out, and a single typed letter (for example "D" after "Tell me done") shows the candidate panel with "done" first.
 

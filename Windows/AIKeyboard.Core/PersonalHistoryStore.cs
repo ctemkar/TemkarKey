@@ -803,6 +803,19 @@ public sealed partial class PersonalHistoryStore : IDisposable
             .OrderByDescending(x => x.Item2).ThenByDescending(x => lastPos.GetValueOrDefault(x.Key)).ToList();
     }
 
+    // v1.51: salient imperative/recent context pick is slot 1, beating personal/dictionary.
+    public static List<string> PinContextPick(List<string> row, string prefix, string context, bool atStart)
+    {
+        var lower = (prefix ?? "").ToLowerInvariant();
+        var top = SalientContextScores(context ?? "").FirstOrDefault(x => x.Word.StartsWith(lower) && x.Word != lower);
+        if (top.Word == null || top.Score < 3.5) return row;
+        var pick = top.Word;
+        var cased = (atStart || (prefix != null && prefix.Length > 0 && char.IsUpper(prefix[0]))) ? char.ToUpperInvariant(pick[0]) + pick.Substring(1) : pick;
+        var outRow = new List<string> { cased };
+        outRow.AddRange(row.Where(w => w.ToLowerInvariant() != pick));
+        return outRow;
+    }
+
     public static List<string> ContextWordMatches(string prefix, string conversationContext, int limit = 4)
     {
         var lower = (prefix ?? "").ToLowerInvariant();

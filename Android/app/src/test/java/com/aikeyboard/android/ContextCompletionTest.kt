@@ -20,6 +20,11 @@ class ContextCompletionTest {
         val ctx = "Did Kai confirm the venue? Ask Priya about parking"
         assertEquals("priya", contextWordMatches("p", ctx, 4).first())
     }
+    @Test fun contextDonePinnedFirst() {
+        val ctx = "install v1.50, type D, tell me done"
+        assertEquals("Done", pinContextPick(listOf("Do", "did", "done"), "D", ctx, true).first())
+        assertEquals("done", pinContextPick(listOf("do", "did"), "d", ctx, false).first())
+    }
     @Test fun nextWordSalientContext() {
         assertTrue(contextWordMatches("", "Tell me done", 4).contains("done"))
     }
