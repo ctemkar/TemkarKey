@@ -51,25 +51,25 @@ Check("version-stamp", BuildInfo.Stamp.Length == 12 && BuildInfo.Stamp.All(char.
         Check("pills-[" + s + "]", p.Count > 0 && !dupes && !frag && !bad && allReal, string.Join(" | ", p));
     }
     foreach (var c9 in new[] { "quic", "tha", "beca" }) PhraseCheck(store, c9);
-    foreach (var line in new[] { "Chetan's Nirun condo", "my WhatsApp number is +84 900 000 000", "email me at chetan@example.com" })
+    foreach (var line in new[] { "Jordan's Maple condo", "my WhatsApp number is +84 900 000 000", "email me at jordan@example.com" })
     {
         var prev = "";
         foreach (var w in line.Split(' ')) { store.RecordWord(w.Trim('.', ',', '!', '?'), prev); prev = w; }
         store.RecordSentence(line);
     }
     Thread.Sleep(500);
-    Run("learned", store, "Nir", "Whats", "whatsapp", "Chetan's ", "Chetan's N", "my WhatsApp", "my WhatsApp number is ", "chet", "+8", "Nirun ", "thier", "teh");
-    PhraseCheck(store, "Nir"); PhraseCheck(store, "my Whats", true);
-    Check("learn-Nir", Pills(store, "Nir").FirstOrDefault() == "Nirun", string.Join(" | ", Pills(store, "Nir")));
+    Run("learned", store, "Map", "Whats", "whatsapp", "Jordan's ", "Jordan's M", "my WhatsApp", "my WhatsApp number is ", "jord", "+8", "Maple ", "thier", "teh");
+    PhraseCheck(store, "Map"); PhraseCheck(store, "my Whats", true);
+    Check("learn-Map", Pills(store, "Map").FirstOrDefault() == "Maple", string.Join(" | ", Pills(store, "Map")));
     Check("recall-my-WhatsApp", Pills(store, "my WhatsApp").FirstOrDefault() == "my WhatsApp number is +84 900 000 000", string.Join(" | ", Pills(store, "my WhatsApp")));
     Check("autocorrect-thier", store.Autocorrection("thier") == "their", store.Autocorrection("thier") ?? "null");
     Check("autocorrect-becasue", store.Autocorrection("becasue") == "because", store.Autocorrection("becasue") ?? "null");
     Check("autocorrect-quicly", store.Autocorrection("quicly") == "quickly", store.Autocorrection("quicly") ?? "null");
-    Console.WriteLine("autocorrect Nirun=" + (store.Autocorrection("Nirun") ?? "null") + " WhatsApp=" + (store.Autocorrection("WhatsApp") ?? "null"));
+    Console.WriteLine("autocorrect Maple=" + (store.Autocorrection("Maple") ?? "null") + " WhatsApp=" + (store.Autocorrection("WhatsApp") ?? "null"));
 }
 {
     using var store2 = new PersonalHistoryStore(db);
-    Run("restart", store2, "Nir", "Whats", "Chetan's ", "my WhatsApp");
+    Run("restart", store2, "Map", "Whats", "Jordan's ", "my WhatsApp");
 }
 {
     // Round 10: going back to fix a word unlearns the wrong one
@@ -85,8 +85,8 @@ Check("version-stamp", BuildInfo.Stamp.Length == 12 && BuildInfo.Stamp.All(char.
     Check("r10-never-suggested", !pz.Any(x => x.ToLowerInvariant().Split(' ').Contains("zorbix")) && pz.Any(x => x.Equals("zorbex", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", pz));
     var pc = Pills(cs, "zorbex ");
     Check("r10-fix-pair", pc.Any(x => x.StartsWith("cat")), string.Join(" | ", pc));
-    for (var k = 0; k < 5; k++) cs.RecordWord("Nirun", "");
-    cs.ObserveFieldText("at Nirun now"); Check("r10-established-kept", cs.ObserveFieldText("at Niruns now") == null && cs.UserVocabHas("nirun"), "");
+    for (var k = 0; k < 5; k++) cs.RecordWord("Maple", "");
+    cs.ObserveFieldText("at Maple now"); Check("r10-established-kept", cs.ObserveFieldText("at Maples now") == null && cs.UserVocabHas("maple"), "");
     cs.RecordWord("blorp", ""); cs.ObserveFieldText("a blorp here"); Check("r10-delete-only-kept", cs.ObserveFieldText("a here") == null && cs.UserVocabHas("blorp"), "");
 }
 Console.WriteLine("WIN-SUMMARY fails=" + fails);

@@ -444,6 +444,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         candidateScrollView.contentInsetAdjustmentBehavior = .never
         candidateScrollView.clipsToBounds = true
         candidateScrollView.translatesAutoresizingMaskIntoConstraints = false
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             // iOS 26+ scroll views blur/fade content under their edges ("scroll edge effect"),
             // which made the phrase pills at the top of the keyboard look blurred. Turn it off.
@@ -454,6 +455,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 scroll.rightEdgeEffect.isHidden = true
             }
         }
+        #endif
 
         phraseScrollView.showsHorizontalScrollIndicator = false
         phraseScrollView.alwaysBounceHorizontal = true
@@ -1075,7 +1077,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 } else {
                     try? FileManager.default.removeItem(at: ctxURL)
                 }
-                // Chetan's own recent messages ("Me:" lines) let phrases build on what he already said.
+                // Jordan's own recent messages ("Me:" lines) let phrases build on what he already said.
                 let ownRecent = SentInConversation.shared.recent().map { "Me: " + $0 }.joined(separator: "\n")
                 let nl = String(Character(UnicodeScalar(10))); let labeledPasted = pastedContext.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Them:") || l.hasPrefix("Me:")) ? l : "Them: " + l }.joined(separator: nl); let labeledPrev = prevSentences.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Me:") || l.hasPrefix("Them:")) ? l : "Me: " + l }.joined(separator: nl); let fieldLine = fieldHint.isEmpty ? "" : "[field: " + fieldHint + "]"; let conversationCtx = [fieldLine, ownRecent, labeledPrev, afterInput, labeledPasted].filter { !$0.isEmpty }.joined(separator: "\n")
                 let effectivePrevWord: String? = {
@@ -1106,10 +1108,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 return (typoList + knownExact + multiWordNext + contextWords, wordMatches, fuzzyMatches, uncensoredFallback, fallbackWords, sentenceMatches, conversationCtx, pastedContext, isKnown, typoFix != nil, !multiWordNext.isEmpty)
             }.value
             if Task.isCancelled { return }
+            let contextText = sqliteResults.6
             let keepCapital = prefix.first?.isUppercase == true || (prefix.isEmpty && (self?.isShifted == true))
             func matchCase(_ word: String) -> String {
                 let lower = word.lowercased()
-                // A word he typed before keeps his exact casing (Nirun, WhatsApp, +84900, emails).
+                // A word he typed before keeps his exact casing (Maple, WhatsApp, +84900, emails).
                 if let own = store.casedDisplay(lower) {
                     if own == own.lowercased(), keepCapital, let f = own.first { return f.uppercased() + own.dropFirst() }
                     return own
@@ -1222,6 +1225,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
             // Never empty: pad to at least 3 words with a guess (starters, completions, closest matches).
             let trimmedNow = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let beforeTypedWord = prefix.isEmpty ? sentence : String(sentence.dropLast(prefix.count))
+            let atStart = beforeTypedWord.trimmingCharacters(in: .whitespaces).isEmpty ||
+                ".!?".contains(beforeTypedWord.last ?? " ")
             let guessedWords = store.guessWords(prefix: prefix, previousWord: prevWord ?? "", atStart: trimmedNow.isEmpty || ".!?".contains(trimmedNow.last!),
                                                 have: Array(uniqueWords.prefix(3)), count: 3)
             var seenW = Set<String>()
@@ -1258,7 +1264,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             var uniquePhrases = Self.relevantPhrases(
                 rawPhrases,
                 sentence: sentence, hasTrailingSpace: hasTrailingSpace, prefix: prefix, previousWord: prevLower,
-                topWords: Array(uniqueWords.prefix(6)), hasConversation: hasConversation, store: store, contextText: sqliteResults.6)
+                topWords: Array(uniqueWords.prefix(6)), hasConversation: hasConversation, store: store, contextText: contextText)
             // Round 9: phrases built from the top word pills; his own sentences stay first.
             let extPhrases = store.extendWordsToPhrases(words: Array(uniqueWords.prefix(3)), prefix: prefix,
                                                         exclude: uniquePhrases + recalled, limit: 3, context: sentence)
@@ -1267,7 +1273,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                                          previousWord: hasTrailingSpace ? prevLower : "", topWords: Array(uniqueWords.prefix(6))) {
                 uniquePhrases = [g]
             }
-            // Phrase pills are 2+ words (a lone word such as "chetan" belongs in the word row).
+            // Phrase pills are 2+ words (a lone word such as "jordan" belongs in the word row).
             uniquePhrases = recalled + uniquePhrases.filter { store.isShowablePill($0, typedPrefix: prefix) && $0.split(separator: " ").count >= 2 }
             if trimmedNow.isEmpty && !hasConversation {
                 // Empty field with nothing to reply to: only his own / starter sentences, no keyword templates
@@ -1298,9 +1304,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             uniqueWords = store.withLiteralAndPossessives(uniqueWords, prefix: prefix)
             if !prefix.isEmpty { uniqueWords = store.moreCompletions(uniqueWords, prefix: prefix) }
             if !prefix.isEmpty { uniqueWords = store.preferCommonPrefixOrder(uniqueWords, prefix: prefix) }
-        if !prefix.isEmpty { uniqueWords = PersonalHistoryStore.pinContextPick(uniqueWords, prefix: prefix, context: contextText, atStart: atStart) }
+        if !prefix.isEmpty {
+            uniqueWords = PersonalHistoryStore.pinContextPick(uniqueWords, prefix: prefix, context: contextText, atStart: atStart)
+        }
             // 1.7: answer the other person's latest message (copied / share-extension context). The extension can't read the chat UI.
-            if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: sqliteResults.6, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
+            if self?.learningOK == true, let incoming = PersonalHistoryStore.latestIncomingMessage(context: contextText, ownRecent: SentInConversation.shared.recent(), typed: sentence) {
                 let replies = store.replySuggestions(to: incoming)
                 let replyNow: [String] = trimmedNow.isEmpty ? replies
                     : (prefix.isEmpty ? replies.compactMap { PersonalHistoryStore.replyContinuation($0, typed: sentence) } : [])
@@ -1323,7 +1331,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             #if canImport(FoundationModels)
             if #available(iOS 26.0, *) {
-                let convCtx = sqliteResults.6
+                let convCtx = contextText
                 let hasPasted = !sqliteResults.7.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let shouldQueryLLM = (hasTrailingSpace && !sentence.isEmpty) || sentence.count >= 4 || (sentence.isEmpty && (hasPasted || !prevSentences.isEmpty))
                 let alreadyRunningSame = await MainActor.run { () -> Bool in

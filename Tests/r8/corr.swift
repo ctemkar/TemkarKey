@@ -31,9 +31,9 @@ import Foundation
   let rec = store.recalledSentence(startingWith: "zorbex cat")
   check("sentence-fixed", rec?.lowercased().hasPrefix("zorbex cat sat") == true && store.recalledSentence(startingWith: "zorbix cat") == nil, "recall=\(rec ?? "nil")")
   // established word typed many times is never unlearned
-  for _ in 0..<5 { store.recordWord("Nirun", previousWord: "") }
-  store.observeFieldText("at Nirun now"); let r2 = store.observeFieldText("at Niruns now")
-  check("established-kept", r2 == nil && store.userVocabHas("nirun"), "")
+  for _ in 0..<5 { store.recordWord("Maple", previousWord: "") }
+  store.observeFieldText("at Maple now"); let r2 = store.observeFieldText("at Maples now")
+  check("established-kept", r2 == nil && store.userVocabHas("maple"), "")
   // deleted without replacement: nothing unlearned
   store.recordWord("blorp", previousWord: ""); store.observeFieldText("a blorp here"); let r3 = store.observeFieldText("a here")
   check("delete-only-kept", r3 == nil && store.userVocabHas("blorp"), "")

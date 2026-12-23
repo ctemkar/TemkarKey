@@ -1,5 +1,5 @@
-import re,sys
-t=open('/Users/ctemkar/emu_test/r7c/android_r8.txt').read()
+import os,re,sys
+t=open(os.path.expandvars('$HOME/emu_test/r7c/android_r8.txt')).read()
 fails=0
 def check(n,ok,d):
     global fails
@@ -24,7 +24,7 @@ m=re.search(r'ACCEPT field=\[?"(.*?)"',t)
 check('accept-one-trailing-space', bool(m) and m.group(1).startswith('to do it ') and m.group(1).endswith(' ') and not m.group(1).endswith('  '), m.group(1) if m else 'missing')
 m=re.search(r'RECALL inserted field="(.*?)"',t)
 check('recall-inserted', bool(m) and m.group(1).lower().startswith('my whatsapp number is +84 900 000 000') and not m.group(1).endswith('  '), m.group(1) if m else 'missing')
-for n in ['quic','tha','beca','Nir','my%sWhats']:
+for n in ['quic','tha','beca','Map','my%sWhats']:
     m=re.search(r'R9CASE\['+re.escape(n)+r'\] \{words=\[(.*?)\] phrases=\[(.*?)\]\}', t)
     a=re.search(r'R9ACCEPT\['+re.escape(n)+r'\] phrase=\[(.*?)\] field=\["(.*?)"', t)
     if not m or not a: check('r9-'+n, False, 'missing'); continue

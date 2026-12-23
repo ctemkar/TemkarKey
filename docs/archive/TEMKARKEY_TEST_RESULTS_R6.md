@@ -13,7 +13,7 @@
   - Three-letter fragments are dropped from completions.
   - Fragments are no longer learned.
   - The same fix was applied to Android, iOS and Windows, which had the same code path.
-- **Engine harness (Chetan's history copy):**
+- **Engine harness (Jordan's history copy):**
 
   | Typed | Before | After |
   |---|---|---|
@@ -67,17 +67,17 @@
   - "are you " → free today? / free later?
   - "Their ", "Achieve ", "Quiet ", "I live in " and "what are you " → no phrase. Before the change these showed junk such as "hands were", "room", "time" and "a good balance".
   - "tom" → no phrase. Before: "tom for dinner".
-- **Full Access:** Chetan does not need to change anything for phrase pills. Full Access is needed only for the clipboard context below.
+- **Full Access:** Jordan does not need to change anything for phrase pills. Full Access is needed only for the clipboard context below.
 
 ## Conversation context (new scope)
-- **iPhone:** with Full Access on, a message Chetan copies becomes context automatically for 5 minutes.
+- **iPhone:** with Full Access on, a message Jordan copies becomes context automatically for 5 minutes.
   - The clipboard is read only when it has changed.
   - Codes, links, passwords and single words are ignored.
   - Harness: a copied "Where are you? …" → On my way! / Almost there! / Just leaving now.
-- **Android:** new optional Accessibility service, "TemkarKey conversation context". Chetan turns it on himself (app button 3 opens Accessibility settings).
+- **Android:** new optional Accessibility service, "TemkarKey conversation context". Jordan turns it on himself (app button 3 opens Accessibility settings).
   - It reads the visible messages of the app in front, kept in memory only for 2 minutes.
   - It skips password fields, the field being typed in, and TemkarKey's own windows.
-  - Builds and installs. The live emulator test, which would have switched the service on with adb, **was blocked by Auto-review and not done**. It needs a test on Chetan's phone.
+  - Builds and installs. The live emulator test, which would have switched the service on with adb, **was blocked by Auto-review and not done**. It needs a test on Jordan's phone.
 - **Mac (WindowContextReader):** the code feeds visible window text into phrases and context words. Harness: "Are you free tonight? Want to grab dinner?" → Yes, I'm free! / Sorry, I'm busy then. / What time?
   - It now skips the field being typed in and password fields.
   - **It only works if AIKeyboard has Accessibility permission, which it does not have now.** Without it, the context is just the app name and the time.
@@ -98,7 +98,7 @@
 ## Still open
 - Some AI or history phrases pass the filter but are off-topic: "Can you se" → "see the text / page / pen". "let me " → "know when you" (truncated).
 - The simulator rejected thier and becasue in later runs. The test's clear() pressed backspace right after an autocorrect, which counts as an undo. This is a test artifact; clear() is now fixed.
-- Chetan should grant AIKeyboard Accessibility on the Mac (System Settings → Privacy & Security → Accessibility → add ~/Library/Input Methods/AIKeyboard.app). This enables window context and better caret placement in Cursor and Electron apps.
+- Jordan should grant AIKeyboard Accessibility on the Mac (System Settings → Privacy & Security → Accessibility → add ~/Library/Input Methods/AIKeyboard.app). This enables window context and better caret placement in Cursor and Electron apps.
 - No live TextEdit or browser keystroke test: this shell has no Accessibility permission.
 
-Backup taken before the changes: /Users/ctemkar/emu_test/backup_pre_r6_20261214_220829.tgz
+Backup taken before the changes: $HOME/emu_test/backup_pre_r6_20261214_220829.tgz

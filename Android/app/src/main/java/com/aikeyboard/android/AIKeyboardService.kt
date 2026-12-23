@@ -845,7 +845,7 @@ class AIKeyboardService : InputMethodService() {
                 android.util.Log.d("TemkarKey", "CONTEXT chars=" + screenContext.length)
             }
             // Incoming messages from notifications for this app (optional, in memory only) and what
-            // Chetan already sent in this conversation ("Me:" lines, so replies build on it).
+            // Jordan already sent in this conversation ("Me:" lines, so replies build on it).
             val isDebugBuild = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
             val notifContext = if (NotificationContext.enabled(this)) NotificationContext.forApp(info?.packageName, includeShellTestPosts = isDebugBuild) else ""
             val ownRecent = ConversationMemory.recent(info?.packageName)

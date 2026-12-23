@@ -2,9 +2,9 @@
 # Round 9 Mac harness check: pills from the real engine + insertion via the real CandidateAcceptance.plan.
 import subprocess, os, re, json, sys
 H=os.path.expanduser('~/emu_test/r7c'); ACC=os.path.expanduser('~/emu_test/r8mac/acc/acc')
-env=dict(os.environ, AIKEYBOARD_RESOURCES_DIR=os.path.expanduser('~/emu_test/r7b'), HPDB='/tmp/hp_r9chk.sqlite', LEARN="Chetan's Nirun condo|my WhatsApp number is +84 900 000 000")
+env=dict(os.environ, AIKEYBOARD_RESOURCES_DIR=os.path.expanduser('~/emu_test/r7b'), HPDB='/tmp/hp_r9chk.sqlite', LEARN="Jordan's Maple condo|my WhatsApp number is +84 900 000 000")
 if os.path.exists('/tmp/hp_r9chk.sqlite'): os.remove('/tmp/hp_r9chk.sqlite')
-cases=["quic","tha","beca","Nir","my Whats","to do it qui","I live in ","quiet "]
+cases=["quic","tha","beca","Map","my Whats","to do it qui","I live in ","quiet "]
 out=subprocess.run([H+'/hp9']+cases,env=env,capture_output=True,text=True,timeout=120).stdout
 fails=0
 def chk(name,ok,detail):

@@ -8,7 +8,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 /**
- * What Chetan has already sent in this conversation (per app), so the next phrase builds on it and
+ * What Jordan has already sent in this conversation (per app), so the next phrase builds on it and
  * doesn't repeat it. In memory only, last 6 messages, 30 minutes.
  */
 object ConversationMemory {

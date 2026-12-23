@@ -274,7 +274,7 @@ final class CandidatePanel: NSPanel {
         // The last good caret belongs to one text field only; never carry it into another app/field.
         let fieldId = bundle + "|" + (client?.uniqueClientIdentifierString() ?? "")
         if fieldId != lockedFieldId { lockedAnchor = nil; lockedFieldId = fieldId }
-        // A caret in the top band of a screen (menu bar / title bars) is never where Chetan types:
+        // A caret in the top band of a screen (menu bar / title bars) is never where Jordan types:
         // Cursor alternates real caret rects with a bogus one at y=1084 (top of the screen).
         func inTopBand(_ r: CGRect) -> Bool {
             let mid = CGPoint(x: r.midX, y: r.midY)

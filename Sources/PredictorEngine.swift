@@ -891,7 +891,7 @@ final class PredictorEngine: @unchecked Sendable {
         return out
     }
 
-    /// A single word he has typed before keeps his exact casing (WhatsApp, Nirun, emails).
+    /// A single word he has typed before keeps his exact casing (WhatsApp, Maple, emails).
     private func ownCase(_ item: String) -> String {
         guard !item.contains(" "), let d = store.casedDisplay(item) else { return item }
         return d
