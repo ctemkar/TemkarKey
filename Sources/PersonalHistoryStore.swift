@@ -1229,7 +1229,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "woke up": ["late", "early", "feeling", "at"],
         "thank": ["you so much", "you very much", "you"],
         "thank you": ["so much", "very much", "for"],
-        "see you": ["tomorrow", "later", "soon", "then"],
+        "see you": ["tomorrow", "later", "soon", "there"],
         "feel": ["much better", "better", "good", "tired"],
         "feeling": ["much better", "better", "good", "tired"],
         "worked": ["very hard", "hard", "late", "well"],
@@ -3042,7 +3042,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
         (Self.commonNextWordBigrams[lead] ?? []).forEach(add)
         Self.contextualNextWords(for: lead).forEach(add)
-        for p in ["of", "to", "for", "the", "a", "it", "now"] { add(p) }
+        for p in ["now", "again", "please"] { add(p) }
         return out
     }
 
@@ -5528,6 +5528,14 @@ extension PersonalHistoryStore {
         let low = m.lowercased().replacingOccurrences(of: "’", with: "'")
         let words = low.split(whereSeparator: { !$0.isLetter && $0 != "'" && !$0.isNumber }).map(String.init)
         let first = words.first ?? ""
+        if low.contains("how are you") { return Array(["I am good, thanks", "All good here", "Doing well, thanks"].prefix(limit)) }
+        if low.contains("happy birthday") { return Array(["Thank you so much", "Thanks a lot", "Thank you"].prefix(limit)) }
+        if low.contains("congratulations") || low.contains("congrats") { return Array(["Thank you", "Thanks a lot", "Appreciate it"].prefix(limit)) }
+        if low.contains("good morning") { return Array(["Good morning", "Morning", "Good morning, thanks"].prefix(limit)) }
+        if low.contains("good night") { return Array(["Good night", "Night", "Sleep well"].prefix(limit)) }
+        if low.contains("see you tomorrow") || low.contains("see you later") { return Array(["See you then", "See you", "Sounds good"].prefix(limit)) }
+        if first == "sorry" || low.contains("i am sorry") { return Array(["No worries", "All good", "No problem"].prefix(limit)) }
+        if low.contains("what time") { return Array(["Any time works", "What time suits you?", "Let me check"].prefix(limit)) }
         let isQ = m.contains("?")
         let time = Self.timeIn(low)
         func has(_ xs: [String]) -> Bool { xs.contains { low.contains($0) } }

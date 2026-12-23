@@ -48,6 +48,7 @@ let longOld = (1...40).map { "older message number \($0) about dinner plans and 
         precondition(predicted.contains("heading") && predicted.contains("I am heading to the coffee shop now"))
         // v1.46 collocations + 5 options + window cleaning (synthetic only)
 let slept = PersonalHistoryStore.contextualNextWords(typed: "Oh\nYou slept")
+precondition(Array(PersonalHistoryStore.contextualNextWords(typed: "I am going to").prefix(4)).contains("the") && PersonalHistoryStore.contextualNextWords(typed: "I am going to").contains("bed"), "going to continuations"); precondition(PersonalHistoryStore.contextualNextWords(typed: "thank you for").first == "your", "thank you for your"); precondition(Array(PersonalHistoryStore.contextualNextWords(typed: "see you").prefix(2)) == ["tomorrow", "later"], "see you tomorrow/later"); precondition(Array(PersonalHistoryStore.contextualNextWords(typed: "I will").prefix(3)).contains("be"), "I will be"); precondition(PersonalHistoryStore.contextualNextWords(typed: "how are").first == "you", "how are you"); precondition(Array(PersonalHistoryStore.contextualNextWords(typed: "what time").prefix(2)) == ["is", "does"], "what time is/does")
 check("slept a lot top3", Array(slept.prefix(3)).contains("a lot"), slept.joined(separator: ","))
 check("slept five candidates", slept.count == 5, slept.joined(separator: ","))
 check("slept no function words", !slept.contains(where: { ["and","is","of","of the same","can","are"].contains($0) }), slept.joined(separator: ","))

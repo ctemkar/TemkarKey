@@ -359,7 +359,7 @@ struct PhraseRowTests {
         check("llm-blocks-dangling-after", !store.llmPhraseIsValid(context: "See you ", phrase: "soon after", prefix: ""), "")
         check("tidy-brand-punct-iphone", store.tidyCasing("restore the iPhone.") == "restore the iPhone.", store.tidyCasing("restore the iPhone."))
         check("tidy-brand-punct-youtube", store.tidyCasing("check YouTube!") == "check YouTube!", store.tidyCasing("check YouTube!"))
-        let repBday = store.replySuggestions(to: "Happy birthday! Hope you have a great day")
+        let repBday = store.replySuggestions(to: "Happy birthday! Hope you have a great day"); let repHow = store.replySuggestions(to: "How are you?"); precondition(repHow.first == "I am good, thanks", "reply how are you: " + repHow.joined(separator: ",")); let repSee = store.replySuggestions(to: "See you tomorrow"); precondition(repSee.first == "See you then", "reply see you: " + repSee.joined(separator: ","))
         check("reply-birthday-thanks", repBday.contains { $0.lowercased().contains("thank") }, "\(repBday)")
         let repCont = PersonalHistoryStore.replyContinuation("It's okay", typed: "I ")
         check("reply-word-boundary-no-ts-okay", repCont == nil, "\(String(describing: repCont))")

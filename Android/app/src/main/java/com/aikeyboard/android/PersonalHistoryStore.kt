@@ -450,7 +450,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             "i love" to listOf("you", "it", "that", "this", "to", "the"),
             "heading to" to listOf("the", "work", "home", "bed", "town", "sleep"),
             "hope you" to listOf("are", "have", "get", "feel", "enjoy", "can"),
-            "how are" to listOf("you", "things", "your", "we", "they"),
+            "how are" to listOf("you", "things", "your", "we", "they"), "going to" to listOf("the", "to", "bed", "home", "be"), "you for" to listOf("your", "the", "all"), "what time" to listOf("is", "does", "do"),
             "see you" to listOf("soon", "later", "there", "tomorrow", "then"),
             "sounds good" to listOf("to", "for", "with"),
             "call you" to listOf("back", "later", "tomorrow", "when", "soon"),
