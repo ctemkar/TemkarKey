@@ -33,8 +33,6 @@ concurrency:
 jobs:
   macos-core:
     name: macOS core logic
-    # Manual only: never on push/pull_request (10x macOS billing).
-    if: github.event_name == 'workflow_dispatch' && inputs.run_macos
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
