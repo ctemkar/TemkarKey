@@ -981,8 +981,8 @@ enum CandidatePanelDecision {
 
     /// One support-readable diagnostic line: version, how many candidates
     /// were computed, and whether any surrounding context was captured.
-    static func diagnosticLine(version: String, candidateCount: Int, contextCaptured: Bool, prefixCount: Int) -> String {
-        "TemkarKey panel diag version=\(version) candidates=\(candidateCount) contextCaptured=\(contextCaptured ? "Y" : "N") prefixCount=\(prefixCount)"
+    static func diagnosticLine(version: String, candidateCount: Int, contextCaptured: Bool, prefixCount: Int, topCandidate: String = "-", pinned: Bool = false, contextScore: Double = 0) -> String {
+        "TemkarKey panel diag version=\(version) candidates=\(candidateCount) contextCaptured=\(contextCaptured ? "Y" : "N") prefixCount=\(prefixCount) topCandidate=\(topCandidate) pinned=\(pinned ? "Y" : "N") contextScore=\(String(format: "%.2f", contextScore))"
     }
 }
 

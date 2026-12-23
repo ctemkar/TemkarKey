@@ -77,8 +77,10 @@ final class WindowContextReader: @unchecked Sendable {
                 // The other person's messages: skip the field being typed in and secure fields.
                 collectVisibleText(from: win, depth: 0, maxDepth: 40, skip: focusedElement, into: &snippets)
                 if !snippets.isEmpty {
-                    let joined = Self.cleanWindowTexts(snippets).suffix(20).joined(separator: " | ")
-                    parts.append("Visible: \(String(joined.suffix(1400)))")
+                    let cleaned = Self.cleanWindowTexts(snippets)
+                let kept = cleaned.count <= 20 ? cleaned : Array(cleaned.prefix(5)) + Array(cleaned.suffix(15))
+                let joined = kept.joined(separator: " | ")
+                    parts.append("Visible: \(joined.count <= 1400 ? joined : String(joined.prefix(400)) + " | " + String(joined.suffix(1000)))")
                 }
             }
         }
@@ -171,9 +173,9 @@ final class WindowContextReader: @unchecked Sendable {
               let children = childrenRef as? [AXUIElement] else { return }
 
         // Focus on the tail of child lists where recent messages/content usually live
-        let slice = children.count > 24 ? Array(children.suffix(24)) : children
+        let slice = children.count > 40 ? Array(children.suffix(40)) : children
         for child in slice {
-            if out.count >= 60 { break }
+            if out.count >= 180 { break }
             collectVisibleText(from: child, depth: depth + 1, maxDepth: maxDepth, skip: skip, into: &out)
         }
     }

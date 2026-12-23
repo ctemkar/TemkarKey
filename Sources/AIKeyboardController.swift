@@ -197,7 +197,7 @@ final class AIKeyboardController: IMKInputController {
                     guard let self, self.isServerActive, self.predictionGeneration == expectedGen else { return }
                     self.currentCandidates = suggestions
                 self.searchApps = false
-                    Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)")
+                    Self.panelDiagnosticLog(candidateCount: suggestions.count, contextCaptured: !prevSentences.isEmpty, prefixCount: self.lastWordPrefix.count)            ; Self.testKeyLog("show n=\(suggestions.count) (reset sel)", topCandidate: suggestions.first ?? "-", pinned: (PersonalHistoryStore.salientContextScores(in: prevSentences)[(suggestions.first ?? "").lowercased()] ?? 0) >= 3.5, contextScore: PersonalHistoryStore.salientContextScores(in: prevSentences)[(suggestions.first ?? "").lowercased()] ?? 0)
                     let initSel = self.initialTabIndex(for: suggestions)
                     self.selectedIndex = initSel
                     self.hasNavigatedCandidates = false
@@ -992,9 +992,9 @@ extension AIKeyboardController {
     /// candidate count and whether surrounding context was captured.
     /// Readable at ~/Library/Application Support/AIKeyboard/panel-diagnostic.log
     /// and in the unified log (subsystem com.local.inputmethod.AIKeyboard).
-    static func panelDiagnosticLog(candidateCount: Int, contextCaptured: Bool, prefixCount: Int) {
+    static func panelDiagnosticLog(candidateCount: Int, contextCaptured: Bool, prefixCount: Int, topCandidate: String = "-", pinned: Bool = false, contextScore: Double = 0) {
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
-        let line = CandidatePanelDecision.diagnosticLine(version: version, candidateCount: candidateCount, contextCaptured: contextCaptured, prefixCount: prefixCount)
+        let line = CandidatePanelDecision.diagnosticLine(version: version, candidateCount: candidateCount, contextCaptured: contextCaptured, prefixCount: prefixCount, topCandidate: topCandidate, pinned: pinned, contextScore: contextScore)
         imkLogger.info("\(line, privacy: .public)")
         let dir = NSHomeDirectory() + "/Library/Application Support/AIKeyboard"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

@@ -1,5 +1,9 @@
 # TemkarKey changelog
 
+## v1.52 (202612231500) - 2026-12-23
+- Real-window context pin: visible lines joined with " | " are now segment boundaries, directive phrases (tell/say/reply/respond/answer/send/type/write + target within 4 words) pin the matching prefix word anywhere in recent context, and the last five visible segments get decaying recency weight. Root cause: "tell me done" buried in a whole Muse window was not sentence-initial, the last-sentence bonus went to footer/UI text, and suffix-only truncation could drop recent-at-start order.
+- Window reader keeps head+tail visible text, collects up to 180 snippets / 40 children per level. Diagnostic log now includes topCandidate, pinned Y/N, and contextScore (candidate name only; typed text still only prefixCount). Synthetic long-window tests: tell-me-done at end and reversed at start, D -> Done first. Swift/Kotlin/C# parity.
+
 ## v1.51 (202612230947)
 
 - Context pick pinned to slot 1: a salient imperative/recent window-context word matching the typed prefix (e.g. Kai's "tell me done" + typed `D`) now beats dictionary `Do`, personal-frequency slots, and later rerankers (`preferCommonPrefixOrder`/`refineWordRow`/literal) on macOS, iOS, Android, and Windows. Sentence-start/typed-capital casing gives `Done`; mid-sentence gives `done`. Root cause: context words were only merged into the candidate pool, then guessWords personal slots and common-prefix reranking demoted them.

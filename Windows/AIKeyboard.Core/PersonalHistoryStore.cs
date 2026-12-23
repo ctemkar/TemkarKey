@@ -777,7 +777,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
         foreach (var ch in text)
         {
             if (char.IsLetter(ch) || (ch == '\'' && cur.Length > 0)) cur += ch;
-            else { Flush(); if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') { terminators[sentence] = ch; sentence++; first = true; } }
+            else { Flush(); if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '|') { terminators[sentence] = ch; sentence++; first = true; } }
         }
         Flush();
         if (toks.Count == 0) return new();
@@ -790,11 +790,12 @@ public sealed partial class PersonalHistoryStore : IDisposable
             var t = toks[idx]; var w = t.Word.Trim('\'');
             if (w.Length < 2 || stop.Contains(w)) continue;
             var score = 2.0 * (idx + 1) / toks.Count;
-            if (t.Sentence == lastSentence) score += 1.5; else if (t.Sentence == lastSentence - 1) score += 0.75;
+            var segDist = lastSentence - t.Sentence; if (segDist >= 0 && segDist < 5) score += new[] {1.5,0.9,0.55,0.35,0.2}[segDist];
             if (terminators.TryGetValue(t.Sentence, out var term) && term == '?') score += 1.0;
             if (firstWord.TryGetValue(t.Sentence, out var fw) && imperatives.Contains(fw)) score += t.First ? 0.5 : 2.0;
             if (quoted.Contains(w)) score += 3.0;
-            if (!t.First && char.IsUpper(t.Raw[0])) score += 1.5;
+            var directiveVerbs = new HashSet<string> {"tell","say","reply","respond","answer","send","type","write"}; if (idx > 0 && toks.Skip(Math.Max(0,idx-4)).Take(Math.Min(4,idx)).Any(p => p.Sentence == t.Sentence && directiveVerbs.Contains(p.Word))) score = Math.Max(score, 4.8);
+                if (!t.First && char.IsUpper(t.Raw[0])) score += 1.5;
             if (t.Raw.Length > 2 && t.Raw == t.Raw.ToUpperInvariant()) score += 0.5;
             counts[w] = counts.GetValueOrDefault(w) + 1; lastPos[w] = idx;
             if (score > best.GetValueOrDefault(w, -1)) best[w] = score;
