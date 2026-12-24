@@ -80,7 +80,7 @@ object ReplyComposer {
         return null
     }
 
-    fun replySuggestions(store: PersonalHistoryStore, message: String, limit: Int = 3): List<String> {
+    fun replySuggestions(store: PersonalHistoryStore?, message: String, limit: Int = 3): List<String> {
         val m = message.trim(); if (m.isEmpty()) return emptyList()
         val low = m.lowercase().replace('’', '\'')
         val words = Regex("""[a-z0-9']+""").findAll(low).map { it.value }.toList()
@@ -156,8 +156,8 @@ object ReplyComposer {
         return styleReplies(store, out).take(limit)
     }
 
-    private fun styleReplies(store: PersonalHistoryStore, rs: List<String>): List<String> {
-        val mine = store.recentStyleSnippets(200)
+    private fun styleReplies(store: PersonalHistoryStore?, rs: List<String>): List<String> {
+        val mine = store?.recentStyleSnippets(200) ?: emptyList()
         var out = rs
         if (mine.size >= 10) {
             val bangs = mine.count { it.endsWith("!") }
