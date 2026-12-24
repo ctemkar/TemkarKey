@@ -56,6 +56,48 @@ as-is: `Deps/` at the repo root (llama.xcframework and the SmolLM2 GGUF model fo
 optional on-device LLM) is gitignored and must be supplied locally first.
 Run `bash iOS/fetch_deps.sh` to fetch and verify them at pinned revisions with SHA-256 checks (sources, expected layout, and overrides are documented in the script header; `--check` verifies only).
 
+#### iOS signing (local)
+
+This public repo intentionally contains no Apple team: `DEVELOPMENT_TEAM` is
+blank in `iOS/project.yml` (and therefore in the generated
+`AIKeyboardiOS.xcodeproj`), and signing style is Automatic. The shared
+entitlements file (`iOS/AIKeyboard.entitlements`, used by the app, keyboard
+and share extension) declares its keychain access group as
+`$(AppIdentifierPrefix)com.local.inputmethod.AIKeyboardiOS`.
+`$(AppIdentifierPrefix)` expands at signing time to the signing team's
+prefix (including the trailing dot), so the entitlement always matches the
+provisioning profile Xcode creates. Never hardcode a team ID — or a
+placeholder such as `YOURTEAMID` — in the entitlements: that is what causes
+"provisioning profile doesn't match the entitlements file's
+keychain-access-groups value".
+
+To build for a device:
+
+1. Fetch the deps (above) and open `iOS/AIKeyboardiOS.xcodeproj`.
+2. For each target — `AIKeyboardiOS`, `AIKeyboardExtension` and
+   `AIKeyboardShareExtension` (plus `AIKeyboardUITests` if you run it) —
+   open Signing & Capabilities, keep "Automatically manage signing" on and
+   select your own team. Xcode then registers the App IDs, App Group and
+   Keychain Sharing capability and generates matching profiles.
+3. If Xcode reports that a bundle ID or the App Group
+   (`group.com.local.inputmethod.AIKeyboardiOS`) is unavailable because it is
+   registered to another team, switch to your own reverse-DNS prefix:
+   change `bundleIdPrefix` in `iOS/project.yml`, the App Group in
+   `iOS/AIKeyboard.entitlements`, and every `group.com.local...` suite-name
+   string in the Swift sources (search the repo) consistently, then
+   regenerate the project.
+4. Regenerating with XcodeGen (`xcodegen generate` in `iOS/`) resets
+   `DEVELOPMENT_TEAM` to blank from `project.yml`, so re-select your team
+   afterwards (or set it locally in `project.yml`). Either way, do not
+   commit a personal team ID or provisioning profile: check `git diff`
+   before committing and revert any team-ID hunks Xcode wrote into
+   `project.pbxproj`.
+
+If signing still fails with a keychain-access-groups mismatch, confirm the
+same team is selected on all three targets above, that no `YOURTEAMID`
+placeholder remains in the entitlements, then clean the build folder
+(Product -> Clean Build Folder) and rebuild so Xcode re-creates the profile.
+
 ### Windows
 
 ```sh

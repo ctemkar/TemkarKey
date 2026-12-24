@@ -38,6 +38,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Shell script syntax
         run: bash -n build.sh install.sh Tests/run_tests.sh Tests/run_ci_macos.sh
+      - name: Guard public iOS signing config (no hardcoded team)
+        run: |
+          grep -q '$(AppIdentifierPrefix)' iOS/AIKeyboard.entitlements
+          ! grep -R 'YOURTEAMID' iOS/AIKeyboard.entitlements iOS/project.yml iOS/AIKeyboardiOS.xcodeproj/project.pbxproj
+          ! grep -E 'DEVELOPMENT_TEAM: *"[^"]+"' iOS/project.yml
+          ! grep -E 'DEVELOPMENT_TEAM = [A-Z0-9]{10};' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj
       - name: Core logic + autocorrect mock
         run: bash ./Tests/run_ci_macos.sh
 
