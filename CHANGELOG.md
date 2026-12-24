@@ -1,5 +1,11 @@
 # TemkarKey changelog
 
+## v1.58 (202612240100) - 2026-12-24
+- iOS signing: replace the scrubbed `YOURTEAMID.` placeholder in `AIKeyboard.entitlements` keychain-access-groups with `$(AppIdentifierPrefix)`, so the entitlement matches whichever team signs the build instead of failing provisioning-profile validation. `DEVELOPMENT_TEAM` stays intentionally blank in `project.yml`/the generated project (documented in README "iOS signing (local)"); select your own team in Xcode and do not commit it. Sync `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml` and `project.pbxproj` with `VERSION` (they lagged at 1.56).
+
+## v1.57 - 2026-12-24
+- Fix reply intent misfires (#26): `reply`/`respond`/`answer` now require a response verb (tell/say/ask/write/type/send) within 4 words, not just any later word; new `replyIntent` regression test. Note: `contextText`/`atStart` compile errors seen in a stale local clone were from v1.54, before the v1.55 fix was pulled; main already contains the fix.
+
 ## v1.56 - 2026-12-23
 - Improve number agreement in word and phrase candidates and guard autocorrections against agreement conflicts.
 - Improve typo-aware completion of unfinished words without unrelated short suggestions.
