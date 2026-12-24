@@ -70,7 +70,7 @@ object ReplyComposer {
     }
 
     private fun timeIn(low: String): String? {
-        Regex("""\b(at |by |around )?\d{1,2}(:\d{2})?\s?(am|pm)?\b""").find(low)?.value?.trim()?.let { raw ->
+        Regex("""\b(at |by |around )\d{1,2}(:\d{2})?\s?(am|pm)?\b|\b\d{1,2}:\d{2}\s?(am|pm)?\b|\b\d{1,2}\s?(am|pm)\b""").find(low)?.value?.trim()?.let { raw ->
             var s = raw
             for (p in listOf("at ", "by ", "around ")) if (s.startsWith(p)) s = s.drop(p.length)
             if (s.any { it.isDigit() }) return s
@@ -87,7 +87,7 @@ object ReplyComposer {
         val first = words.firstOrNull().orEmpty()
         val isQ = '?' in m
         val time = timeIn(low)
-        fun has(xs: List<String>) = xs.any { it in low }
+        fun has(xs: List<String>) = xs.any { Regex("\b" + Regex.escape(it) + "\b").containsMatchIn(low) } // word-boundary: "this" is not "hi", "Thanksgiving" is not "thanks"
         fun requestVP(): String? {
             for (l in listOf("can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ", "will you ", "please ", "can u ", "pls ")) {
                 val i = low.indexOf(l); if (i < 0) continue
@@ -97,11 +97,11 @@ object ReplyComposer {
             }
             return null
         }
-        val out: List<String> = when {
-            has(listOf("thank", "thx", "appreciate it")) && !isQ -> listOf("You're welcome!", "Anytime!", "No problem")
+        val out: List<String> = when {             has(listOf("passed away", "sorry for your loss", "sorry to hear", "condolences", "funeral")) && !isQ -> listOf("I'm so sorry to hear that", "I'm very sorry for your loss", "Please take care — I'm here if you need anything")
+            has(listOf("thanks", "thank you", "thank", "thx", "appreciate it")) && !isQ -> listOf("You're welcome!", "Anytime!", "No problem")
             has(listOf("birthday")) && !isQ -> listOf("Thank you so much!", "Thanks a lot!", "Thank you!")
-            has(listOf("congrat", "great news", "i got the", "we won", "passed", "got promoted")) && !isQ -> listOf("Congrats! That's great", "Awesome news!", "So happy for you")
-            has(listOf("sorry", "apolog")) && !isQ -> listOf("No worries!", "It's okay", "Don't worry about it")
+            has(listOf("congrats", "congratulations", "great news", "i got the", "we won", "passed", "got promoted")) && !isQ -> listOf("Congrats! That's great", "Awesome news!", "So happy for you")
+            has(listOf("sorry", "apologies", "apologize", "apologise", "apologizing")) && !isQ -> listOf("No worries!", "It's okay", "Don't worry about it")
             has(listOf("sick", "not feeling well", "unwell", "in hospital", "fever")) && !isQ -> listOf("Oh no, hope you feel better soon", "Take care and rest", "Get well soon!")
             has(listOf("how are you", "how r u", "how's it going", "how are things", "how have you been", "what's up", "whats up")) ->
                 listOf("I'm good, thanks! How about you?", "Doing well, thanks", "All good here")
@@ -127,8 +127,8 @@ object ReplyComposer {
             }
             isQ && (low.startsWith("when") || first == "when" || low.startsWith("what time")) ->
                 listOf("Probably later today", "Let me check and tell you", "Tomorrow, I think")
-            isQ && first == "where" -> listOf("At home right now", "Not sure yet, I'll let you know", "I'll send you the location")
-            isQ && first in listOf("did", "have", "has") -> listOf("Yes, I did", "Not yet", "Let me check")
+            isQ && first == "where" -> listOf("I'm around — what's up?", "Not sure yet, I'll let you know", "I'll send you the location")
+            isQ && first == "did" -> listOf("Yes, I did", "Not yet", "Let me check")            isQ && first == "have" -> listOf("Yes, I have", "Not yet", "Let me check")            isQ && first == "has" -> listOf("Yes, it has", "Not yet", "Let me check")
             isQ && (low.startsWith("do you want") || low.startsWith("would you like") || low.startsWith("want to") || low.startsWith("wanna") || low.startsWith("shall we")) ->
                 listOf("Yes, sounds good", "Maybe later", "Not really, thanks")
             isQ && first in listOf("is", "are", "was", "were", "do", "does", "will", "would", "can", "could", "should", "have", "has") ->
