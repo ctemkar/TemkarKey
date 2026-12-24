@@ -524,8 +524,10 @@ final class AIKeyboardController: IMKInputController {
         let trimmedHead = head.trimmingCharacters(in: .whitespaces)
         let atSentenceStart = trimmedHead.isEmpty || ".!?\n".contains(trimmedHead.last!)
         if brand == nil && word.first?.isUppercase == true && !atSentenceStart { return nil }
-        guard let fix = brand ?? store.autocorrection(for: word), brand != nil || fix.lowercased() != word.lowercased() else { return nil }
-        if brand == nil && !store.isOverrideCorrection(word) {
+        let agreement = brand == nil ? store.agreementCorrection(for: word, context: String(head)) : nil
+        guard let fix = brand ?? agreement ?? store.autocorrection(for: word), brand != nil || fix.lowercased() != word.lowercased() else { return nil }
+        if brand == nil && !PersonalHistoryStore.numberAgreementOK(context: String(head), phrase: fix) { return nil }
+        if brand == nil && agreement == nil && !store.isOverrideCorrection(word) {
             // System dictionary veto: never "fix" a word macOS considers correctly spelled.
             let r = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
             if r.location == NSNotFound { return nil }

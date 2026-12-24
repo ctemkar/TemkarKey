@@ -118,6 +118,81 @@ struct PhraseRowTests {
         runSharedVectors()
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("phrase_row_\(UUID().uuidString).sqlite")
         let store = PersonalHistoryStore(databaseURL: tmp)
+        check("number-a-singular-first",
+              PersonalHistoryStore.numberAgree(["days", "day"], context: "a ", prefix: "").first == "day", "")
+        check("number-these-plural-first",
+              PersonalHistoryStore.numberAgree(["day", "days"], context: "these ", prefix: "").first == "days", "")
+        check("number-numeric-determiners",
+              PersonalHistoryStore.numberAgree(["day", "days"], context: "42 ", prefix: "").first == "days" &&
+              PersonalHistoryStore.numberAgree(["days", "day"], context: "1 ", prefix: "").first == "day", "")
+        check("number-irregular-ending",
+              PersonalHistoryStore.numberAgree(["city", "cities"], context: "three ", prefix: "").first == "cities", "")
+        check("number-irregular-nouns",
+              PersonalHistoryStore.numberAgree(["person", "people"], context: "twenty ", prefix: "").first == "people" &&
+              PersonalHistoryStore.numberAgreementOK(context: "these ", phrase: "people") &&
+              PersonalHistoryStore.numberAgreementOK(context: "these ", phrase: "fish") &&
+              PersonalHistoryStore.numberAgreementOK(context: "this ", phrase: "news"), "")
+        check("number-one-day",
+              PersonalHistoryStore.numberAgreementOK(context: "one ", phrase: "day") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "one ", phrase: "days") &&
+              !store.grammarJunctionOK(context: "one ", phrase: "days later"), "")
+        check("number-adjective-noun",
+              PersonalHistoryStore.numberAgreementOK(context: "these ", phrase: "good days") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "one ", phrase: "good days") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "these ", phrase: "good day"), "")
+        check("number-autocorrect-nouns",
+              store.agreementCorrection(for: "days", context: "one ") == "day" &&
+              store.agreementCorrection(for: "day", context: "these ") == "days", "")
+        check("number-singular-verb",
+              PersonalHistoryStore.numberAgreementOK(context: "she ", phrase: "works") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "she ", phrase: "work") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "she ", phrase: "are"), "")
+        check("number-plural-verb",
+              PersonalHistoryStore.numberAgreementOK(context: "they ", phrase: "work") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "they ", phrase: "works") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "they ", phrase: "has"), "")
+        check("number-autocorrect-verbs",
+              store.agreementCorrection(for: "are", context: "she ") == "is" &&
+              store.agreementCorrection(for: "has", context: "they ") == "have" &&
+              store.agreementCorrection(for: "work", context: "she ") == "works" &&
+              store.agreementCorrection(for: "go", context: "she ") == "goes", "")
+        check("number-verb-ranking",
+              PersonalHistoryStore.numberAgree(["are", "is"], context: "she ", prefix: "").first == "is" &&
+              PersonalHistoryStore.numberAgree(["has", "have"], context: "they ", prefix: "").first == "have" &&
+              PersonalHistoryStore.numberAgree(["work", "works"], context: "she ", prefix: "").first == "works", "")
+        check("number-noun-subject-verb",
+              !PersonalHistoryStore.numberAgreementOK(context: "one day ", phrase: "are") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "these days ", phrase: "has") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "one day ", phrase: "work") &&
+              !PersonalHistoryStore.numberAgreementOK(context: "these days ", phrase: "works"), "")
+        check("number-modal-question",
+              PersonalHistoryStore.numberAgreementOK(context: "can she ", phrase: "work"), "")
+        let typoPrefix = store.guessWords(prefix: "difi", previousWord: "are", atStart: false,
+                                          have: ["during", "did", "die"], count: 6)
+        let typoTopFive = Set(typoPrefix.prefix(5).map { $0.lowercased() })
+        check("typo-prefix-completes-unfinished-word",
+              typoTopFive.contains("difficult") && typoTopFive.contains("different") &&
+              typoTopFive.isDisjoint(with: ["during", "did", "die"]), "\(typoPrefix)")
+        let exactPrefix = store.guessWords(prefix: "qui", previousWord: "", atStart: false,
+                                           have: ["quick", "quiet"], count: 6)
+        check("typo-prefix-preserves-exact-completions",
+              exactPrefix.prefix(2).map { $0.lowercased() } == ["quick", "quiet"], "\(exactPrefix)")
+        check("typo-prefix-accept-replaces-fragment",
+              CandidateAcceptance.plan(selected: "different", sentence: "You are difi", wordPrefix: "difi", nextIsSpace: false)
+                == CandidateAcceptance.Plan(replaceUTF16: 4, insert: "different "), "")
+        nonisolated(unsafe) var predictedTypoPrefix: [String] = []
+        let predictor = PredictorEngine(store: store)
+        predictor.predictSentences(sentence: "You are difi", prefix: "difi", previousWord: "are") {
+            predictedTypoPrefix = $0
+        }
+        let predictionDeadline = Date().addingTimeInterval(5)
+        while predictedTypoPrefix.isEmpty && Date() < predictionDeadline {
+            _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        let predictedTopFive = Set(predictedTypoPrefix.prefix(5).map { $0.lowercased() })
+        check("predictor-typo-prefix-completion",
+              predictedTopFive.contains("difficult") && predictedTopFive.contains("different") &&
+              predictedTopFive.isDisjoint(with: ["during", "did", "die"]), "\(predictedTypoPrefix)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
         let distractors = [

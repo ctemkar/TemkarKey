@@ -580,7 +580,13 @@ class AIKeyboardService : InputMethodService() {
         val brand = store.brandFix(word)
         if (brand == null && word.drop(1).any { it.isUpperCase() }) return null
         if (brand == null && word.first().isUpperCase() && !atSentenceStart) return null
-        val fix = brand ?: store.autocorrection(word) ?: return null
+        val fix = if (brand != null) {
+            brand
+        } else {
+            val typoFix = store.autocorrection(word)
+            (typoFix?.let { GrammarNumberAgreement.correctWord(it, head, store::isKnownWord) }
+                ?: store.grammarAgreementCorrection(word, head)) ?: return null
+        }
         if (brand == null && fix.equals(word, ignoreCase = true)) return null
         val replacement = if (brand == null && word.first().isUpperCase()) fix.replaceFirstChar { it.uppercaseChar() } else fix
         ic.beginBatchEdit()
@@ -789,6 +795,9 @@ class AIKeyboardService : InputMethodService() {
             val isKnown = prefix.isNotEmpty() && typoFix == null && store.isKnownWord(prefix)
             val cleanPrefix = store.prefixMatches(prefix, effectivePrevWord, limit = 6, includeUncensoredFallback = false, contextBefore = ctxSentence)
             val englishMatches = store.englishCompletions(prefix, limit = 6)
+            val typoPrefixMatches = if (!isKnown && prefix.length >= 4) {
+                store.prefixTypoCompletions(prefix, 8).filter { store.isPresentableWord(it) }
+            } else emptyList()
             val primaryPool = mutableListOf<String>()
             if (typoFix != null) primaryPool.add(typoFix)
             // Echo the typed letters only when they are a finished real word, not a fragment ("th").
@@ -797,7 +806,8 @@ class AIKeyboardService : InputMethodService() {
             primaryPool.addAll(ctxWords)
             primaryPool.addAll(cleanPrefix)
             primaryPool.addAll(englishMatches)
-            val fuzzyMatches = if (!isKnown && prefix.length >= 2) {
+            primaryPool.addAll(typoPrefixMatches)
+            val fuzzyMatches = if (!isKnown && prefix.length >= 2 && typoPrefixMatches.isEmpty()) {
                 store.fuzzyWordMatches(prefix, limit = 4)
             } else emptyList()
             if (!isKnown && prefix.length in 2..3 && fuzzyMatches.isNotEmpty()) {
@@ -894,6 +904,7 @@ class AIKeyboardService : InputMethodService() {
                 when {
                     fix != null && lw == fix -> true
                     lw == lp -> fix == null || fix == lp
+                    typoPrefixMatches.isNotEmpty() && store.matchesTypedPrefix(lw, prefix) -> store.isPresentableWord(lw)
                     else -> lw.startsWith(lp) && store.isPresentableWord(lw)
                 }
             }
@@ -905,11 +916,12 @@ class AIKeyboardService : InputMethodService() {
             val withTopic = if (ing == null) withTopic0 else withTopic0.take(2) + matchCase(ing) + withTopic0.drop(2)
             val uniqueWords = store.numberAgree(withTopic
                 .filter { store.isShowablePill(it, prefix) }
+                .filter { typoPrefixMatches.isEmpty() || store.matchesTypedPrefix(it, prefix) }
                 .filter { seen.add(it.lowercase().replace('’', '\'')) }
                 .take(12), ctxSentence, prefix)
                 .ifEmpty { listOf("the", "a", "to") }
             // 1.5: nearby-key slips ("gjr" -> "the").
-            val nbWords = if (prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
+            val nbWords = if (typoPrefixMatches.isEmpty() && prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
             val wordsForNb = store.withLiteralAndPossessives(store.refineWordRow(store.preferCommonPrefixOrder(uniqueWords, prefix), prefix, ctxSentence), prefix)
             val uniqueWordsNb = if (nbWords.isEmpty()) wordsForNb else run {
                 val uniqueWords = pinContextPick(wordsForNb, prefix, fullContext, atSentenceStart)
@@ -991,9 +1003,15 @@ class AIKeyboardService : InputMethodService() {
             val finalWords = store.withLiteralAndPossessives(aligned.first, prefix)
             var moreWords = if (prefix.isNotEmpty()) store.moreCompletions(finalWords, prefix) else finalWords
             if (prefix.isNotEmpty()) moreWords = store.preferCommonPrefixOrder(moreWords, prefix)
+            if (typoPrefixMatches.isNotEmpty()) moreWords = moreWords.filter { store.matchesTypedPrefix(it, prefix) }
+            moreWords = store.numberAgree(moreWords, ctxSentence, prefix)
             // v1.23 (parity with Swift v1.16): drop near-duplicate phrase chips sharing the same opening words.
-            val dedupPhrases = store.dedupeNearDuplicatePhrases(aligned.second, 3)
-            updateCandidateBar(moreWords, dedupPhrases.ifEmpty { aligned.second })
+            val agreementContext = GrammarNumberAgreement.stripTrailingPrefix(ctxSentence, prefix)
+            val agreementPhrases = aligned.second.filter {
+                it.startsWith("ⓘ") || GrammarNumberAgreement.isValidPhrase(agreementContext, it, store::isKnownWord)
+            }
+            val dedupPhrases = store.dedupeNearDuplicatePhrases(agreementPhrases, 3)
+            updateCandidateBar(moreWords, dedupPhrases.ifEmpty { agreementPhrases })
             requestCloudReplies(sentence, fullContext, info?.packageName, moreWords)
         }
         debounceRunnable = runnable
@@ -1041,10 +1059,10 @@ class AIKeyboardService : InputMethodService() {
                     || lastSentenceContext != sentence
                     || currentInputEditorInfo?.packageName != expectedApp) return@post
                 val seen = HashSet<String>()
-                val combined = (replies + currentPhrases)
+                val combined = (replies.filter { GrammarNumberAgreement.isValidPhrase("", it, store::isKnownWord) } + currentPhrases)
                     .filter { !it.startsWith("ⓘ") && seen.add(it.lowercase()) }
                     .take(3)
-                updateCandidateBar(words, combined)
+                if (combined.isNotEmpty()) updateCandidateBar(words, combined)
             }
         }
     }
@@ -1062,7 +1080,7 @@ class AIKeyboardService : InputMethodService() {
         phrases = store.dedupeNearDuplicatePhrases(phrases.mapNotNull { phrase ->
             if (phrase.startsWith("ⓘ") || !phrase.contains(' ')) phrase
             else store.completionPhrase(phrase, completionContext)
-        }, 3)
+        }.filter { it.startsWith("ⓘ") || GrammarNumberAgreement.isValidPhrase(completionContext, it, store::isKnownWord) }, 3)
         if (typedPrefix.isNotEmpty()) words = store.withLiteralAndPossessives(words, typedPrefix)
         if (typedPrefix.isEmpty() && !isSecureField()) {
             val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString().orEmpty()

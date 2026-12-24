@@ -70,6 +70,16 @@ class TypoCorrectorTest {
     }
 
     @Test
+    fun typoAwarePrefixCompletionUsesTheWholePrefix() {
+        val matches = corrector.prefixTypoCompletions("difi", 8)
+        assertTrue(matches.take(5).any { it == "difficult" })
+        assertTrue(matches.take(5).any { it == "different" })
+        assertFalse("during should not match difi: $matches", "during" in matches)
+        assertFalse("did should not match difi: $matches", "did" in matches)
+        assertFalse("die should not match difi: $matches", "die" in matches)
+    }
+
+    @Test
     fun extraLetterTyposAreCorrected() {
         // v1.27 (parity with Swift v1.24/v1.26/v1.27): extra-letter typos including "carefull" (removed bogus entry)
         val extra = mapOf(

@@ -104,6 +104,92 @@ class TypoCorrector(wordList: List<String>) {
         return found.sortedBy { it.first }.take(limit).map { it.second }
     }
 
+    /**
+     * Dictionary completions whose beginning is one edit from the typed prefix. Prefix lookups
+     * are generated from the edit variants and resolved against the sorted dictionary index.
+     */
+    fun prefixTypoCompletions(prefix: String, limit: Int = 8): List<String> {
+        val p = prefix.lowercase()
+        if (p.length < 4 || p.length > 20 || limit <= 0) return emptyList()
+        val variants = LinkedHashSet<String>()
+        for (i in p.indices) {
+            variants.add(p.removeRange(i, i + 1))
+            for (ch in 'a'..'z') {
+                if (ch != p[i]) variants.add(p.replaceRange(i, i + 1, ch.toString()))
+                variants.add(p.substring(0, i) + ch + p.substring(i))
+            }
+        }
+        for (i in 0 until p.lastIndex) {
+            if (p[i] != p[i + 1]) {
+                variants.add(p.replaceRange(i, i + 2, "${p[i + 1]}${p[i]}"))
+            }
+        }
+
+        val candidates = HashSet<Int>()
+        for (variant in variants) {
+            var lo = 0
+            var hi = sortedWords.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (sortedWords[mid] < variant) lo = mid + 1 else hi = mid
+            }
+            var index = lo
+            while (index < sortedWords.size && sortedWords[index].startsWith(variant)) {
+                val word = sortedWords[index]
+                val rank = rankByWord[word]
+                if (rank != null && targetable[rank] && word.length >= p.length &&
+                    !word.startsWith(p) && isOneEditPrefixMatch(p, word)) {
+                    candidates.add(rank)
+                }
+                index++
+            }
+        }
+        return candidates.asSequence()
+            .sorted()
+            .take(limit)
+            .map { words[it] }
+            .toList()
+    }
+
+    fun isOneEditPrefixMatch(prefix: String, candidate: String): Boolean {
+        val p = prefix.lowercase()
+        val word = candidate.lowercase()
+        if (p.length < 4 || word.length < p.length || word.startsWith(p)) return false
+        val low = maxOf(1, p.length - 1)
+        val high = minOf(word.length, p.length + 1)
+        for (length in low..high) {
+            if (editDistanceAtMostOne(p, word.substring(0, length))) return true
+        }
+        return false
+    }
+
+    private fun editDistanceAtMostOne(a: String, b: String): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > 1) return false
+        if (a.length == b.length) {
+            val mismatches = a.indices.filter { a[it] != b[it] }
+            if (mismatches.size == 2 && mismatches[1] == mismatches[0] + 1 &&
+                a[mismatches[0]] == b[mismatches[1]] && a[mismatches[1]] == b[mismatches[0]]) return true
+        }
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                if (++edits > 1) return false
+                when {
+                    a.length > b.length -> i++
+                    b.length > a.length -> j++
+                    else -> { i++; j++ }
+                }
+            }
+        }
+        if (i < a.length || j < b.length) edits++
+        return edits == 1
+    }
+
     /** True when some longer dictionary word starts with [prefix] (it may still be typed out). */
     fun isPrefixOfLongerWord(prefix: String): Boolean {
         val p = prefix.lowercase()

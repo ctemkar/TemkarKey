@@ -64,6 +64,10 @@ public sealed class PredictorEngine
                     effectivePrev = _store.TypoCorrection(previousWord) ?? previousWord;
                 var typoFix = !string.IsNullOrEmpty(prefix) ? _store.TypoCorrection(prefix, isPartial: true) : null;
                 var isKnown = !string.IsNullOrEmpty(prefix) && typoFix == null && _store.IsKnownWord(prefix);
+                var typoCompletions = !isKnown && !_store.IsOverrideCorrection(prefix) && prefix.Length >= 4 &&
+                    (TypoCorrector.Shared.BestCompletionRank(prefix) ?? int.MaxValue) >= 20000 &&
+                    (typoFix == null || (TypoCorrector.Shared.Rank(typoFix) ?? int.MaxValue) >= 3000)
+                    ? TypoCorrector.Shared.TypoPrefixCompletions(prefix, 5) : [];
                 var lead = new List<string>();
                 if (typoFix != null) lead.Add(typoFix);
                 // Echo the typed letters only when they are a finished real word, not a fragment ("th").
@@ -99,7 +103,7 @@ public sealed class PredictorEngine
                     var g = _store.GuessPhrase(rawHistory, sentence, sentence.EndsWith(' '), prefix, string.IsNullOrEmpty(prefix) ? prevTok : "", wordPills);
                     if (g != null) sentenceMatches = [g];
                 }
-                // Full-sentence recall first, verbatim.
+                // Full-sentence recall first; leave the typed portion untouched.
                 var recalled = _store.RecalledSentence(sentence);
                 var phraseList = sentenceMatches.Take(2).Concat(ext).Take(3).ToList(); if (prefix.Length > 0) phraseList = phraseList.Where(p => !p.Contains(' ')).ToList();
                 var combined = (recalled != null ? new List<string> { recalled } : new List<string>()).Concat(string.IsNullOrEmpty(prefix)
@@ -107,8 +111,25 @@ public sealed class PredictorEngine
                     : wordPills.Concat(phraseList));
 
                 if (prefix.Length > 0) combined = PersonalHistoryStore.PinContextPick(combined.ToList(), prefix, previousContext, atStart);
-            var shown = Deduplicate(combined.Where(c => (recalled != null && c == recalled) || _store.IsShowablePill(c, prefix)).Select(c => recalled != null && c == recalled ? c : OwnCase(c))).Take(6).ToList();
+            if (typoCompletions.Count > 0)
+                combined = typoCompletions.Concat(combined.Where(c => c.Equals(recalled, StringComparison.Ordinal) ||
+                    c.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)));
+            var agreementContext = sentence;
+            if (!string.IsNullOrEmpty(prefix) && agreementContext.EndsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                agreementContext = agreementContext[..^prefix.Length];
+            var shown = Deduplicate(combined.Where(c => (recalled != null && c == recalled) || _store.IsShowablePill(c, prefix))
+                .Select(c => recalled != null && c == recalled
+                    ? AgreeRecalledSentence(sentence, c)
+                    : OwnCase(AgreeCandidate(agreementContext, prefix, c))))
+                .Take(6).ToList();
                 return shown.Count > 0 ? shown : ["the", "a", "to"];
+    }
+
+    private static string AgreeCandidate(string context, string prefix, string candidate)
+    {
+        var agreed = NumberAgreement.Apply(context, candidate);
+        return prefix.Length > 0 && candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            !agreed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? candidate : agreed;
     }
 
     private static List<string> RankWordsForSentence(List<string> candidates, string sentence, string prefix)
@@ -152,6 +173,25 @@ public sealed class PredictorEngine
             if (seen.Add(item)) result.Add(item);
         }
         return result;
+    }
+
+    private static string AgreeRecalledSentence(string sentence, string recalled)
+    {
+        var typed = sentence.Trim();
+        if (!recalled.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) return recalled;
+        var suffix = recalled[typed.Length..];
+        if (sentence.Length > 0 && char.IsWhiteSpace(sentence[^1]))
+            suffix = suffix.TrimStart();
+        else
+        {
+            // A partially typed word is already user input, so leave its completion intact too.
+            var length = 0;
+            while (length < suffix.Length && (char.IsLetterOrDigit(suffix[length]) || suffix[length] is '\'' or '’'))
+                length++;
+            sentence += suffix[..length];
+            suffix = suffix[length..];
+        }
+        return sentence + NumberAgreement.Apply(sentence, suffix);
     }
 
     /// <summary>A single word he has typed before keeps his exact casing (WhatsApp, Maple, emails).</summary>
