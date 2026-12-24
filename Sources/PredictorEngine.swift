@@ -441,7 +441,9 @@ final class PredictorEngine: @unchecked Sendable {
             let immediateList = recalled + (prefix.isEmpty
                 ? (phraseList + wordsFinal)
                 : (midWords + phraseList + Array(wordsFinal.dropFirst(midWords.count))))
-            let immediate = self.showable(immediateList, recalled: recalled + replyNow + confNow, prefix: prefix, context: completionContext)
+            var immediate = self.showable(immediateList, recalled: recalled + replyNow + confNow, prefix: prefix, context: completionContext)
+        // v1.59: pin LAST on the final row.
+        if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); immediate = PersonalHistoryStore.pinContextPick(immediate, prefix: prefix, context: previousContext, atStart: atStart) }
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
@@ -584,7 +586,9 @@ final class PredictorEngine: @unchecked Sendable {
                     let ph = Array(([lr] + phraseList).filter { seenF.insert($0.lowercased()).inserted }.prefix(3))
                     finalList = recalled + ph + wordsFinal + gatedLLM
                 }
-                let final = self.showable(finalList, recalled: recalled + replyNow + llmReplies.prefix(1), prefix: prefix, context: completionContext)
+                var final = self.showable(finalList, recalled: recalled + replyNow + llmReplies.prefix(1), prefix: prefix, context: completionContext)
+        // v1.59: pin LAST on the final row.
+        if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); final = PersonalHistoryStore.pinContextPick(final, prefix: prefix, context: previousContext, atStart: atStart) }
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
                     completion(final)

@@ -1,5 +1,10 @@
 # TemkarKey changelog
 
+## v1.59 (202612240200) - 2026-12-24
+- Fix Mac panel diagnostic log: records real final-row topCandidate/pinned/contextScore (most call sites previously omitted them, logging topCandidate=- pinned=N contextScore=0.00). pinContextPick is re-applied last on final immediate and LLM rows.
+- Synthetic: context "install it, type D, tell me done" + prefix D yields Done first, topCandidate=Done pinned=Y contextScore>0; no-context logs pinned=N.
+- Reply intent (Swift/Kotlin/C#): synthetic comparison message suggests "I understand. What do you want like them?" / "Don't compare yourself to them"; no money/commitments invented. Tests added on all three paths.
+
 ## v1.58 (202612240100) - 2026-12-24
 - iOS signing: replace the scrubbed `YOURTEAMID.` placeholder in `AIKeyboard.entitlements` keychain-access-groups with `$(AppIdentifierPrefix)`, so the entitlement matches whichever team signs the build instead of failing provisioning-profile validation. `DEVELOPMENT_TEAM` stays intentionally blank in `project.yml`/the generated project (documented in README "iOS signing (local)"); select your own team in Xcode and do not commit it. Sync `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml` and `project.pbxproj` with `VERSION` (they lagged at 1.56).
 

@@ -5,6 +5,7 @@ void Check(string name, bool ok, string detail) { Console.WriteLine($"{(ok ? "PA
 var db = Path.Combine(Path.GetTempPath(), $"wk_{Guid.NewGuid():N}", "history.sqlite");
 Directory.CreateDirectory(Path.GetDirectoryName(db)!);
 var store = new PersonalHistoryStore(db);
+Check("v1.59 comparison reply", store.SentenceMatches("", "I want to be like other people, everyone else is doing well").Contains("I understand. What do you want like them?"), "");
 var engine = new PredictorEngine(store);
 Console.WriteLine($"dict words: {TypoCorrector.Shared.WordCount}");
 var typos = new Dictionary<string, string> {

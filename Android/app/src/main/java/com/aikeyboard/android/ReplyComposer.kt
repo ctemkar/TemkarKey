@@ -99,6 +99,7 @@ object ReplyComposer {
         }
         val out: List<String> = when {             has(listOf("passed away", "sorry for your loss", "sorry to hear", "condolences", "funeral")) && !isQ -> listOf("I'm so sorry to hear that", "I'm very sorry for your loss", "Please take care — I'm here if you need anything")
             has(listOf("thanks", "thank you", "thank", "thx", "appreciate it")) && !isQ -> listOf("You're welcome!", "Anytime!", "No problem")
+            has(listOf("like other people", "everyone else is doing", "other people are doing well")) && !isQ -> listOf("I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way")
             has(listOf("birthday")) && !isQ -> listOf("Thank you so much!", "Thanks a lot!", "Thank you!")
             has(listOf("congrats", "congratulations", "great news", "i got the", "we won", "passed", "got promoted")) && !isQ -> listOf("Congrats! That's great", "Awesome news!", "So happy for you")
             has(listOf("sorry", "apologies", "apologize", "apologise", "apologizing")) && !isQ -> listOf("No worries!", "It's okay", "Don't worry about it")

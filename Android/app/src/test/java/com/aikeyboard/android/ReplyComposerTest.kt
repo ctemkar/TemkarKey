@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReplyComposerTest {
+    @Test fun comparisonReply() { val r = ReplyComposer.replySuggestions(null, "I want to be like other people, everyone else is doing well"); assertTrue(r.contains("I understand. What do you want like them?")); assertTrue(r.contains("Don't compare yourself to them")) }
     @Test
     fun continuationRespectsWordBoundaryAfterTrailingSpace() {
         assertNull(
