@@ -996,7 +996,7 @@ extension AIKeyboardController {
     /// and in the unified log (subsystem com.local.inputmethod.AIKeyboard).
     static func panelDiagnosticLog(finalRow: [String], context: String, prefix: String, atStart: Bool, contextCaptured: Bool) {
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
-        let line = CandidatePanelDecision.diagnosticLine(version: version, candidateCount: candidateCount, contextCaptured: contextCaptured, prefixCount: prefixCount, topCandidate: topCandidate, pinned: pinned, contextScore: contextScore)
+        let f = PersonalHistoryStore.panelDiagnosticFields(finalRow: finalRow, context: context, prefix: prefix, atStart: atStart); let line = CandidatePanelDecision.diagnosticLine(version: version, candidateCount: finalRow.count, contextCaptured: contextCaptured, prefixCount: prefix.count, topCandidate: f.topCandidate, pinned: f.pinned, contextScore: f.contextScore)
         imkLogger.info("\(line, privacy: .public)")
         let dir = NSHomeDirectory() + "/Library/Application Support/AIKeyboard"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
