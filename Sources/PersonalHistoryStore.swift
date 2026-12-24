@@ -787,6 +787,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 ("good evening", ["Good evening!"]),
                 ("good night", ["Good night!", "Sleep well!"]),
                 ("goodnight", ["Good night!", "Sleep well!"]),
+                ("like other people", ["I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way"]), ("everyone else is doing", ["I understand. What do you want like them?", "Don't compare yourself to them"]),
                 ("happy birthday", ["Happy birthday!", "Thank you!"]),
                 ("how are you", ["I'm doing well, thanks! How about you?", "Good, thanks! You?"]),
                 ("how's it going", ["Going well, thanks! How about you?"]),
@@ -1627,6 +1628,15 @@ final class PersonalHistoryStore: @unchecked Sendable {
     // v1.51: a salient imperative/recent context word matching the prefix is slot 1.
     // guessWords personal/dictionary slots and later rerankers must not demote it
     // (real Mac: context "tell me done", typed D, Done was not first).
+    /// v1.59: diagnostic fields derived from the FINAL row actually shown.
+    /// pinned is true only when re-running pinContextPick on that row keeps
+    /// its first candidate and that candidate clears the pin threshold.
+    static func panelDiagnosticFields(finalRow: [String], context: String, prefix: String, atStart: Bool) -> (topCandidate: String, pinned: Bool, contextScore: Double) {
+        guard let top = finalRow.first else { return ("-", false, 0) }
+        let score = salientContextScores(in: context).first(where: { $0.word == top.lowercased() })?.score ?? 0
+        let repinned = pinContextPick(finalRow, prefix: prefix, context: context, atStart: atStart)
+        return (top, score >= 3.5 && repinned.first == top, score)
+    }
     static func pinContextPick(_ row: [String], prefix: String, context: String, atStart: Bool) -> [String] {
         guard let top = salientContextScores(in: context).first(where: { $0.word.hasPrefix(prefix.lowercased()) && $0.word != prefix.lowercased() }), top.score >= 3.5 else { return row }
         let pick = top.word
@@ -5730,6 +5740,7 @@ extension PersonalHistoryStore {
         let low = m.lowercased().replacingOccurrences(of: "’", with: "'")
         let words = low.split(whereSeparator: { !$0.isLetter && $0 != "'" && !$0.isNumber }).map(String.init)
         let first = words.first ?? ""
+        if low.contains("like other people") || low.contains("everyone else is doing") || low.contains("other people are doing well") { return Array(["I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way"].prefix(limit)) }
         if low.contains("how are you") { return Array(["I am good, thanks", "All good here", "Doing well, thanks"].prefix(limit)) }
         if low.contains("happy birthday") { return Array(["Thank you so much", "Thanks a lot", "Thank you"].prefix(limit)) }
         if low.contains("congratulations") || low.contains("congrats") { return Array(["Thank you", "Thanks a lot", "Appreciate it"].prefix(limit)) }

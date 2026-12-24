@@ -494,6 +494,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
                 ("good evening", ["Good evening!"]),
                 ("good night", ["Good night!", "Sleep well!"]),
                 ("goodnight", ["Good night!", "Sleep well!"]),
+                ("like other people", ["I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way"]), ("everyone else is doing", ["I understand. What do you want like them?", "Don't compare yourself to them"]),
                 ("happy birthday", ["Happy birthday!", "Thank you!"]),
                 ("how are you", ["I'm doing well, thanks! How about you?", "Good, thanks! You?"]),
                 ("thank you", ["You're welcome!", "No problem!"]),
