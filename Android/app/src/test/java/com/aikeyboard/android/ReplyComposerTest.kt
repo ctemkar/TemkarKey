@@ -1,7 +1,9 @@
 package com.aikeyboard.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReplyComposerTest {
@@ -24,5 +26,38 @@ class ReplyComposerTest {
     @Test
     fun continuationSkipsMidWordPrefix() {
         assertNull(ReplyComposer.replyContinuation("Sure, I'll send it", "Su"))
+    }
+
+    private fun firstReply(message: String) = ReplyComposer.replySuggestions(null, message).first()
+
+    @Test
+    fun passedAwayIsCondolenceNotCongratulations() {
+        assertTrue(firstReply("My grandfather passed away last night").contains("sorry", ignoreCase = true))
+        assertFalse(firstReply("My grandfather passed away last night").contains("Congratulations"))
+    }
+
+    @Test
+    fun sorryToHearIsCondolenceNotForgiveness() {
+        assertTrue(firstReply("I'm sorry to hear about your loss").contains("sorry", ignoreCase = true))
+        assertFalse(firstReply("I'm sorry to hear about your loss").contains("No worries"))
+    }
+
+    @Test
+    fun substringInsideWordDoesNotTriggerIntent() {
+        // "this" contains "hi"; "Thanksgiving" contains "thank"
+        assertFalse(firstReply("This is it").contains("How are you"))
+        assertFalse(firstReply("Happy Thanksgiving to you all").contains("welcome", ignoreCase = true))
+    }
+
+    @Test
+    fun haveQuestionAnswersWithHave() {
+        assertEquals("Yes, I have", firstReply("Have you eaten yet?"))
+        assertEquals("Yes, I did", firstReply("Did you eat yet?"))
+    }
+
+    @Test
+    fun bareNumberIsNotATime() {
+        val replies = ReplyComposer.replySuggestions(null, "Are you free for 2 tickets?")
+        assertFalse(replies.any { it.contains("2 works") })
     }
 }
