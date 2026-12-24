@@ -87,7 +87,7 @@ object ReplyComposer {
         val first = words.firstOrNull().orEmpty()
         val isQ = '?' in m
         val time = timeIn(low)
-        fun has(xs: List<String>) = xs.any { Regex("\b" + Regex.escape(it) + "\b").containsMatchIn(low) } // word-boundary: "this" is not "hi", "Thanksgiving" is not "thanks"
+        fun has(xs: List<String>) = xs.any { Regex("[^a-z0-9']" + Regex.escape(it) + "[^a-z0-9']").containsMatchIn(" " + low + " ") } // word-boundary: "this" is not "hi", "Thanksgiving" is not "thanks"
         fun requestVP(): String? {
             for (l in listOf("can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ", "will you ", "please ", "can u ", "pls ")) {
                 val i = low.indexOf(l); if (i < 0) continue
@@ -128,8 +128,7 @@ object ReplyComposer {
             isQ && (low.startsWith("when") || first == "when" || low.startsWith("what time")) ->
                 listOf("Probably later today", "Let me check and tell you", "Tomorrow, I think")
             isQ && first == "where" -> listOf("I'm around — what's up?", "Not sure yet, I'll let you know", "I'll send you the location")
-            isQ && first == "did" -> listOf("Yes, I did", "Not yet", "Let me check")            isQ && first == "have" -> listOf("Yes, I have", "Not yet", "Let me check")            isQ && first == "has" -> listOf("Yes, it has", "Not yet", "Let me check")
-            isQ && (low.startsWith("do you want") || low.startsWith("would you like") || low.startsWith("want to") || low.startsWith("wanna") || low.startsWith("shall we")) ->
+            isQ && first == "did" -> listOf("Yes, I did", "Not yet", "Let me check"); isQ && first == "have" -> listOf("Yes, I have", "Not yet", "Let me check"); isQ && first == "has" -> listOf("Yes, it has", "Not yet", "Let me check"); isQ && (low.startsWith("do you want") || low.startsWith("would you like") || low.startsWith("want to") || low.startsWith("wanna") || low.startsWith("shall we")) ->
                 listOf("Yes, sounds good", "Maybe later", "Not really, thanks")
             isQ && first in listOf("is", "are", "was", "were", "do", "does", "will", "would", "can", "could", "should", "have", "has") ->
                 when {
