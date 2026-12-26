@@ -25,7 +25,7 @@ object ReplyComposer {
             val vis = line.indexOf("Visible: ")
             if (vis >= 0) { cands.addAll(line.substring(vis + 9).split(" | ")); continue }
             val head = line.substringBefore(':', missingDelimiterValue = "")
-            if (head in listOf("App", "Window", "Field", "Focused", "Time", "Timezone", "Visible")) continue
+            if (head.lowercase() in listOf("app", "window", "field", "focused", "time", "timezone", "location", "visible")) continue
             cands.add(line)
         }
         val own = (ownRecent + listOf(typed)).map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
@@ -52,7 +52,7 @@ object ReplyComposer {
             if (low in own || low in replyChrome) continue
             if (t.none { it.isLetter() }) continue
             val words = t.split(' ').filter { it.isNotEmpty() }.size
-            if (words < 2 && !t.endsWith("?") && low.trim { !it.isLetter() } !in setOf("thanks", "thx", "hi", "hello", "hey", "congrats")) continue
+            if (words < 2 && !t.endsWith("?") && low.trim { !it.isLetter() } !in setOf("thanks", "thx", "hi", "hello", "hey", "congrats", "sorry")) continue
             if (t.length > 300) t = t.takeLast(300)
             return t
         }
@@ -80,45 +80,18 @@ object ReplyComposer {
         return rest.ifEmpty { null }
     }
 
-    private fun flipPronouns(s: String): String {
-        val map = mapOf("me" to "you", "my" to "your", "mine" to "yours", "myself" to "yourself", "i" to "you", "i'm" to "you're",
-            "you" to "me", "your" to "my", "yours" to "mine", "yourself" to "myself", "us" to "you", "our" to "your")
-        return s.split(' ').joinToString(" ") { w ->
-            val core = w.trim { !it.isLetter() && it != '\'' }
-            val m = map[core.lowercase()]
-            if (m != null) m + w.drop(core.length) else w
-        }
-    }
-
-    private fun timeIn(low: String): String? {
-        Regex("""\b(at |by |around )\d{1,2}(:\d{2})?\s?(am|pm)?\b|\b\d{1,2}:\d{2}\s?(am|pm)?\b|\b\d{1,2}\s?(am|pm)\b""").find(low)?.value?.trim()?.let { raw ->
-            var s = raw
-            for (p in listOf("at ", "by ", "around ")) if (s.startsWith(p)) s = s.drop(p.length)
-            if (s.any { it.isDigit() }) return s
-        }
-        for (w in listOf("tonight", "tomorrow", "today", "this evening", "this afternoon", "this morning", "this weekend", "next week", "now", "later"))
-            if (w in low) return w
-        return null
-    }
-
     fun replySuggestions(store: PersonalHistoryStore?, message: String, limit: Int = 3): List<String> {
         val m = message.trim(); if (m.isEmpty()) return emptyList()
         val low = m.lowercase().replace('’', '\'')
         val words = Regex("""[a-z0-9']+""").findAll(low).map { it.value }.toList()
         val first = words.firstOrNull().orEmpty()
         val isQ = '?' in m
-        val time = timeIn(low)
         fun has(xs: List<String>) = xs.any { Regex("[^a-z0-9']" + Regex.escape(it) + "[^a-z0-9']").containsMatchIn(" " + low + " ") } // word-boundary: "this" is not "hi", "Thanksgiving" is not "thanks"
-        fun requestVP(): String? {
-            for (l in listOf("can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ", "will you ", "please ", "can u ", "pls ")) {
-                val i = low.indexOf(l); if (i < 0) continue
-                var vp = m.substring(i + l.length).trim('?', '!', '.', ' ').replace(" please", "")
-                val n = vp.split(' ').filter { it.isNotEmpty() }.size
-                if (n in 1..7) return flipPronouns(vp)
-            }
-            return null
-        }
-        val out: List<String> = when {             has(listOf("passed away", "sorry for your loss", "sorry to hear", "condolences", "funeral")) && !isQ -> listOf("I'm so sorry to hear that", "I'm very sorry for your loss", "Please take care — I'm here if you need anything")
+        fun isRequest() = listOf("can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ", "will you ", "please ", "can u ", "pls ").any { it in low }
+        val out: List<String> = when {
+            "money" in low && has(listOf("food", "eat", "meal")) -> listOf("Do you have food now?", "What do you need?", "How much do you need?")
+            "money" in low && has(listOf("short", "no money", "not enough", "don't have", "do not have", "need money")) -> listOf("I'm sorry to hear that", "What do you need?", "How can I help?")
+            has(listOf("passed away", "sorry for your loss", "sorry to hear", "condolences", "funeral")) && !isQ -> listOf("I'm so sorry to hear that", "I'm very sorry for your loss", "Please take care — I'm here if you need anything")
             has(listOf("thanks", "thank you", "thank", "thx", "appreciate it")) && !isQ -> listOf("You're welcome!", "Anytime!", "No problem")
             has(listOf("like other people", "everyone else is doing", "other people are doing well")) && !isQ -> listOf("Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?")
             has(listOf("birthday")) && !isQ -> listOf("Thank you so much!", "Thanks a lot!", "Thank you!")
@@ -140,16 +113,14 @@ object ReplyComposer {
                 listOf("$thing $verb great, thanks!", "Really good, thanks for asking", if (thing == "It") "Not bad at all" else "Pretty good, a bit tiring")
             }
             has(listOf("are you free", "r u free", "are you available", "you free", "free for a call", "free to talk", "can we talk", "can we call", "can we meet", "call at", "meet at", "join a call", "hop on a call", "quick call")) -> {
-                val at = time?.let { if (it.firstOrNull()?.isDigit() == true) " at $it" else " $it" }.orEmpty()
-                listOf(if (time != null) "Yes, $time works for me" else "Yes, I'm free", "Can we do a bit later?", "Sorry, I can't$at")
+                listOf("Yes, I'm free", "No, I'm not", "Not sure yet")
             }
-            requestVP() != null -> {
-                val vp = requestVP()!!
-                listOf("Sure, I'll $vp", "Yes, will do", if (time != null) "Not ${if (time.firstOrNull()?.isDigit() == true) "at $time" else time}, maybe tomorrow?" else "Give me a bit, I'll check")
+            isRequest() -> {
+                listOf("Yes", "No, sorry", "Can you tell me more?")
             }
             isQ && (low.startsWith("when") || first == "when" || low.startsWith("what time")) ->
-                listOf("Probably later today", "Let me check and tell you", "Tomorrow, I think")
-            isQ && first == "where" -> listOf("I'm around — what's up?", "Not sure yet, I'll let you know", "I'll send you the location")
+                listOf("What time suits you?", "Let me check", "Can we decide later?")
+            isQ && first == "where" -> listOf("Where do you mean?", "I'm not sure yet", "Can I tell you later?")
             isQ && first == "did" -> listOf("Yes, I did", "Not yet", "Let me check"); isQ && first == "have" -> listOf("Yes, I have", "Not yet", "Let me check"); isQ && first == "has" -> listOf("Yes, it has", "Not yet", "Let me check"); isQ && (low.startsWith("do you want") || low.startsWith("would you like") || low.startsWith("want to") || low.startsWith("wanna") || low.startsWith("shall we")) ->
                 listOf("Yes, sounds good", "Maybe later", "Not really, thanks")
             isQ && first in listOf("is", "are", "was", "were", "do", "does", "will", "would", "can", "could", "should", "have", "has") ->
@@ -172,7 +143,7 @@ object ReplyComposer {
                 listOf("Ok, let me know", "How long will it take?", "Sounds good")
             has(listOf("done", "finished", "shipped", "deployed", "uploaded", "merged")) && !isQ ->
                 listOf("Great, thanks", "I'll check it", "Ok")
-            else -> listOf("Sounds good", "Got it, thanks", "Okay, noted")
+            else -> listOf("I see", "What do you mean?", "Tell me more")
         }
         return styleReplies(store, out).take(limit)
     }
@@ -184,7 +155,23 @@ object ReplyComposer {
             val bangs = mine.count { it.endsWith("!") }
             if (bangs * 10 < mine.size) out = out.map { if (it.endsWith("!")) it.dropLast(1) else it }
         }
-        val seen = HashSet<String>()
-        return out.filter { it.isNotEmpty() && seen.add(it.lowercase()) }
+        return dedupeReplies(out)
+    }
+
+    fun dedupeReplies(replies: List<String>): List<String> {
+        val result = ArrayList<String>()
+        val keys = ArrayList<List<String>>()
+        for (reply in replies) {
+            val words = Regex("[\\p{L}\\p{N}]+").findAll(reply.lowercase()).map { it.value }.toList()
+            if (words.isEmpty()) continue
+            fun containsSequence(a: List<String>, b: List<String>) =
+                b.size <= a.size && (0..a.size - b.size).any { a.subList(it, it + b.size) == b }
+            if (keys.any { containsSequence(it, words) }) continue
+            val replaced = keys.indices.filter { containsSequence(words, keys[it]) }
+            for (index in replaced.asReversed()) { keys.removeAt(index); result.removeAt(index) }
+            keys.add(words)
+            result.add(reply)
+        }
+        return result
     }
 }

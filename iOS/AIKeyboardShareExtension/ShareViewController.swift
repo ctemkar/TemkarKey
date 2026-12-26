@@ -116,7 +116,8 @@ final class ShareViewController: UIViewController {
         Task.detached(priority: .userInitiated) { [weak self] in
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["en-US", "th-TH"]
+            let supported = (try? request.supportedRecognitionLanguages()) ?? ["en-US"]
+            request.recognitionLanguages = ["en-US", "th-TH", "vi-VN"].filter { supported.contains($0) }
             request.usesLanguageCorrection = true
 
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
@@ -147,12 +148,19 @@ final class ShareViewController: UIViewController {
             return
         }
 
-        UIPasteboard.general.string = trimmed
-        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
-            let dir = groupURL.appendingPathComponent("Library/Application Support/AIKeyboard", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? trimmed.write(to: dir.appendingPathComponent("context.txt"), atomically: true, encoding: .utf8)
+        guard let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) else {
+            finishWithError("Could not access shared keyboard storage.")
+            return
         }
+        do {
+            let dir = groupURL.appendingPathComponent("Library/Application Support/AIKeyboard", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try trimmed.write(to: dir.appendingPathComponent("context.txt"), atomically: true, encoding: .utf8)
+        } catch {
+            finishWithError("Could not save screenshot context for the keyboard.")
+            return
+        }
+        UIPasteboard.general.string = trimmed
 
         statusLabel.text = "Context captured for 5 minutes. Return to your chat — replies will use it."
         statusLabel.textColor = .systemGreen

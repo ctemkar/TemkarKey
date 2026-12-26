@@ -67,7 +67,7 @@ final class WindowContextReader: @unchecked Sendable {
 
     /// Returns a compact, cached summary of the active app, window title, and (if Accessibility
     /// permission is granted) nearby visible text in the focused window.
-    func currentWindowContext() -> String {
+    func currentWindowContext(forceRefresh: Bool = false) -> String {
         // Offline replay (HPDB set) must not walk Accessibility: a busy frontmost app can hang past the 4s predict timeout.
         fetchLock.lock()
         defer { fetchLock.unlock() }
@@ -97,7 +97,7 @@ final class WindowContextReader: @unchecked Sendable {
         }
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
-        if trusted, let currentWindow, let cachedWindow, CFEqual(currentWindow, cachedWindow),
+        if !forceRefresh, trusted, let currentWindow, let cachedWindow, CFEqual(currentWindow, cachedWindow),
            cachedPID == frontApp.processIdentifier, now - lastFetchTime < (captured ? 1.5 : 0.3) {
             let result = cachedContext
             lock.unlock()

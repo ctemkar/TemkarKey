@@ -5,14 +5,37 @@ void Check(string name, bool ok, string detail) { Console.WriteLine($"{(ok ? "PA
 var db = Path.Combine(Path.GetTempPath(), $"wk_{Guid.NewGuid():N}", "history.sqlite");
 Directory.CreateDirectory(Path.GetDirectoryName(db)!);
 var store = new PersonalHistoryStore(db);
-Check("v1.59 comparison reply", store.SentenceMatches("", "I want to be like other people, everyone else is doing well").Contains("I understand. What do you want like them?"), "");
+Check("comparison reply", store.SentenceMatches("", "I want to be like other people, everyone else is doing well").FirstOrDefault() == "Don't compare yourself to them", "");
+foreach (var (message, firstReply) in new[] {
+    ("I don't have enough money", "I'm sorry to hear that"),
+    ("I need money for food", "Do you have food now?"),
+    ("Thank you", "You're welcome!"),
+    ("I want to be like other people", "Don't compare yourself to them"),
+    ("Where are you?", "Where do you mean?"),
+    ("Hello", "Hi! How are you?"),
+    ("Did you eat?", "Yes, I did"),
+    ("Sorry", "No worries"),
+    ("What time?", "What time suits you?")
+}) {
+    var context = $"Them: ข้อความ\nTranslator: {message}\nMe: Ok";
+    var latest = ReplyComposer.LatestIncoming(context);
+    var replies = store.SentenceMatches("", context, 3);
+    Check($"synthetic reply {message}", latest == message && replies.Count == 3 && replies[0] == firstReply
+        && replies.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3
+        && replies.All(x => x.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 10 && !x.Any(char.IsDigit)
+            && !new[] { "i'll send", "i will send", "i'll pay", "i will pay", "tomorrow" }.Any(x.ToLowerInvariant().Contains)), string.Join(" | ", replies));
+}
+Check("reply empty context", ReplyComposer.LatestIncoming("Me: Ok") == null && ReplyComposer.Suggestions("").Count == 0, "");
+Check("reply grammar preserves Vietnamese and fragments", NumberAgreement.Apply("", "Cảm ơn") == "Cảm ơn" && NumberAgreement.Apply("", "Ok") == "Ok", "");
 var engine = new PredictorEngine(store);
+Check("reply pipeline ranks three", engine.Predict("", "Them: ข้อความ\nTranslator: I need money for food\nMe: Ok", "", null)
+    .SequenceEqual(new[] { "Do you have food now?", "What do you need?", "How much do you need?" }), "");
 foreach (var (hour, greeting) in new[] { (0, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (16, "Good afternoon"), (17, "Good evening"), (23, "Good evening") })
     Check($"greeting hour {hour}", PredictorEngine.GreetingStarters(hour, false, false).SequenceEqual(new[] { greeting, "Hello", "Hi", "How are you?", "Hey" }), "");
 Check("greeting suppressed for context", PredictorEngine.GreetingStarters(9, true, false).Count == 0, "");
 Check("greeting suppressed for secure field", engine.Predict("", "", "", null, secure: true).Count == 0, "");
 var contextualReply = engine.Predict("", "I do not have any money", "", null);
-Check("context reply not replaced by greeting", contextualReply.Contains("I understand") || contextualReply.Contains("Please wait a little"), string.Join(",", contextualReply));
+Check("context reply not replaced by greeting", contextualReply.Contains("I'm sorry to hear that"), string.Join(",", contextualReply));
 for (int i = 0; i < 10; i++) store.RecordWord("done", "");
 Thread.Sleep(800);
 var donePrefixRow = engine.Predict("d", "", "d", null);

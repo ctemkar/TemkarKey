@@ -1,5 +1,12 @@
 # TemkarKey changelog
 
+## v1.63 (202612261100) - 2026-12-26
+
+- Prompt for macOS Accessibility access from the input-method process on launch and from the menu, with a persistent non-blocking warning and grant instructions.
+- Improve context-aware reply selection, bilingual translator handling, concise fallback replies, cloud prompts and stale-result guards. Preserve Vietnamese characters in cloud reply cleanup.
+- Keep accepted Mac candidates separated from following words without inserting a space before punctuation.
+- Report screenshot-context storage failures instead of claiming capture succeeded.
+
 ## v1.62 (202612261000) - 2026-12-26
 - macOS: report the actual accessibility capture status and reason in the panel diagnostic; retry Electron accessibility tree construction, use a main or unambiguous single window when focus is unavailable, and traverse a wider bounded tree. Unlabelled text snippets can be interpreted as incoming context without treating app/window metadata as a message. Secure fields are excluded.
 - Swift, Kotlin and C#: repeatedly typed exact words remain personal candidates rather than being displaced by dictionary extensions; synthetic tests cover "done" for "d" and "done", and context-pinned "Done".

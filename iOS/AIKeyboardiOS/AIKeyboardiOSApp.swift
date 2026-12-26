@@ -92,7 +92,7 @@ struct ContentView: View {
                             Button("Test connection") { testCloudConnection() }
                             Button("Save cloud settings") { saveCloudSettings() }
                         }
-                        Text(cloudStatus.isEmpty ? (cloudEnabled && cloudConsent && cloudKeySaved ? "Cloud AI: on" : "Cloud AI: off") : cloudStatus)
+                        Text(cloudStatus.isEmpty ? (cloudIsConfigured ? "Cloud AI: on" : "Cloud AI: off — complete setup to enable") : cloudStatus)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -240,6 +240,13 @@ struct ContentView: View {
         }
     }
 
+    private var cloudIsConfigured: Bool {
+        guard cloudEnabled, cloudConsent, !cloudModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let url = URL(string: cloudEndpoint), let host = url.host, !host.isEmpty else { return false }
+        let local = ["localhost", "127.0.0.1", "::1"].contains(host)
+        return (url.scheme?.lowercased() == "https" || (local && url.scheme?.lowercased() == "http")) && (local || cloudKeySaved)
+    }
+
     private func loadCloudSettings() {
         let defaults = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")
         cloudEnabled = defaults?.bool(forKey: "TemkarKeyLLMEnabled") ?? false
@@ -273,9 +280,7 @@ struct ContentView: View {
         defaults.set(cloudEndpoint.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "TemkarKeyLLMEndpoint")
         defaults.set(cloudModel.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "TemkarKeyLLMModel")
         cloudAIOnboardingDismissed = true
-        cloudStatus = cloudEnabled && cloudConsent
-            ? (cloudKeySaved ? "Cloud AI: on" : "Cloud AI: off — add an API key")
-            : "Cloud AI: off"
+        cloudStatus = cloudIsConfigured ? "Cloud AI: on" : "Cloud AI: off — complete setup to enable"
     }
 
     private func testCloudConnection() {

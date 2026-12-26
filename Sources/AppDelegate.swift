@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem?.button?.title = "TemkarKey"
         let menu = NSMenu(title: "TemkarKey")
-        accessibilityMenuItem = NSMenuItem(title: "Accessibility required — Open System Settings…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
+        accessibilityMenuItem = NSMenuItem(title: "Grant Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
         accessibilityMenuItem?.target = delegate
         if let accessibilityMenuItem { menu.addItem(accessibilityMenuItem) }
         cloudStatusMenuItem = NSMenuItem(title: CloudAISettingsWindow.menuStatus, action: nil, keyEquivalent: "")
@@ -60,8 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.target = delegate
         menu.addItem(settings)
         statusItem?.menu = menu
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        requestAccessibilityTrust()
         refreshStatus()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in
@@ -83,7 +82,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
+    private static func requestAccessibilityTrust() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    @MainActor
     @objc private func openAccessibilitySettings() {
+        Self.requestAccessibilityTrust()
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
         NSWorkspace.shared.open(url)
     }

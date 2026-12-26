@@ -3,6 +3,11 @@ import Foundation
 /// What accepting a candidate (Tab, click or number key) does to the text field. Pure, so it is unit-tested
 /// without a GUI: replace the typed word/typo, insert the rest, and add exactly one trailing space.
 enum CandidateAcceptance {
+    static func nextIsSeparator(_ character: Character?) -> Bool {
+        guard let character else { return false }
+        return character.isWhitespace || ".,!?;:)]}".contains(character)
+    }
+
     struct Plan: Equatable {
         /// UTF-16 units before the caret to replace (the misspelled word being corrected); 0 = pure insert.
         var replaceUTF16: Int

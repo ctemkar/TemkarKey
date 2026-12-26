@@ -70,6 +70,12 @@ public sealed class PredictorEngine
                 if (secure) return [];
                 if (string.IsNullOrWhiteSpace(sentence) && string.IsNullOrWhiteSpace(previousContext))
                     return GreetingStarters(DateTime.Now.Hour, hasContext: false, secure: false);
+                if (string.IsNullOrWhiteSpace(sentence) && string.IsNullOrEmpty(prefix))
+                {
+                    var incoming = ReplyComposer.LatestIncoming(previousContext);
+                    return incoming != null ? ReplyComposer.Suggestions(incoming)
+                        : GreetingStarters(DateTime.Now.Hour, hasContext: false, secure: false);
+                }
                 var ctxSentence = _store.CorrectedContext(sentence);
                 var effectivePrev = previousWord;
                 if (string.IsNullOrEmpty(prefix) && !string.IsNullOrEmpty(previousWord))

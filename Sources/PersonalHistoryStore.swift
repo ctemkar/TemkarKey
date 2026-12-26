@@ -784,14 +784,14 @@ final class PersonalHistoryStore: @unchecked Sendable {
             var synthesized: [String] = []
 
             let reciprocalPairs: [(String, [String])] = [
-                ("have any money", ["I understand", "I will see what I can do", "Please wait a little"]),
-                ("no money", ["I understand", "I will see what I can do", "Please wait a little"]),
+                ("have any money", ["I'm sorry to hear that", "What do you need?", "How can I help?"]),
+                ("no money", ["I'm sorry to hear that", "What do you need?", "How can I help?"]),
                 ("good morning", ["Good morning!", "Good morning! How are you?"]),
                 ("good afternoon", ["Good afternoon!"]),
                 ("good evening", ["Good evening!"]),
                 ("good night", ["Good night!", "Sleep well!"]),
                 ("goodnight", ["Good night!", "Sleep well!"]),
-                ("like other people", ["I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way"]), ("everyone else is doing", ["I understand. What do you want like them?", "Don't compare yourself to them"]),
+                ("like other people", ["Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?"]), ("everyone else is doing", ["Don't compare yourself to them", "What do you wish was different?"]),
                 ("happy birthday", ["Happy birthday!", "Thank you!"]),
                 ("how are you", ["I'm doing well, thanks! How about you?", "Good, thanks! You?"]),
                 ("how's it going", ["Going well, thanks! How about you?"]),
@@ -800,8 +800,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 // Replies to the other person's message (screen/clipboard context).
                 ("are you free", ["Yes, I'm free!", "Sorry, I'm busy then.", "What time?"]),
                 ("want to", ["Sounds good!", "Sure, what time?", "I'd love to!"]),
-                ("where are you", ["On my way!", "Almost there!", "Just leaving now."]),
-                ("what time", ["Around 7?", "Whenever works for you."]),
+                ("where are you", ["Where do you mean?", "I'm not sure yet", "Can I tell you later?"]),
+                ("what time", ["What time suits you?", "Let me check", "Can we decide later?"]),
                 ("are you coming", ["Yes, on my way!", "Running a bit late."]),
                 ("can you", ["Sure, no problem!", "Sorry, I can't right now."]),
                 ("did you", ["Yes, I did!", "Not yet."]),
@@ -5738,7 +5738,7 @@ extension PersonalHistoryStore {
             for segment in segments {
                 let part = segment.trimmingCharacters(in: .whitespacesAndNewlines)
                 let head = part.split(separator: ":", maxSplits: 1).first.map { $0.lowercased() } ?? ""
-                if ["app", "window", "field", "focused", "time", "timezone", "visible"].contains(head) || part.lowercased().hasPrefix("[field:") { continue }
+                if ["app", "window", "field", "focused", "time", "timezone", "location", "visible"].contains(head) || part.lowercased().hasPrefix("[field:") { continue }
                 cands.append(part)
             }
         }
@@ -5766,7 +5766,7 @@ extension PersonalHistoryStore {
             if own.contains(low) || replyChrome.contains(low) { continue }
             if !t.contains(where: { $0.isLetter }) { continue }
             let words = t.split(whereSeparator: { $0 == " " }).count
-            if words < 2 && !t.hasSuffix("?") && !["thanks", "thx", "hi", "hello", "hey", "congrats"].contains(low.trimmingCharacters(in: .punctuationCharacters)) { continue }
+            if words < 2 && !t.hasSuffix("?") && !["thanks", "thx", "hi", "hello", "hey", "congrats", "sorry"].contains(low.trimmingCharacters(in: .punctuationCharacters)) { continue }
             if t.count > 300 { t = String(t.suffix(300)) }
             return t
         }
@@ -5792,27 +5792,6 @@ extension PersonalHistoryStore {
         return t.count <= 14 ? t : nil
     }
 
-    private static func flipPronouns(_ s: String) -> String {
-        let map: [String: String] = ["me": "you", "my": "your", "mine": "yours", "myself": "yourself", "i": "you", "i'm": "you're",
-                                     "you": "me", "your": "my", "yours": "mine", "yourself": "myself", "us": "you", "our": "your"]
-        return s.split(separator: " ").map { w -> String in
-            let core = w.trimmingCharacters(in: .punctuationCharacters)
-            let tail = String(w.dropFirst(core.count))
-            if let m = map[core.lowercased()] { return m + tail }
-            return String(w)
-        }.joined(separator: " ")
-    }
-
-    private static func timeIn(_ low: String) -> String? {
-        if let r = low.range(of: #"\b(at |by |around )?\d{1,2}(:\d{2})?\s?(am|pm)?\b"#, options: .regularExpression) {
-            var s = String(low[r]).trimmingCharacters(in: .whitespaces)
-            for p in ["at ", "by ", "around "] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)) }
-            if s.contains(where: { $0.isNumber }) { return s }
-        }
-        for w in ["tonight", "tomorrow", "today", "this evening", "this afternoon", "this morning", "this weekend", "next week", "now", "later"] where low.contains(w) { return w }
-        return nil
-    }
-
     /// 1.7: 1-3 short replies that answer `message`: a question gets an answer, a request an acknowledgement,
     /// thanks a "you're welcome". Written the way he writes (his punctuation habits); his own matching
     /// sentence is used when he has one.
@@ -5822,6 +5801,12 @@ extension PersonalHistoryStore {
         let low = m.lowercased().replacingOccurrences(of: "’", with: "'")
         let words = low.split(whereSeparator: { !$0.isLetter && $0 != "'" && !$0.isNumber }).map(String.init)
         let first = words.first ?? ""
+        if low.contains("money"), ["food", "eat", "meal"].contains(where: { low.contains($0) }) {
+            return Array(["Do you have food now?", "What do you need?", "How much do you need?"].prefix(limit))
+        }
+        if low.contains("money"), ["short", "no money", "not enough", "don't have", "do not have", "need money"].contains(where: { low.contains($0) }) {
+            return Array(["I'm sorry to hear that", "What do you need?", "How can I help?"].prefix(limit))
+        }
         if low.contains("like other people") || low.contains("everyone else is doing") || low.contains("other people are doing well") { return Array(["Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?"].prefix(limit)) }
         if low.contains("how are you") { return Array(["I am good, thanks", "All good here", "Doing well, thanks"].prefix(limit)) }
         if low.contains("happy birthday") { return Array(["Thank you so much", "Thanks a lot", "Thank you"].prefix(limit)) }
@@ -5830,35 +5815,26 @@ extension PersonalHistoryStore {
         if low.contains("good night") { return Array(["Good night", "Night", "Sleep well"].prefix(limit)) }
         if low.contains("see you tomorrow") || low.contains("see you later") { return Array(["See you then", "See you", "Sounds good"].prefix(limit)) }
         if first == "sorry" || low.contains("i am sorry") { return Array(["No worries", "All good", "No problem"].prefix(limit)) }
-        if low.contains("what time") { return Array(["Any time works", "What time suits you?", "Let me check"].prefix(limit)) }
+        if low.contains("what time") { return Array(["What time suits you?", "Let me check", "Can we decide later?"].prefix(limit)) }
         let isQ = m.contains("?")
-        let time = Self.timeIn(low)
-        func has(_ xs: [String]) -> Bool { xs.contains { low.contains($0) } }
+        func has(_ xs: [String]) -> Bool {
+            xs.contains { low.range(of: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: $0) + "(?![\\p{L}\\p{N}])", options: .regularExpression) != nil }
+        }
         var out: [String] = []
 
-        // The object of a request: "Can you send me the APK tonight?" -> "send you the APK tonight"
-        func requestVP() -> String? {
+        func isRequest() -> Bool {
             let leads = ["can you please ", "could you please ", "would you please ", "can you ", "could you ", "would you ", "will you ",
                          "please ", "can u ", "pls "]
-            for l in leads {
-                if let r = low.range(of: l) {
-                    var vp = String(m[m.index(m.startIndex, offsetBy: low.distance(from: low.startIndex, to: r.upperBound))...])
-                    vp = vp.trimmingCharacters(in: CharacterSet(charactersIn: "?!. ")).replacingOccurrences(of: " please", with: "")
-                    let n = vp.split(separator: " ").count
-                    guard n >= 1, n <= 7 else { return nil }
-                    return Self.flipPronouns(vp)
-                }
-            }
-            return nil
+            return leads.contains { low.contains($0) }
         }
 
-        if has(["thank", "thx", "appreciate it"]) && !isQ {
+        if has(["thank", "thanks", "thx", "appreciate it"]) && !isQ {
             out = ["You're welcome!", "Anytime!", "No problem"]
         } else if has(["birthday"]) && !isQ {
             out = ["Thank you so much!", "Thanks a lot!", "Thank you!"]
-        } else if has(["congrat", "great news", "i got the", "we won", "passed", "got promoted"]) && !isQ {
+        } else if has(["congratulations", "congrats", "great news", "i got the", "we won", "passed", "got promoted"]) && !isQ {
             out = ["Congrats! That's great", "Awesome news!", "So happy for you"]
-        } else if has(["sorry", "apolog"]) && !isQ {
+        } else if has(["sorry", "apology", "apologies", "apologize", "apologise"]) && !isQ {
             out = ["No worries!", "It's okay", "Don't worry about it"]
         } else if has(["sick", "not feeling well", "unwell", "in hospital", "fever"]) && !isQ {
             out = ["Oh no, hope you feel better soon", "Take care and rest", "Get well soon!"]
@@ -5876,17 +5852,13 @@ extension PersonalHistoryStore {
             out = [thing + " " + verb + " great, thanks!", "Really good, thanks for asking", thing == "It" ? "Not bad at all" : "Pretty good, a bit tiring"]
         } else if has(["are you free", "r u free", "are you available", "you free", "free for a call", "free to talk", "can we talk", "can we call",
                        "can we meet", "call at", "meet at", "join a call", "hop on a call", "quick call"]) {
-            let at = time.map { $0.first?.isNumber == true ? " at " + $0 : " " + $0 } ?? ""
-            out = [time != nil ? "Yes, \(time!.first?.isNumber == true ? time! : time!) works for me" : "Yes, I'm free",
-                   "Can we do a bit later?", "Sorry, I can't" + at]
+            out = ["Yes, I'm free", "No, I'm not", "Not sure yet"]
         } else if has(["please confirm", "confirm that", "can you confirm", "let me know", "keep me posted", "update me"]) {
             out = ["Will do", "I'll update you", "Ok"]
-        } else if let vp = requestVP() {
-            let t = time
-            out = ["Sure, I'll " + vp, "Yes, will do", t != nil ? "Not \(t!.first?.isNumber == true ? "at " + t! : t!), maybe " + (t! == "tomorrow" ? "later?" : "tomorrow?") : "Give me a bit, I'll check"]
+        } else if isRequest() {
+            out = ["Yes", "No, sorry", "Can you tell me more?"]
         } else if isQ && ["when", "what time"].contains(where: { low.hasPrefix($0) || first == $0 }) {
-            let t = Self.topicPhrase(m)
-            out = [t.map { "The " + $0 + " should be later today" } ?? "Probably later today", "Let me check and tell you", "Tomorrow, I think"]
+            out = ["What time suits you?", "Let me check", "Can we decide later?"]
         } else if isQ && first == "where" {
             out = ["Where do you mean?", "I'm not sure yet", "Can I tell you later?"]
         } else if isQ && (first == "did" || first == "have" || first == "has") {
@@ -5919,13 +5891,13 @@ extension PersonalHistoryStore {
             let t = Self.topicPhrase(m)
             out = ["Great, thanks", t.map { "I'll check the " + $0 } ?? "I'll check it", "Ok"]
         } else {
-            out = ["Sounds good", "Got it, thanks", "Okay, noted"]
+            out = ["I see", "What do you mean?", "Tell me more"]
         }
         // Prefer short replies he himself has typed that still fit this message.
         let owned = ownReplyCandidates(to: low, limit: 2)
         if !owned.isEmpty {
             var seen = Set<String>()
-            out = (owned + out).filter { seen.insert($0.lowercased()).inserted }
+            out = (out + owned).filter { seen.insert($0.lowercased()).inserted }
         }
         return styleReplies(out).prefix(limit).map { $0 }
     }
@@ -6056,7 +6028,7 @@ extension PersonalHistoryStore {
         t = t.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’ "))
         let low = t.lowercased()
         let n = t.split(separator: " ").count
-        guard n >= 2, n <= 16, t.count <= 110 else { return nil }
+        guard n >= 1, n <= 10, t.count <= 80 else { return nil }
         let banned = ["as an ai", "assistant", "language model", "i can help", "how can i help", "i'm here to", "user:", "reply:", "context"]
         if banned.contains(where: { low.contains($0) }) { return nil }
         let m = message.lowercased()
@@ -6258,7 +6230,7 @@ final class RemoteLLM: @unchecked Sendable {
         let isLocal = host == "localhost" || host == "127.0.0.1" || host == "::1"
         let isHTTPS = endpoint.scheme?.lowercased() == "https"
         let isLocalHTTP = isLocal && endpoint.scheme?.lowercased() == "http"
-        guard optedIn, consented, isHTTPS || isLocalHTTP, isLocal || cloudAPIKey() != nil else { return false }
+        guard optedIn, consented, !host.isEmpty, isHTTPS || isLocalHTTP, isLocal || cloudAPIKey() != nil else { return false }
         lock.lock(); defer { lock.unlock() }
         return Date() > failUntil
     }
@@ -6271,12 +6243,12 @@ final class RemoteLLM: @unchecked Sendable {
 
 
 
-var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Yes, still on for tomorrow. See you then!\u{000A}Sorry, tomorrow won't work for me. Can we do Friday instead?\u{000A}What time were you thinking?"
+var sys = "You write reply suggestions for a messaging keyboard. Given a conversation, answer the last Them: line with exactly 3 distinct short replies, with the most obvious answer first. Never invent amounts, facts, or commitments. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Is tomorrow still good?\u{000A}Can we choose another time?\u{000A}What time were you thinking?"
         
         if !styleSamples.isEmpty { sys += " Examples of how the user writes: " + styleSamples.prefix(4).joined(separator: " | ") }
         var user = "App: unknown\u{000A}Conversation (most recent last):\u{000A}"
 
-        if let m = incoming, !m.isEmpty { user += "Them: " + String(m.suffix(300)) + "\n" }
+        if let m = incoming, !m.isEmpty { user += PersonalHistoryStore.labeledReplyContext(String(m.suffix(1800))) + "\n" }
         let s = String(sentence.suffix(300))
         if s.trimmingCharacters(in: .whitespaces).isEmpty {
             user += "My draft so far: \"\"\u{000A}Write my 3 reply suggestions now."
@@ -6300,11 +6272,10 @@ var sys = "You write reply suggestions for a messaging keyboard. Given a convers
             if !typed.isEmpty, t.lowercased().hasPrefix(typed) { t = String(t.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) }
             let words = t.split(separator: " ")
             guard !words.isEmpty, words.count <= 10, t.count <= 80 else { continue }
-            guard t.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || " ',.?!-".unicodeScalars.contains($0) || CharacterSet.decimalDigits.contains($0)) }) else { continue }
+            guard t.unicodeScalars.allSatisfy({ $0.properties.isAlphabetic || CharacterSet.nonBaseCharacters.contains($0) || CharacterSet.whitespaces.contains($0) || " ',.?!-’".unicodeScalars.contains($0) || CharacterSet.decimalDigits.contains($0) }) else { continue }
             if !out.contains(where: { $0.lowercased() == t.lowercased() }) { out.append(t) }
-            if out.count == 3 { break }
         }
-        return out
+        return PersonalHistoryStore.dedupeNearDuplicatePhrases(out, limit: 3)
     }
 
     /// Asks the model; calls back once (on any queue) with 0-3 phrases, or never if superseded.
