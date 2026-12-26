@@ -269,7 +269,8 @@ final class CandidatePanel: NSPanel {
 
         let contentW = rowWidths.max() ?? 200
         let panelWidth = contentW + 16
-        let totalRowsH = rowHeights.reduce(0, +)
+        let bannerH: CGFloat = AccessibilityGrantCoordinator.shared.shouldShowBanner ? 42 : 0
+        let totalRowsH = rowHeights.reduce(0, +) + bannerH
         let panelHeight = totalRowsH + CGFloat(max(rows.count - 1, 0)) * 6 + 12
         return (panelWidth, panelHeight)
     }

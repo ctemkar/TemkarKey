@@ -351,10 +351,13 @@ final class AccessibilityGrantCoordinator {
     }
 
     var isTrusted: Bool { AXIsProcessTrusted() }
+    // Only the installed input-method bundle may prompt/show the banner;
+    // test/mock processes (no bundle id) must never trigger TCC or UI.
+    var isRealAppBundle: Bool { Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" }
 
     var shouldShowBanner: Bool {
         lock.lock(); defer { lock.unlock() }
-        return AccessibilityGrant.shouldShowBanner(trusted: isTrusted, state: state)
+        return isRealAppBundle && AccessibilityGrant.shouldShowBanner(trusted: isTrusted, state: state)
     }
 
     func dismissBannerForSession() {
@@ -366,6 +369,7 @@ final class AccessibilityGrantCoordinator {
     /// Returns true when a prompt was actually issued.
     @discardableResult
     func requestTrustIfNeeded(trigger: AccessibilityGrant.Trigger) -> Bool {
+        guard isRealAppBundle else { return false }
         let trustedBefore = isTrusted
         let today = AccessibilityGrant.dayKey(for: Date())
         lock.lock()
