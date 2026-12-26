@@ -602,8 +602,6 @@ struct PhraseRowTests {
     try? FileManager.default.removeItem(at: accTmp)
     
     }
-}
-
 // v1.64 Accessibility grant: banner state, throttle, log fields (synthetic)
 do {
     typealias G = AccessibilityGrant
@@ -628,4 +626,5 @@ do {
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
     let d = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 12))!
     check("grant day key", G.dayKey(for: d, calendar: cal) == "2026-12-26", G.dayKey(for: d, calendar: cal))
+}
 }
