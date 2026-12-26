@@ -92,3 +92,17 @@ else
   echo "Exact restart steps: 1) menu bar input menu -> select another input source, 2) select TemkarKey/AIKeyboard again, 3) click in a text field and type one letter, 4) check: pgrep -fl AIKeyboard and tail -5 ~/Library/Application\\ Support/AIKeyboard/panel-diagnostic.log" >&2
   exit 1
 fi
+
+# v1.64: a background input-method process cannot reliably surface the
+# Accessibility prompt, so open the pane for the user and print exact steps.
+echo ""
+echo "ACTION REQUIRED - grant Accessibility so TemkarKey can read chat context for replies:"
+echo "  1. System Settings > Privacy & Security > Accessibility is opening now."
+echo "  2. Find TemkarKey / AIKeyboard in the list and turn its toggle ON."
+echo "     If it is not listed, click + and add: $DEST_APP"
+echo "  3. If asked, enter your Mac password to allow the change."
+echo "  4. Click in a text field, select TemkarKey, and type one letter."
+echo "  5. Verify: tail -5 ~/Library/Application\ Support/TemkarKey/panel-diagnostic.log"
+echo "     Look for accessibilityTrust ... trustedAfter=true (or windowCapture ok)."
+echo "  Typing works without this grant; only reply context is blind until granted."
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true

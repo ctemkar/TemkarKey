@@ -144,11 +144,35 @@ final class CandidatePanel: NSPanel {
         orderOut(nil)
     }
 
+    private func accessibilityBannerRow() -> NSView {
+        let button = NSButton(title: AccessibilityGrant.bannerTitle, target: self, action: #selector(accessibilityBannerClicked))
+        button.bezelStyle = .rounded
+        button.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let dismiss = NSButton(title: "✕", target: self, action: #selector(accessibilityBannerDismissed))
+        dismiss.bezelStyle = .inline
+        dismiss.toolTip = "Dismiss for this session"
+        let row = NSStackView(views: [button, dismiss])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.alignment = .centerY
+        return row
+    }
+
+    @objc private func accessibilityBannerClicked() {
+        AccessibilityGrantCoordinator.shared.userInitiatedGrant(trigger: .bannerClick)
+    }
+
+    @objc private func accessibilityBannerDismissed() {
+        AccessibilityGrantCoordinator.shared.dismissBannerForSession()
+        _ = rebuildSeparatedRows()
+    }
+
     private func rebuildSeparatedRows() -> (CGFloat, CGFloat) {
         for view in outerStack.arrangedSubviews {
             outerStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        if AccessibilityGrantCoordinator.shared.shouldShowBanner { outerStack.addArrangedSubview(accessibilityBannerRow()) }
         pillViews = []
 
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
