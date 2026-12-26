@@ -54,6 +54,7 @@ func leadsOK(_ phrases: [String], _ words: [String], extra: Set<String> = []) ->
 // Shared cross-platform vectors (Tests/shared_vectors.json). Swift asserts every kind;
 // the file must exist and at least one case must assert, or this harness fails.
 func runSharedVectors()
+ {
 // v1.64 Accessibility grant: banner state, throttle, log fields (synthetic)
 do {
     typealias G = AccessibilityGrant
@@ -79,7 +80,6 @@ do {
     let d = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 12))!
     check("grant day key", G.dayKey(for: d, calendar: cal) == "2026-12-26", G.dayKey(for: d, calendar: cal))
 }
- {
     let envPath = ProcessInfo.processInfo.environment["SHARED_VECTORS"]
     let candidates = [envPath, "Tests/shared_vectors.json", "shared_vectors.json"].compactMap { x in x }
     var data: Data? = nil
