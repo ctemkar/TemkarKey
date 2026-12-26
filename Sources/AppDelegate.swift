@@ -60,7 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.target = delegate
         menu.addItem(settings)
         statusItem?.menu = menu
-        requestAccessibilityTrust()
+        // v1.64: no trust prompt here. This runs before NSApplication.run()
+        // in an LSBackgroundOnly process with no user gesture, so macOS
+        // suppressed it (v1.63 device failure). Trust is requested from
+        // activateServer/first keystroke and from the panel banner click.
         refreshStatus()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in
@@ -89,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     @objc private func openAccessibilitySettings() {
-        Self.requestAccessibilityTrust()
+        AccessibilityGrantCoordinator.shared.userInitiatedGrant(trigger: .menu)
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
         NSWorkspace.shared.open(url)
     }

@@ -1,5 +1,12 @@
 # TemkarKey changelog
 
+## v1.64 (202612262000) - 2026-12-26
+- Fix Accessibility grant on macOS (v1.63 device failure: no prompt, no menu, app absent from the Accessibility list). Root cause: the trust prompt and status item were created in main() before NSApplication.run() in the LSBackgroundOnly input-method process with no user gesture, so macOS suppressed both.
+- Trust is now re-requested from activateServer/first keystroke, throttled to once per launch and once per day, with attempt/result logged to panel-diagnostic.log (no typed text).
+- If untrusted, the candidate panel shows a dismissible-per-session "Enable Accessibility for replies" banner button; clicking it prompts from the user gesture and opens Privacy & Security > Accessibility. Typing is never blocked; replies stay blind-safe until trusted.
+- iOS: snapshot incoming as immutable Sendable incomingSnapshot before RemoteLLM async boundary, fixing Swift 6 data-race warning at KeyboardViewController.swift:1563; no behavior change. CI does not full-Xcode-build iOS.
+- install.sh now opens the Accessibility pane at the end and prints exact grant steps.
+
 ## v1.63 (202612261100) - 2026-12-26
 
 - Prompt for macOS Accessibility access from the input-method process on launch and from the menu, with a persistent non-blocking warning and grant instructions.

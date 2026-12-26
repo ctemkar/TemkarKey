@@ -269,3 +269,133 @@ final class WindowContextReader: @unchecked Sendable {
         }
     }
 }
+
+// MARK: - Accessibility grant (v1.64)
+// Root cause of the v1.63 device failure: the trust prompt and the status
+// item were created in AppDelegate.main() before NSApplication.run(), in an
+// LSBackgroundOnly input-method process that is never the active app and
+// received no user gesture, so macOS suppressed the prompt (the app never
+// even appeared in the Accessibility list) and the status item did not
+// surface. The IMK menu() override was wired, but nothing reachable
+// triggered it. The grant path below therefore (a) re-requests trust from
+// activateServer / the first keystroke, throttled to once per launch and
+// once per day, and (b) relies primarily on a user click in the candidate
+// panel banner, which surfaces the prompt reliably.
+
+enum AccessibilityGrant {
+    static let settingsURLString = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    static let bannerTitle = "Enable Accessibility for replies"
+    static let lastRequestDayKey = "accessibilityTrustLastRequestDay"
+
+    enum Trigger: String {
+        case activateServer
+        case firstKeystroke
+        case bannerClick
+        case menu
+        var isUserInitiated: Bool { self == .bannerClick || self == .menu }
+    }
+
+    struct State: Equatable {
+        var requestedThisLaunch = false
+        var lastRequestDay: String? = nil
+        var bannerDismissedThisSession = false
+    }
+
+    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// Automatic triggers: at most once per launch and once per day.
+    /// User-initiated triggers (banner/menu click) always prompt.
+    static func shouldRequestTrust(trusted: Bool, trigger: Trigger, state: State, today: String) -> Bool {
+        if trusted { return false }
+        if trigger.isUserInitiated { return true }
+        return !state.requestedThisLaunch && state.lastRequestDay != today
+    }
+
+    static func shouldShowBanner(trusted: Bool, state: State) -> Bool {
+        !trusted && !state.bannerDismissedThisSession
+    }
+
+    /// Diagnostic fields only -- never typed text or window content.
+    static func diagnosticFields(trigger: Trigger, trustedBefore: Bool, trustedAfter: Bool, prompted: Bool, bannerVisible: Bool) -> String {
+        "accessibilityTrust trigger=\(trigger.rawValue) trustedBefore=\(trustedBefore) trustedAfter=\(trustedAfter) prompt=\(prompted) banner=\(bannerVisible)"
+    }
+
+    static func appendDiagnostic(_ fields: String) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/TemkarKey", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("panel-diagnostic.log")
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(fields)\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+final class AccessibilityGrantCoordinator {
+    static let shared = AccessibilityGrantCoordinator()
+    private let lock = NSLock()
+    private var state: AccessibilityGrant.State
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        state = AccessibilityGrant.State(lastRequestDay: defaults.string(forKey: AccessibilityGrant.lastRequestDayKey))
+    }
+
+    var isTrusted: Bool { AXIsProcessTrusted() }
+    // Only the installed input-method bundle may prompt/show the banner;
+    // test/mock processes (no bundle id) must never trigger TCC or UI.
+    var isRealAppBundle: Bool { Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" }
+
+    var shouldShowBanner: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isRealAppBundle && AccessibilityGrant.shouldShowBanner(trusted: isTrusted, state: state)
+    }
+
+    func dismissBannerForSession() {
+        lock.lock(); defer { lock.unlock() }
+        state.bannerDismissedThisSession = true
+    }
+
+    /// Throttled automatic request (activateServer / first keystroke).
+    /// Returns true when a prompt was actually issued.
+    @discardableResult
+    func requestTrustIfNeeded(trigger: AccessibilityGrant.Trigger) -> Bool {
+        guard isRealAppBundle else { return false }
+        let trustedBefore = isTrusted
+        let today = AccessibilityGrant.dayKey(for: Date())
+        lock.lock()
+        let allowed = AccessibilityGrant.shouldRequestTrust(trusted: trustedBefore, trigger: trigger, state: state, today: today)
+        if allowed {
+            state.requestedThisLaunch = true
+            state.lastRequestDay = today
+        }
+        let banner = AccessibilityGrant.shouldShowBanner(trusted: trustedBefore, state: state)
+        lock.unlock()
+        guard allowed else { return false }
+        defaults.set(today, forKey: AccessibilityGrant.lastRequestDayKey)
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        let trustedAfter = AXIsProcessTrustedWithOptions(options)
+        AccessibilityGrant.appendDiagnostic(AccessibilityGrant.diagnosticFields(
+            trigger: trigger, trustedBefore: trustedBefore, trustedAfter: trustedAfter,
+            prompted: true, bannerVisible: banner))
+        return true
+    }
+
+    /// User clicked the banner (or menu item): prompt from the click, then
+    /// open the Accessibility pane so the user can flip the toggle.
+    func userInitiatedGrant(trigger: AccessibilityGrant.Trigger) {
+        requestTrustIfNeeded(trigger: trigger)
+        if let url = URL(string: AccessibilityGrant.settingsURLString) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

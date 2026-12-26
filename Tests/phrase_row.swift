@@ -53,7 +53,33 @@ func leadsOK(_ phrases: [String], _ words: [String], extra: Set<String> = []) ->
 
 // Shared cross-platform vectors (Tests/shared_vectors.json). Swift asserts every kind;
 // the file must exist and at least one case must assert, or this harness fails.
-func runSharedVectors() {
+func runSharedVectors()
+ {
+// v1.64 Accessibility grant: banner state, throttle, log fields (synthetic)
+do {
+    typealias G = AccessibilityGrant
+    let fresh = G.State()
+    check("grant banner shows when untrusted", G.shouldShowBanner(trusted: false, state: fresh), "")
+    check("grant banner hidden when trusted", !G.shouldShowBanner(trusted: true, state: fresh), "")
+    var dismissed = fresh; dismissed.bannerDismissedThisSession = true
+    check("grant banner dismissible per session", !G.shouldShowBanner(trusted: false, state: dismissed), "")
+    check("grant auto prompt first launch", G.shouldRequestTrust(trusted: false, trigger: .activateServer, state: fresh, today: "2026-12-26"), "")
+    var launched = fresh; launched.requestedThisLaunch = true
+    check("grant auto prompt once per launch", !G.shouldRequestTrust(trusted: false, trigger: .firstKeystroke, state: launched, today: "2026-12-26"), "")
+    var yesterday = fresh; yesterday.lastRequestDay = "2026-12-25"
+    check("grant auto prompt again next day", G.shouldRequestTrust(trusted: false, trigger: .activateServer, state: yesterday, today: "2026-12-26"), "")
+    var today = fresh; today.lastRequestDay = "2026-12-26"
+    check("grant auto prompt once per day", !G.shouldRequestTrust(trusted: false, trigger: .activateServer, state: today, today: "2026-12-26"), "")
+    check("grant banner click always prompts", G.shouldRequestTrust(trusted: false, trigger: .bannerClick, state: launched, today: "2026-12-26"), "")
+    check("grant no prompt when trusted", !G.shouldRequestTrust(trusted: true, trigger: .bannerClick, state: fresh, today: "2026-12-26"), "")
+    check("grant banner title", G.bannerTitle == "Enable Accessibility for replies", "")
+    check("grant settings url", G.settingsURLString == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", "")
+    let line = G.diagnosticFields(trigger: .bannerClick, trustedBefore: false, trustedAfter: false, prompted: true, bannerVisible: true)
+    check("grant log fields", line == "accessibilityTrust trigger=bannerClick trustedBefore=false trustedAfter=false prompt=true banner=true", line)
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
+    let d = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 12))!
+    check("grant day key", G.dayKey(for: d, calendar: cal) == "2026-12-26", G.dayKey(for: d, calendar: cal))
+}
     let envPath = ProcessInfo.processInfo.environment["SHARED_VECTORS"]
     let candidates = [envPath, "Tests/shared_vectors.json", "shared_vectors.json"].compactMap { x in x }
     var data: Data? = nil
@@ -602,4 +628,5 @@ struct PhraseRowTests {
     try? FileManager.default.removeItem(at: accTmp)
     
     }
+
 }

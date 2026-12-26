@@ -1547,7 +1547,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 incoming = (try? String(contentsOf: ctxURL, encoding: .utf8))
             }
             let hadIncoming = PersonalHistoryStore.latestIncomingMessage(context: incoming ?? "") != nil
-            let contextSnapshot = activePinContext
+            let incomingSnapshot = incoming
+        let contextSnapshot = activePinContext
             let afterSnapshot = textDocumentProxy.documentContextAfterInput ?? ""
             let basePhrases = phrases
             let baseWords = words
@@ -1560,7 +1561,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                           self.activePinContext == contextSnapshot,
                           (self.textDocumentProxy.documentContextAfterInput ?? "") == afterSnapshot,
                           !hadIncoming || Self.hasFreshPastedContext(),
-                          (try? String(contentsOf: ctxURL, encoding: .utf8)) == incoming else { return }
+                          (try? String(contentsOf: ctxURL, encoding: .utf8)) == incomingSnapshot else { return }
                     let ctx = sent
                     // v1.25: an empty field with no copied message gets no generated phrases either.
                     if ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hadIncoming { return }
