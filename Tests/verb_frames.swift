@@ -34,5 +34,50 @@ let fresh = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirec
 let fallback = fresh.sentenceMatches(startingWith: "I will send it ", conversationContext: "", limit: 5)
 check("common-fallback", fallback.first == "tomorrow", "\(fallback)")
 check("contextual-to", PersonalHistoryStore.contextualNextWords(for: "I am waiting for people").first == "to")
+for (hour, expected) in [(0, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (16, "Good afternoon"), (17, "Good evening"), (23, "Good evening")] {
+    let starters = PersonalHistoryStore.greetingStarters(hour: hour, hasContext: false, secure: false)
+    check("greeting-\(hour)", starters == [expected, "Hello", "Hi", "How are you?", "Hey"], "\(starters)")
+}
+check("greeting-context-preserved", PersonalHistoryStore.greetingStarters(hour: 9, hasContext: true, secure: false).isEmpty)
+check("greeting-secure-suppressed", PersonalHistoryStore.greetingStarters(hour: 9, hasContext: false, secure: true).isEmpty)
+check("unlabelled-window-snippet", PersonalHistoryStore.latestIncomingMessage(context: "[App: Sample | Window: Chat | Can you send it?]") == "Can you send it?")
+check("metadata-is-not-incoming", PersonalHistoryStore.latestIncomingMessage(context: "[App: Sample | Window: Chat | Time: Monday]") == nil)
+check("field-hint-is-not-incoming", PersonalHistoryStore.latestIncomingMessage(context: "[field: notes writing body]") == nil)
+let emptyCapture = WindowContextReader.captureResult(trusted: true, hasWindow: true, textCount: 0)
+let textCapture = WindowContextReader.captureResult(trusted: true, hasWindow: true, textCount: 1)
+check("app-name-alone-not-captured", !emptyCapture.captured && emptyCapture.reason.contains("no visible AX text"))
+check("text-captured-without-label", textCapture.captured)
+check("untrusted-not-captured", !WindowContextReader.captureResult(trusted: false, hasWindow: false, textCount: 0).captured)
+for _ in 0..<10 { fresh.recordWord("done", previousWord: "") }
+fresh.flush()
+setenv("HPDB", "1", 1)
+let engine = PredictorEngine(store: fresh)
+func predict(_ sentence: String, _ previous: String, _ prefix: String) -> [String] {
+    nonisolated(unsafe) var result: [String]? = nil
+    engine.predictSentences(sentence: sentence, previousContext: previous, prefix: prefix, previousWord: nil) { result = $0 }
+    let deadline = Date().addingTimeInterval(6)
+    while result == nil && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    return result ?? []
+}
+let dRow = predict("d", "", "d")
+check("frequent-done-top-three", dRow.prefix(3).contains { $0.lowercased() == "done" }, "\(dRow)")
+let doneRow = predict("done", "", "done")
+let doneIndex = doneRow.firstIndex { $0.lowercased() == "done" }
+let donnaIndex = doneRow.firstIndex { $0.lowercased() == "donna" }
+check("frequent-done-before-donna", doneIndex != nil && (donnaIndex == nil || doneIndex! < donnaIndex!), "\(doneRow)")
+let pinnedRow = predict("D", "install it, type D, tell me done", "D")
+let fields = PersonalHistoryStore.panelDiagnosticFields(finalRow: pinnedRow, context: "install it, type D, tell me done", prefix: "D", atStart: true)
+check("context-done-pinned", pinnedRow.first == "Done" && fields.pinned, "\(pinnedRow)")
+setenv("AIKEYBOARD_TEST_INCOMING", "install it, type D, tell me done", 1)
+let windowPinnedRow = predict("D", "", "D")
+let windowFields = PersonalHistoryStore.panelDiagnosticFields(finalRow: windowPinnedRow, context: "Visible: install it, type D, tell me done", prefix: "D", atStart: true)
+check("window-context-done-pinned", windowPinnedRow.first == "Done" && windowFields.pinned, "\(windowPinnedRow)")
+setenv("AIKEYBOARD_TEST_INCOMING", "How are you?", 1)
+let replyRow = predict("", "", "")
+check("incoming-reply-not-greeting", replyRow.contains("I am good, thanks") && !replyRow.contains("Good morning"), "\(replyRow)")
+unsetenv("AIKEYBOARD_TEST_INCOMING")
+unsetenv("HPDB")
 if failures > 0 { print("FAILURES \(failures)"); exit(1) }
 print("VERB_FRAMES_OK")

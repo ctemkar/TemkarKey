@@ -1,5 +1,11 @@
 # TemkarKey changelog
 
+## v1.62 (202612261000) - 2026-12-26
+- macOS: report the actual accessibility capture status and reason in the panel diagnostic; retry Electron accessibility tree construction, use a main or unambiguous single window when focus is unavailable, and traverse a wider bounded tree. Unlabelled text snippets can be interpreted as incoming context without treating app/window metadata as a message. Secure fields are excluded.
+- Swift, Kotlin and C#: repeatedly typed exact words remain personal candidates rather than being displaced by dictionary extensions; synthetic tests cover "done" for "d" and "done", and context-pinned "Done".
+- Empty fields without conversation context offer local-time Good morning (before 12), Good afternoon (12-17), or Good evening (17 onward), followed by Hello, Hi, How are you?, and Hey. Existing contextual replies remain in their normal path; secure fields suppress these starters. Windows currently has only the core library, so a future input host must supply secure-field status.
+- Real Electron capture, keyboard insertion, and Android instrumentation tests remain device-unverified.
+
 ## v1.61 (202612260900) - 2026-12-26
 - Fix single-word sentence completion dropped unless it ended in punctuation: I will send it + space now offers tomorrow from personal history or the common fallback (Swift + Kotlin). This was the macOS CI failure on merged main after v1.60 (verb_frames common-or-personal-tomorrow / common-fallback returned empty); the PR-head macOS job had been cancelled, so it never ran there.
 

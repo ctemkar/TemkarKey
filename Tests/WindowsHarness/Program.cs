@@ -7,6 +7,21 @@ Directory.CreateDirectory(Path.GetDirectoryName(db)!);
 var store = new PersonalHistoryStore(db);
 Check("v1.59 comparison reply", store.SentenceMatches("", "I want to be like other people, everyone else is doing well").Contains("I understand. What do you want like them?"), "");
 var engine = new PredictorEngine(store);
+foreach (var (hour, greeting) in new[] { (0, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (16, "Good afternoon"), (17, "Good evening"), (23, "Good evening") })
+    Check($"greeting hour {hour}", PredictorEngine.GreetingStarters(hour, false, false).SequenceEqual(new[] { greeting, "Hello", "Hi", "How are you?", "Hey" }), "");
+Check("greeting suppressed for context", PredictorEngine.GreetingStarters(9, true, false).Count == 0, "");
+Check("greeting suppressed for secure field", engine.Predict("", "", "", null, secure: true).Count == 0, "");
+var contextualReply = engine.Predict("", "I do not have any money", "", null);
+Check("context reply not replaced by greeting", contextualReply.Contains("I understand") || contextualReply.Contains("Please wait a little"), string.Join(",", contextualReply));
+for (int i = 0; i < 10; i++) store.RecordWord("done", "");
+Thread.Sleep(800);
+var donePrefixRow = engine.Predict("d", "", "d", null);
+Check("frequent done in d top three", donePrefixRow.Take(3).Any(w => w.Equals("done", StringComparison.OrdinalIgnoreCase)), string.Join(",", donePrefixRow));
+var doneExactRow = engine.Predict("done", "", "done", null);
+Check("frequent done beats donna", doneExactRow.FindIndex(w => w.Equals("done", StringComparison.OrdinalIgnoreCase)) is var di && di >= 0 &&
+    (doneExactRow.FindIndex(w => w.Equals("donna", StringComparison.OrdinalIgnoreCase)) is var ni && (ni < 0 || di < ni)), string.Join(",", doneExactRow));
+var pinnedDoneRow = engine.Predict("D", "install it, type D, tell me done", "D", null);
+Check("context done pinned first in final row", pinnedDoneRow.FirstOrDefault() == "Done", string.Join(",", pinnedDoneRow));
 Console.WriteLine($"dict words: {TypoCorrector.Shared.WordCount}");
 var typos = new Dictionary<string, string> {
   ["acheive"]="achieve",["calender"]="calendar",["wierd"]="weird",["neccessary"]="necessary",["goverment"]="government",

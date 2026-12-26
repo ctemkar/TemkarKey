@@ -1,5 +1,15 @@
 package com.aikeyboard.android
 
+internal fun greetingStarters(hour: Int, hasContext: Boolean, secure: Boolean): List<String> {
+    if (hasContext || secure) return emptyList()
+    val greeting = when {
+        hour < 12 -> "Good morning"
+        hour < 17 -> "Good afternoon"
+        else -> "Good evening"
+    }
+    return listOf(greeting, "Hello", "Hi", "How are you?", "Hey")
+}
+
 /** 1.7: replies that answer the other person's latest message. */
 object ReplyComposer {
     private val replyChrome = setOf("message", "imessage", "send", "search", "type a message", "write a message",

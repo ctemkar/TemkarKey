@@ -36,6 +36,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var currentPhrases: [String] = []
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
+    private var activePinContext: String = ""
     private var lastCommittedWord: String?
     private var lastSwipedWord: String?
     /// Last autocorrect applied on space/punctuation, so an immediate backspace can undo it.
@@ -1005,6 +1006,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func schedulePredictions() {
         debounceTask?.cancel()
+        activePinContext = ""
+        if textDocumentProxy.isSecureTextEntry == true {
+            llmTask?.cancel()
+            updateCandidateBar(words: [], phrases: [])
+            return
+        }
         let rawBefore = ctxBefore()
         if isSearchField, textDocumentProxy.isSecureTextEntry != true, rawBefore.count <= 40, !rawBefore.contains("\n") {
             let hits = AppSuggester.shared.suggest(query: rawBefore, limit: 6)
@@ -1330,7 +1337,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             await MainActor.run {
                 // v1.2: drop a stale result (the text changed while this one was computed).
                 guard let me = self, me.viewIfLoaded?.window != nil, me.lastSentenceContext == sentence, me.lastWordPrefix == prefix else { return }   // 1.4: keyboard already gone -> touching the text proxy crashes
-                me.updateCandidateBar(words: uniqueWords, phrases: shownPhrases)
+                me.activePinContext = contextText
+                let starters = trimmedNow.isEmpty ? PersonalHistoryStore.greetingStarters(
+                    hour: Calendar.current.component(.hour, from: Date()),
+                    hasContext: hasConversation || !afterInput.isEmpty,
+                    secure: me.textDocumentProxy.isSecureTextEntry == true) : []
+                me.updateCandidateBar(words: starters.isEmpty ? uniqueWords : starters, phrases: starters.isEmpty ? shownPhrases : [])
             }
 
             #if canImport(FoundationModels)
@@ -1491,10 +1503,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             if before.hasSuffix(" ") || before.isEmpty { return "" }
             return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
         }()
-        var words = typedPrefix.isEmpty ? wordsIn : sharedStore.withLiteralAndPossessives(wordsIn, prefix: typedPrefix)
-        if !typedPrefix.isEmpty { words = sharedStore.moreCompletions(words, prefix: typedPrefix) }
-        if !typedPrefix.isEmpty { words = sharedStore.preferCommonPrefixOrder(words, prefix: typedPrefix) }
-        var phrases = phrasesIn
+        var words = textDocumentProxy.isSecureTextEntry == true ? [] : (typedPrefix.isEmpty ? wordsIn : sharedStore.withLiteralAndPossessives(wordsIn, prefix: typedPrefix))
+        if !typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true { words = sharedStore.moreCompletions(words, prefix: typedPrefix) }
+        if !typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true { words = sharedStore.preferCommonPrefixOrder(words, prefix: typedPrefix) }
+        if !typedPrefix.isEmpty, !searchApps, textDocumentProxy.isSecureTextEntry != true {
+            let before = lastSentenceContext.lowercased().hasSuffix(typedPrefix.lowercased())
+                ? String(lastSentenceContext.dropLast(typedPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                : lastSentenceContext.trimmingCharacters(in: .whitespacesAndNewlines)
+            let atStart = before.isEmpty || before.last.map { ".!?".contains($0) } == true
+            words = PersonalHistoryStore.pinContextPick(words, prefix: typedPrefix, context: activePinContext, atStart: atStart)
+        }
+        var phrases = textDocumentProxy.isSecureTextEntry == true ? [] : phrasesIn
         let textBefore = textDocumentProxy.documentContextBeforeInput ?? ""
         let completionContext = typedPrefix.isEmpty || !textBefore.lowercased().hasSuffix(typedPrefix.lowercased())
             ? textBefore : String(textBefore.dropLast(typedPrefix.count))

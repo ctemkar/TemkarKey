@@ -39,6 +39,8 @@ class SharedVectorsTest {
         val required = listOf(
             "personal-history leak gate",
             "five-vs-fine ranking",
+            "frequently typed exact word beats dictionary extensions",
+            "frequently typed word completes a short prefix",
             "mid-word phrase filter",
             "reply-length gate: 12-word grammatical reply fails",
         "reply-length gate: 8-word grammatical reply passes in reply mode",

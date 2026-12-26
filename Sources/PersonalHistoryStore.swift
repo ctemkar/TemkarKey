@@ -1723,8 +1723,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     private static func stripMetadata(from text: String) -> String {
         var cleaned = text
-        for pattern in ["App:\\s*[^|\\]\\n]+", "Window:\\s*[^|\\]\\n]+", "Field:\\s*[^|\\]\\n]+", "Timezone:\\s*[^|\\]\\n]+", "Time:\\s*[^|\\]\\n]+"] {
-            cleaned = cleaned.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        for pattern in ["App:\\s*[^|\\]\\n]+", "Window:\\s*[^|\\]\\n]+", "Field:\\s*[^|\\]\\n]+", "Focused:\\s*[^|\\]\\n]+", "Timezone:\\s*[^|\\]\\n]+", "Time:\\s*[^|\\]\\n]+"] {
+            cleaned = cleaned.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
         }
         return cleaned
     }
@@ -2688,10 +2688,10 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 sqlite3_bind_int(stmt, 2, Int32(limit))
             } else {
                 let esc = prefix.lowercased().replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-                let sql = "SELECT v.display, v.count, v.last_used FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND v.display != ? ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT ?;"
+                let sql = "SELECT v.display, v.count, v.last_used FROM user_vocab v WHERE v.lower LIKE ? || '%' ESCAPE '\\' AND (v.lower != ? OR v.count >= 3) ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT ?;"
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
                 sqlite3_bind_text(stmt, 1, esc, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_text(stmt, 2, prefix, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, prefix.lowercased(), -1, SQLITE_TRANSIENT)
                 sqlite3_bind_text(stmt, 3, prev, -1, SQLITE_TRANSIENT)
                 sqlite3_bind_int(stmt, 4, Int32(limit * 12))
             }
@@ -4523,7 +4523,18 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if let f = fix0, lw == f { return true }
             return lw.hasPrefix(lp0) && isPresentableWord(lw)
         }.forEach(add)
-        if let f = fix0, f != lp0, out.count < count { add(f) }; /* v1.50: personal completions take slots 2-3, context pick stays first */ if !prefix.isEmpty { var slot = min(1, out.count); for w in userWordPicks(prefix: prefix, previousWord: previousWord, limit: 3) where slot < 3 { if seen.insert(w.lowercased()).inserted { out.insert(w, at: slot); slot += 1 } } }
+        if let f = fix0, f != lp0, out.count < count { add(f) }
+        if !prefix.isEmpty {
+            var slot = min(1, out.count)
+            for w in userWordPicks(prefix: prefix, previousWord: previousWord, limit: 3) where slot < 3 {
+                if let index = out.firstIndex(where: { $0.caseInsensitiveCompare(w) == .orderedSame }) {
+                    if index >= 3 { let item = out.remove(at: index); out.insert(item, at: slot) }
+                } else if seen.insert(w.lowercased()).inserted {
+                    out.insert(w, at: slot)
+                }
+                slot += 1
+            }
+        }
         if out.count >= count && (prefix.isEmpty || isKnownWord(prefix) || out.contains(where: { $0.lowercased().hasPrefix(prefix.lowercased()) && $0.count > prefix.count })) { return out }
         let prev = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
         if prefix.isEmpty {
@@ -5641,6 +5652,12 @@ final class AppSuggester: @unchecked Sendable {
 
 // MARK: - What he typed recently (1.2): topic words and word pairs from the last 3 days, any app, weighted by recency
 extension PersonalHistoryStore {
+    static func greetingStarters(hour: Int, hasContext: Bool, secure: Bool) -> [String] {
+        guard !hasContext, !secure else { return [] }
+        let greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
+        return [greeting, "Hello", "Hi", "How are you?", "Hey"]
+    }
+
     func recentTopic(prefix: String, previousWord: String?) -> (words: [String], phrases: [String]) {
         let now = Date().timeIntervalSince1970
         let rows: [(String, Double)] = queue.sync {
@@ -5717,10 +5734,13 @@ extension PersonalHistoryStore {
                 cands += line[r.upperBound...].components(separatedBy: " | ")
                 continue
             }
-            let head = line.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
-            if ["App", "Window", "Field", "Focused", "Time", "Timezone", "Visible"].contains(head) { continue }
-            if line.contains(" | ") && (line.hasPrefix("App: ") || line.hasPrefix("Timezone: ") || line.hasPrefix("Time: ")) { continue }
-            cands.append(line)
+            let segments = line.components(separatedBy: " | ")
+            for segment in segments {
+                let part = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+                let head = part.split(separator: ":", maxSplits: 1).first.map { $0.lowercased() } ?? ""
+                if ["app", "window", "field", "focused", "time", "timezone", "visible"].contains(head) || part.lowercased().hasPrefix("[field:") { continue }
+                cands.append(part)
+            }
         }
         let own = Set((ownRecent + [typed]).map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         for raw in cands.reversed() {
