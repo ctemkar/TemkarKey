@@ -32,6 +32,6 @@ cp Sources/Resources/en_words_freq.txt "$TMP/" 2>/dev/null || true
 echo "autocorrect mock OK"
 
 echo "=== iOS Swift syntax (parse only) ==="
-swiftc -parse iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift
+swiftc -parse Sources/AppDelegate.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift
 echo "iOS syntax OK"
 echo "CI MACOS SECTIONS DONE"

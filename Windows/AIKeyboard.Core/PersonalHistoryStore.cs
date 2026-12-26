@@ -518,6 +518,8 @@ public List<string> PrefixMatches(string prefix, string? previousWord, int limit
             {
                 return allSaved.Take(limit).ToList();
             }
+            var incoming = ReplyComposer.LatestIncoming(conversationContext);
+            if (incoming != null) return ReplyComposer.Suggestions(incoming).Take(limit).ToList();
 
             var lowerCtx = conversationContext.ToLowerInvariant();
             // Reply triggers come from the other person's text, never from the user's own "Me:" lines.
@@ -525,14 +527,14 @@ public List<string> PrefixMatches(string prefix, string? previousWord, int limit
             var recentCtx = othersCtx.Length > 240 ? othersCtx[^240..] : othersCtx;
             (string Trigger, string[] Replies)[] reciprocalPairs =
             [
-                    ("have any money", ["I understand", "I will see what I can do", "Please wait a little"]),
-                    ("no money", ["I understand", "I will see what I can do", "Please wait a little"]),
+                    ("have any money", ["I'm sorry to hear that", "What do you need?", "How can I help?"]),
+                    ("no money", ["I'm sorry to hear that", "What do you need?", "How can I help?"]),
                 ("good morning", ["Good morning!", "Good morning! How are you?"]),
                 ("good afternoon", ["Good afternoon!"]),
                 ("good evening", ["Good evening!"]),
                 ("good night", ["Good night!", "Sleep well!"]),
                 ("goodnight", ["Good night!", "Sleep well!"]),
-                ("like other people", ["I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way"]), ("everyone else is doing", ["I understand. What do you want like them?", "Don't compare yourself to them"]),
+                ("like other people", ["Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?"]), ("everyone else is doing", ["Don't compare yourself to them", "What do you wish was different?"]),
                 ("happy birthday", ["Happy birthday!", "Thank you!"]),
                 ("how are you", ["I'm doing well, thanks! How about you?", "Good, thanks! You?"]),
                 ("thank you", ["You're welcome!", "No problem!"]),
@@ -540,8 +542,8 @@ public List<string> PrefixMatches(string prefix, string? previousWord, int limit
                 // Replies to the other person's message (screen/clipboard context).
                 ("are you free", ["Yes, I'm free!", "Sorry, I'm busy then.", "What time?"]),
                 ("want to", ["Sounds good!", "Sure, what time?", "I'd love to!"]),
-                ("where are you", ["On my way!", "Almost there!", "Just leaving now."]),
-                ("what time", ["Around 7?", "Whenever works for you."]),
+                ("where are you", ["Where do you mean?", "I'm not sure yet", "Can I tell you later?"]),
+                ("what time", ["What time suits you?", "Let me check", "Can we decide later?"]),
                 ("are you coming", ["Yes, on my way!", "Running a bit late."]),
                 ("can you", ["Sure, no problem!", "Sorry, I can't right now."]),
                 ("did you", ["Yes, I did!", "Not yet."]),

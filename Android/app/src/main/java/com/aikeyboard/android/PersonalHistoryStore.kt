@@ -1207,8 +1207,8 @@ class PersonalHistoryStore private constructor(context: Context) :
             // Reply triggers come from the other person's text, never from Jordan's own "Me:" lines.
             val recentCtx = lowerCtx.lines().filterNot { it.trimStart().startsWith("me:") }.joinToString("\n").takeLast(240)
             val reciprocalPairs = listOf(
-                "have any money" to listOf("I understand", "I will see what I can do", "Please wait a little"),
-                "no money" to listOf("I understand", "I will see what I can do", "Please wait a little"),
+                "have any money" to listOf("I'm sorry to hear that", "What do you need?", "How can I help?"),
+                "no money" to listOf("I'm sorry to hear that", "What do you need?", "How can I help?"),
                 "good morning" to listOf("Good morning!", "Good morning! How are you?"),
                 "good afternoon" to listOf("Good afternoon!"),
                 "good evening" to listOf("Good evening!"),
@@ -1221,8 +1221,8 @@ class PersonalHistoryStore private constructor(context: Context) :
                 // Replies to the other person's message (screen/clipboard context).
                 "are you free" to listOf("Yes, I'm free!", "Sorry, I'm busy then.", "What time?"),
                 "want to" to listOf("Sounds good!", "Sure, what time?", "I'd love to!"),
-                "where are you" to listOf("On my way!", "Almost there!", "Just leaving now."),
-                "what time" to listOf("Around 7?", "Whenever works for you."),
+                "where are you" to listOf("Where do you mean?", "I'm not sure yet", "Can I tell you later?"),
+                "what time" to listOf("What time suits you?", "Let me check", "Can we decide later?"),
                 "are you coming" to listOf("Yes, on my way!", "Running a bit late."),
                 "can you" to listOf("Sure, no problem!", "Sorry, I can't right now."),
                 "did you" to listOf("Yes, I did!", "Not yet."),

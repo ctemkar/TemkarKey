@@ -69,6 +69,7 @@ if [[ ! -f "$HOME/Library/Application Support/AIKeyboard/context.txt" ]]; then
 fi
 
 echo "Updated $DEST_APP (fast sync complete)."
+echo "For context-aware replies: launch TemkarKey, accept its Accessibility prompt, then enable TemkarKey/AIKeyboard in System Settings > Privacy & Security > Accessibility. If needed, choose Grant Accessibility Access… from the TemkarKey menu to prompt again; restart or re-select the input method after granting access."
 
 
 # Restart the input method and verify the NEW version is the one running.

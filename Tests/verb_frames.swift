@@ -27,7 +27,7 @@ let someMoney = store.sentenceMatches(startingWith: "I am waiting for people to 
 check("some-money-phrase", someMoney.first == "some money", "\(someMoney)")
 let hardship = store.sentenceMatches(startingWith: "", conversationContext: "I do not have any money", limit: 5)
 print("top5 hardship: \(hardship)")
-check("hardship-reply", hardship.contains("I understand") || hardship.contains("Please wait a little"), "\(hardship)")
+check("hardship-reply", hardship.contains("I'm sorry to hear that") || hardship.contains("What do you need?"), "\(hardship)")
 let common = store.sentenceMatches(startingWith: "I will send it ", conversationContext: "", limit: 5)
 check("common-or-personal-tomorrow", common.first == "tomorrow", "\(common)")
 let fresh = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("vf-fresh-\(UUID().uuidString).sqlite"))

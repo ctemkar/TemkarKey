@@ -23,12 +23,12 @@ object CloudReply {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     fun systemPrompt(): String = """
-        You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
+        You write reply suggestions for a messaging keyboard. Given a conversation, answer the last Them: line with exactly 3 distinct short replies, with the most obvious answer first. Never invent amounts, facts, or commitments. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
         Example conversation:
         Them: Are we still meeting tomorrow?
         Replies:
-        Yes, still on for tomorrow. See you then!
-        Sorry, tomorrow won't work for me. Can we do Friday instead?
+        Is tomorrow still good?
+        Can we choose another time?
         What time were you thinking?
     """.trimIndent()
 
@@ -68,9 +68,8 @@ object CloudReply {
             if (line.isEmpty() || line.length > 80 || line.split(' ').filter { it.isNotEmpty() }.size > 10) continue
             if (!seen.add(line.lowercase())) continue
             out.add(line)
-            if (out.size == 3) break
         }
-        return out
+        return ReplyComposer.dedupeReplies(out).take(3)
     }
 
     fun isConfigured(enabled: Boolean, consented: Boolean, endpoint: String, model: String, apiKey: String): Boolean =

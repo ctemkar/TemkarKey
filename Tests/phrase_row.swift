@@ -405,7 +405,43 @@ struct PhraseRowTests {
         check("phrase-prefix-newline-boundary", PersonalHistoryStore.phraseContextWords("Oh\nYou ") == ["you"], "")
         check("phrase-prefix-no-cross-line-strip", PersonalHistoryStore.completionPhrase("Oh you slept", context: "Oh\nYou ") == "Oh you slept", "")
         let repWhere = store.replySuggestions(to: "Where should we meet?")
+        check("accept-word-space", CandidateAcceptance.plan(selected: "hello", sentence: "hel", wordPrefix: "hel", nextIsSpace: false).insert == "lo ", "")
+        check("accept-phrase-space", CandidateAcceptance.plan(selected: "thank you", sentence: "", wordPrefix: "", nextIsSpace: false).insert == "thank you ", "")
+        check("accept-before-punctuation", CandidateAcceptance.plan(selected: "hello", sentence: "hel", wordPrefix: "hel", nextIsSpace: CandidateAcceptance.nextIsSeparator(",")).insert == "lo", "")
         check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
+        check("reply-translated-last-them", PersonalHistoryStore.latestIncomingMessage(context: "Them: Bạn ở đâu?\nTranslator: Where are you?\nMe: Hi") == "Where are you?", "")
+        check("reply-translator-not-speaker", PersonalHistoryStore.latestIncomingMessage(context: "Translator: Where are you?\nMe: Hi") == nil, "")
+        check("reply-latest-them-wins", PersonalHistoryStore.latestIncomingMessage(context: "Them: Bạn ở đâu?\nTranslator: Where are you?\nThem: Thanks") == "Thanks", "")
+        check("reply-comparison-first", store.replySuggestions(to: "I want to be like other people").first == "Don't compare yourself to them", "")
+        check("reply-where-no-invented-location", !repWhere.contains("At home right now"), "\(repWhere)")
+        check("reply-have-grammar", store.replySuggestions(to: "Have you eaten?").first == "Yes, I have", "")
+        check("reply-condolence", store.replySuggestions(to: "I'm sorry to hear about your loss").first == "I'm sorry to hear that", "")
+        check("reply-morning-distinct", PersonalHistoryStore.dedupeNearDuplicatePhrases(store.replySuggestions(to: "Good morning"), limit: 3).count == 3, "")
+        let replyVectors: [(String, String)] = [
+            ("I don't have enough money", "I'm sorry to hear that"),
+            ("I need money for food", "Do you have food now?"),
+            ("Thank you", "You're welcome!"),
+            ("I want to be like other people", "Don't compare yourself to them"),
+            ("Where are you?", "Where do you mean?"),
+            ("Hello", "Hi! How are you?"),
+            ("Did you eat?", "Yes, I did"),
+            ("Sorry", "No worries"),
+            ("What time?", "What time suits you?")
+        ]
+        for (incoming, expected) in replyVectors {
+            let context = "Them: ข้อความ\nTranslator: \(incoming)\nMe: Ok"
+            let latest = PersonalHistoryStore.latestIncomingMessage(context: context) ?? ""
+            let replies = store.replySuggestions(to: latest)
+            let first = replies.first?.trimmingCharacters(in: CharacterSet(charactersIn: "!"))
+            check("synthetic-reply-\(incoming)", first == expected.trimmingCharacters(in: CharacterSet(charactersIn: "!")) && replies.count == 3 && Set(replies.map { $0.lowercased() }).count == 3 && replies.allSatisfy { reply in
+                reply.split(whereSeparator: \.isWhitespace).count <= 10 && !reply.contains(where: \.isNumber) &&
+                !["i'll send", "i will send", "i'll pay", "i will pay", "tomorrow"].contains(where: { reply.lowercased().contains($0) })
+            }, "\(replies)")
+        }
+        check("reply-empty", store.replySuggestions(to: "").isEmpty && PersonalHistoryStore.latestIncomingMessage(context: "Me: Hi") == nil, "")
+        check("reply-substring-not-thanks", !store.replySuggestions(to: "Happy Thanksgiving").contains { $0.lowercased().contains("welcome") }, "")
+        check("reply-dedupe", PersonalHistoryStore.dedupeNearDuplicatePhrases(["Thanks", "Thanks!", "Thanks a lot", "No problem"], limit: 3).count == 2, "")
+        check("reply-diacritics", RemoteLLM.cleanLines("Cảm ơn\nOk", sentence: "") == ["Cảm ơn", "Ok"], "")
 
         // v1.27: dangling-end LLM guard, brand casing in LLM cleanup, prep+pronoun+verb grammar, and carefull->careful
         check("llm-blocks-dangling-the", !store.llmPhraseIsValid(context: "Are you going to ", phrase: "meet someone at the", prefix: ""), "")

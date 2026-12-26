@@ -1006,6 +1006,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func schedulePredictions() {
         debounceTask?.cancel()
+        llmTask?.cancel()
+        llmTask = nil
+        lastLLMQueryKey = ""
         activePinContext = ""
         if textDocumentProxy.isSecureTextEntry == true {
             llmTask?.cancel()
@@ -1086,7 +1089,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 }
                 // Jordan's own recent messages ("Me:" lines) let phrases build on what he already said.
                 let ownRecent = SentInConversation.shared.recent().map { "Me: " + $0 }.joined(separator: "\n")
-                let nl = String(Character(UnicodeScalar(10))); let labeledPasted = pastedContext.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Them:") || l.hasPrefix("Me:")) ? l : "Them: " + l }.joined(separator: nl); let labeledPrev = prevSentences.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Me:") || l.hasPrefix("Them:")) ? l : "Me: " + l }.joined(separator: nl); let fieldLine = fieldHint.isEmpty ? "" : "[field: " + fieldHint + "]"; let conversationCtx = [fieldLine, ownRecent, labeledPrev, afterInput, labeledPasted].filter { !$0.isEmpty }.joined(separator: "\n")
+                let nl = String(Character(UnicodeScalar(10))); let labeledPasted = PersonalHistoryStore.labeledReplyContext(pastedContext); let labeledPrev = prevSentences.components(separatedBy: .newlines).filter { (s: String) in !s.isEmpty }.map { (l: String) -> String in (l.hasPrefix("Me:") || l.hasPrefix("Them:")) ? l : "Me: " + l }.joined(separator: nl); let fieldLine = fieldHint.isEmpty ? "" : "[field: " + fieldHint + "]"; let conversationCtx = [fieldLine, ownRecent, labeledPrev, afterInput, labeledPasted].filter { !$0.isEmpty }.joined(separator: "\n")
                 let effectivePrevWord: String? = {
                     guard prefix.isEmpty, let pw = prevWord, !pw.isEmpty else { return prevWord }
                     if let fixed = store.typoCorrection(for: pw) { return fixed }
@@ -1356,7 +1359,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                     me.lastLLMQueryKey = llmQueryKey
                     return false
                 }
-                if shouldQueryLLM && !alreadyRunningSame {
+                if shouldQueryLLM && !alreadyRunningSame && !(RemoteLLM.shared.isEnabled && sentence.isEmpty && hasPasted) {
                     self?.llmTask = Task.detached(priority: .userInitiated) { [weak self] in
                         try? await Task.sleep(nanoseconds: 140_000_000)
                         if Task.isCancelled { return }
@@ -1383,7 +1386,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                         }
                         if gatedPhrases.isEmpty { return }
                         await MainActor.run { [weak self] in
-                            guard let self, !Task.isCancelled, self.viewIfLoaded?.window != nil, self.lastSentenceContext == sentence, self.lastWordPrefix == prefix else { return }
+                            guard let self, !Task.isCancelled, self.viewIfLoaded?.window != nil,
+                                  self.lastSentenceContext == sentence, self.lastWordPrefix == prefix,
+                                  self.activePinContext == convCtx,
+                                  (self.textDocumentProxy.documentContextAfterInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == afterInput,
+                                  ((try? String(contentsOf: Self.localContextURL(), encoding: .utf8)) ?? "") == sqliteResults.7,
+                                  sqliteResults.7.isEmpty || Self.hasFreshPastedContext() else { return }
                             var updatedWords = uniqueWords
                             if hasTrailingSpace, updatedWords.count < 3, let firstWord = gatedPhrases.first?.split(separator: " ").first.map(String.init) {
                                 let cleanWord = firstWord.trimmingCharacters(in: .punctuationCharacters)
@@ -1436,12 +1444,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let tail = cleanSentence.split(separator: " ").suffix(8).joined(separator: " ")
         if cleanSentence.isEmpty {
             instructions = """
-            You write reply suggestions for a messaging keyboard. Given a conversation, write exactly 3 short replies the user could send next. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
+            You write reply suggestions for a messaging keyboard. Given a conversation, answer the last Them: line with exactly 3 distinct short replies, with the most obvious answer first. Never invent amounts, facts, or commitments. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.
             Example conversation:
             Them: Are we still meeting tomorrow?
             Replies:
-            Yes, still on for tomorrow. See you then!
-            Sorry, tomorrow won't work for me. Can we do Friday instead?
+            Is tomorrow still good?
+            Can we choose another time?
             What time were you thinking?
             """
             prompt = "Conversation:" + String(Character(UnicodeScalar(10))) + conversationContext + String(Character(UnicodeScalar(10))) + "My draft so far: \"" + cleanSentence + "\"" + String(Character(UnicodeScalar(10))) + "Write my 3 reply suggestions now."
@@ -1496,7 +1504,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     #endif
 
-    private func updateCandidateBar(words wordsIn: [String], phrases phrasesIn: [String]) {
+    private func updateCandidateBar(words wordsIn: [String], phrases phrasesIn: [String], requestCloud: Bool = true) {
         refreshSecureLLMFlag()
         let typedPrefix: String = {
             let before = (textDocumentProxy.documentContextBeforeInput ?? "")
@@ -1529,7 +1537,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         // 1.10: optional HTTP LLM endpoint (TemkarKeyLLMEndpoint). Instant local bar first; late answer only if still current.
         // Apple FoundationModels is already queried above; this is for a local/server OpenAI-compatible endpoint.
-        if typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true, RemoteLLM.shared.isEnabled {
+        if requestCloud, typedPrefix.isEmpty, textDocumentProxy.isSecureTextEntry != true, RemoteLLM.shared.isEnabled {
             let sent = readContext().currentSentence
             let snapshot = lastSentenceContext
             let ctxURL = Self.localContextURL()
@@ -1538,21 +1546,31 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                let mod = attrs[.modificationDate] as? Date, Date().timeIntervalSince(mod) < 300 {
                 incoming = (try? String(contentsOf: ctxURL, encoding: .utf8))
             }
-            let hadIncoming = !(incoming ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hadIncoming = PersonalHistoryStore.latestIncomingMessage(context: incoming ?? "") != nil
+            let contextSnapshot = activePinContext
+            let afterSnapshot = textDocumentProxy.documentContextAfterInput ?? ""
             let basePhrases = phrases
             let baseWords = words
-            RemoteLLM.shared.suggest(sentence: sent, incoming: incoming) { [weak self] llm in
+            if !sent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hadIncoming {
+              RemoteLLM.shared.suggest(sentence: sent, incoming: incoming) { [weak self] llm in
                 guard let self, !llm.isEmpty else { return }
                 DispatchQueue.main.async {
-                    guard self.lastSentenceContext == snapshot else { return }
+                    guard self.viewIfLoaded?.window != nil, self.textDocumentProxy.isSecureTextEntry != true,
+                          self.lastSentenceContext == snapshot, self.lastWordPrefix.isEmpty,
+                          self.activePinContext == contextSnapshot,
+                          (self.textDocumentProxy.documentContextAfterInput ?? "") == afterSnapshot,
+                          !hadIncoming || Self.hasFreshPastedContext(),
+                          (try? String(contentsOf: ctxURL, encoding: .utf8)) == incoming else { return }
                     let ctx = sent
                     // v1.25: an empty field with no copied message gets no generated phrases either.
                     if ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hadIncoming { return }
                     let ok = llm.map { (p: String) in self.sharedStore.normalizeMidSentenceCasing(context: ctx, phrase: p) }.filter { (p: String) in self.sharedStore.llmPhraseIsValid(context: ctx, phrase: p, prefix: "") && (ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || self.sharedStore.phraseContinuesContext(context: ctx, phrase: p, trustLead: false)) }
                     guard !ok.isEmpty else { return }
                     var sc = Set<String>()
-                    let ph = Array((basePhrases + Array(ok.prefix(1))).filter { sc.insert($0.lowercased()).inserted }.prefix(3))
-                    self.updateCandidateBar(words: baseWords, phrases: ph)
+                    let ph = Array((ok + basePhrases).filter { sc.insert($0.lowercased()).inserted }.prefix(3))
+                    if ctx.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && ok.count < 3 { return }
+                    self.updateCandidateBar(words: baseWords, phrases: ph, requestCloud: false)
+                  }
                 }
             }
         }
@@ -1564,8 +1582,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
            !Self.hasFreshPastedContext() {
             phrases = phrases.filter { p in p.hasPrefix("\u{24D8}") || p == "Use copied context" || p == "Dismiss copied context" }
         }
-        if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
-            if phrases.count >= 3 { phrases = Array(phrases.prefix(2)) }  // keep a slot for the version pill
+        if beforeText.isEmpty, phrases.count < 3, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
             phrases.append("ⓘ TemkarKey v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
         }
         if allWordCandidates != words { expandedWordMore = false }

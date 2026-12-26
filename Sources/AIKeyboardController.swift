@@ -794,8 +794,8 @@ final class AIKeyboardController: IMKInputController {
         let preSel = client.selectedRange()
         var nextIsSpaceBefore = false
         if preSel.location != NSNotFound,
-           let nextAttr = client.attributedSubstring(from: NSRange(location: preSel.location, length: 1)),
-           let nextChar = nextAttr.string.first, nextChar.isWhitespace || nextChar.isNewline {
+           let nextAttr = client.attributedSubstring(from: NSRange(location: preSel.location + preSel.length, length: 1)),
+           CandidateAcceptance.nextIsSeparator(nextAttr.string.first) {
             nextIsSpaceBefore = true
         }
         let anywhere = NSRange(location: NSNotFound, length: NSNotFound)

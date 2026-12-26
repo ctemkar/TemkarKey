@@ -1032,7 +1032,8 @@ class AIKeyboardService : InputMethodService() {
             text.isNotEmpty() && text != "notes writing body" && text != "chat message reply"
                 && text != "search lookup query" && text != "website link url" && text != "email follow up details"
         }
-        if (sentence.isBlank() && !hasIncoming) return
+        if (sentence.isBlank() && (!hasIncoming ||
+            ReplyComposer.latestIncomingMessage(activePinContext, ConversationMemory.recent(app), sentence) == null)) return
         val prefs = getSharedPreferences("aikeyboard_prefs", Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean(CloudReply.PREF_ENABLED, false)
         val consented = prefs.getBoolean(CloudReply.PREF_CONSENT, false)
@@ -1047,15 +1048,14 @@ class AIKeyboardService : InputMethodService() {
         }
         if (!CloudReply.isConfigured(enabled, consented, endpoint, model, apiKey)) return
 
-        val userPrompt = buildString {
-            append("App: ").append(app ?: "unknown").append('\n')
-            append("Conversation (most recent last):\n")
-            append(context.takeLast(1800)).append('\n')
-            append("My draft so far: \"").append(sentence.takeLast(300)).append("\"\n")
-            append("Write my 3 reply suggestions now.")
-        }
+        val turns = context.takeLast(1800).lines().filterNot {
+            it in setOf("notes writing body", "chat message reply", "search lookup query",
+                "website link url", "email follow up details")
+        }.map { false to it }
+        val userPrompt = CloudReply.userPrompt(app, turns, sentence.takeLast(300))
         val expectedApp = app
         val expectedGeneration = cloudQueryGeneration
+        val expectedContext = activePinContext
         cloudReplyClient.fetch(
             enabled, consented, endpoint, model, apiKey,
             CloudReply.systemPrompt(), userPrompt
@@ -1064,14 +1064,24 @@ class AIKeyboardService : InputMethodService() {
                 if (replies.isEmpty() || isSecureField() || searchApps
                     || expectedGeneration != cloudQueryGeneration
                     || lastSentenceContext != sentence
-                    || currentInputEditorInfo?.packageName != expectedApp) return@post
-                val seen = HashSet<String>()
-                val combined = (replies.filter { GrammarNumberAgreement.isValidPhrase("", it, store::isKnownWord) } + currentPhrases)
-                    .filter { !it.startsWith("ⓘ") && seen.add(it.lowercase()) }
-                    .take(3)
-                if (combined.isNotEmpty()) updateCandidateBar(words, combined)
+                    || currentInputEditorInfo?.packageName != expectedApp
+                    || expectedContext != currentCloudContext(expectedApp)) return@post
+                val combined = store.dedupeNearDuplicatePhrases(
+                    replies.filter { GrammarNumberAgreement.isValidPhrase("", it, store::isKnownWord) }, 3)
+                if (combined.size == 3) updateCandidateBar(words, combined)
             }
         }
+    }
+
+    private fun currentCloudContext(app: String?): String {
+        val file = File(filesDir, "context.txt")
+        val pasted = if (file.exists() && System.currentTimeMillis() - file.lastModified() < 600_000L)
+            runCatching { file.readText() }.getOrNull().orEmpty() else ""
+        val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val notifications = if (NotificationContext.enabled(this)) NotificationContext.forApp(app, includeShellTestPosts = debug) else ""
+        val after = currentInputConnection?.getTextAfterCursor(240, 0)?.toString()?.trim().orEmpty()
+        return listOf(ConversationMemory.recent(app).joinToString("\n") { "Me: $it" },
+            notifications, ScreenContext.forApp(app), after, pasted).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     private fun updateCandidateBar(words: List<String>, phrases: List<String>) {

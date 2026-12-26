@@ -21,6 +21,14 @@ class CloudReplyTest {
         assertEquals(1, capped.size)
         assertEquals("Thanks, I will check the report tonight.", capped[0])
     }
+    @Test fun replyConstraintsAndDedupe() {
+        val prompt = CloudReply.systemPrompt()
+        assertTrue(prompt.contains("last Them: line"))
+        assertTrue(prompt.contains("at most 10 words"))
+        assertTrue(prompt.contains("Never invent amounts, facts, or commitments"))
+        assertEquals(listOf("Cảm ơn", "Ok", "No problem"),
+            CloudReply.parseReplies("Cảm ơn\nCảm ơn!\nOk\nNo problem"))
+    }
     @Test fun syntheticBilingualThreadLabelsVoices() {
         // Synthetic invented thread: Thai speaker + translator bot + short English replies.
         val prompt = CloudReply.userPrompt("Chat", listOf(false to "สวัสดีค่ะ พรุ่งนี้เจอกันไหม", false to "EN: Hello, shall we meet tomorrow?", true to "Ok see you then", false to "Translation: Sure thing"), "")
