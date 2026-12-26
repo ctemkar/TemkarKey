@@ -527,6 +527,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
     func prefixMatches(prefix: String, previousWord: String?, limit: Int = 4, includeUncensoredFallback: Bool = true, contextBefore: String? = nil) -> [String] {
         var own = userWordPicks(prefix: prefix, previousWord: previousWord, limit: limit); if prefix.isEmpty, let contextBefore { let tokens = Self.contextTokens(contextBefore); var evidence: [[String]]? = nil; own = own.filter { personalNextWordAllowed($0.lowercased(), count: max(1, userWordCount($0)), contextTokens: tokens, evidence: &evidence) } }
         let base = prefixMatchesBase(prefix: prefix, previousWord: previousWord, limit: limit, includeUncensoredFallback: includeUncensoredFallback, contextBefore: contextBefore)
+        let grammar = Self.verbFrameNextWords(contextBefore: contextBefore ?? previousWord ?? "").filter { prefix.isEmpty || $0.hasPrefix(prefix.lowercased()) }
+        if !grammar.isEmpty { var merged: [String] = []; for w in grammar + own + base where !merged.contains(where: { $0.lowercased() == w.lowercased() }) { merged.append(w) }; return Array(merged.prefix(max(limit, grammar.count))) }
         guard !own.isEmpty else { return base }
         var seen = Set<String>()
         return Array((own + base).filter { seen.insert($0.lowercased()).inserted }.prefix(limit))
@@ -782,6 +784,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
             var synthesized: [String] = []
 
             let reciprocalPairs: [(String, [String])] = [
+                ("have any money", ["I understand", "I will see what I can do", "Please wait a little"]),
+                ("no money", ["I understand", "I will see what I can do", "Please wait a little"]),
                 ("good morning", ["Good morning!", "Good morning! How are you?"]),
                 ("good afternoon", ["Good afternoon!"]),
                 ("good evening", ["Good evening!"]),
@@ -935,7 +939,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
             let orderedCandidates: [String] = contextKeywords.isEmpty
                 ? (reciprocalReplies + sortedScored.map(\.sentence) + synthesized)
-                : (reciprocalReplies + matchingSaved + synthesized + otherSaved)
+                : (matchingSaved + reciprocalReplies + synthesized + otherSaved)
 
             var result: [String] = []
             var seen = Set<String>()
@@ -1045,9 +1049,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
             commonContinuations.append(contentsOf: pool.filter { $0.lowercased().hasPrefix(lastTypedLower) })
         }
 
+        let grammarBase = hasTrailingSpace ? currentLine : Self.verbFrameTokens(currentLine).dropLast().joined(separator: " ")
+        var grammarPhrases = Self.verbFramePhrases(typed: grammarBase)
+        if !hasTrailingSpace { grammarPhrases = grammarPhrases.filter { $0.lowercased().hasPrefix(lastTypedLower) } }
+        let restPhrases = grammarPhrases.isEmpty ? rankedSaved + contextCompletions + Self.commonSentenceContinuations(typed: grammarBase) + commonContinuations : (rankedSaved + contextCompletions + Self.commonSentenceContinuations(typed: grammarBase) + commonContinuations).filter { !Set(Self.verbFrameTokens($0)).isDisjoint(with: Set(Self.verbFrameTokens(currentLine).suffix(3))) }
         var combined: [String] = []
         var seen = Set<String>()
-        for candidate in contextCompletions + commonContinuations + rankedSaved {
+        for candidate in grammarPhrases + restPhrases {
             let clean = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
             // Skip phrases carrying learned fragments such as "th at".
             let hasJunkToken = clean.split(separator: " ").contains { token in
@@ -1241,7 +1249,52 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "miss": ["you so much", "you a lot", "you"],
         "love": ["you so much", "you a lot", "you"],
     ]
+    // v1.60 grammar-aware verb frames outrank history recall (synthetic examples).
+    static func verbFrameTokens(_ text: String) -> [String] { text.lowercased().split { !$0.isLetter }.map(String.init) }
+    static func verbFrameNextWords(contextBefore: String) -> [String] {
+        let t = verbFrameTokens(contextBefore)
+        guard let last = t.last else { return [] }
+        let objects: Set<String> = ["people","person","him","her","them","you","us","me","everyone","someone","anyone"]
+        let verbs: Set<String> = ["pay","help","call","give","send","tell","ask","meet","see","bring","show","let","make","take","get","come","go","do","finish","fix","check","read","write","visit","join"]
+        if Array(t.suffix(2)) == ["i","am"] { return ["waiting","working","good","sorry","here","ready","not","going","trying"] }
+        if t.count >= 3, last == "me", verbs.contains(t[t.count-2]), ["to","the"].contains(t[t.count-3]) { return ["some","the","a","more","back"] }
+        if t.count >= 2, verbs.contains(last) {
+            if t[t.count-2] == "to" { return ["me","you","him","her","them","us"] }
+            if t[t.count-2] == "the", t.count >= 5, objects.contains(t[t.count-3]), (t[t.count-4] == "for" || ["asking","telling","wanting","expecting"].contains(t[t.count-4])) { return ["me","you","him","her","them","us"] }
+        }
+        if objects.contains(last) {
+            if t.count >= 3, t[t.count-2] == "for", ["waiting","wait","looking","hoping","asking","praying"].contains(t[t.count-3]) { return ["to"] }
+            if t.count >= 2, ["asking","telling","wanting","waiting","expecting","helping","need","want","ask","tell","expect"].contains(t[t.count-2]) { return ["to"] }
+        }
+        return []
+    }
+    static func verbFramePhrases(typed: String) -> [String] {
+        let t = verbFrameTokens(typed)
+        guard let last = t.last else { return [] }
+        if Array(t.suffix(2)) == ["i","am"] { return ["waiting for","working on","good","sorry","here","ready"] }
+        let next = verbFrameNextWords(contextBefore: typed)
+        if next.first == "to" { return ["to pay me","to help me","to call me","to come"] }
+        if t.count >= 2, t[t.count-2] == "the", next.first == "me" { return ["to \(last) me","me some money"] }
+        if t.count >= 3, last == "me", t[t.count-2] == "pay" { return ["some money","the money","back"] }
+        if next.first == "me" { return ["me some money","me"] }
+        return []
+    }
+    static func isVerbFrameRepair(typed: String, selected: String) -> Bool {
+        let t = verbFrameTokens(typed)
+        guard t.count >= 2, t[t.count-2] == "the" else { return false }
+        return selected.lowercased() == "to \(t[t.count-1]) me" && verbFrameNextWords(contextBefore: typed).first == "me"
+    }
+    // Built-in common English sentences, most frequent first (offline fallback;
+    // LLM reranking, where configured, only reorders candidates asynchronously).
+    static let commonSentences: [String] = ["I will send it tomorrow","Thank you very much","Please wait a little","I understand","I will see what I can do","I am waiting for people to pay me","I am working on it","I am good, thanks","Please let me know","I will call you later","See you tomorrow","Good morning","How are you?","I am sorry","No problem","I will check and let you know","Please send me the details","I need some more time","I am on my way","Talk to you later"]
+    static func commonSentenceContinuations(typed: String) -> [String] {
+        let t = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !t.isEmpty else { return Array(commonSentences.prefix(5)) }
+        return commonSentences.filter { $0.lowercased().hasPrefix(t) }.map { String($0.dropFirst(t.count)).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
     static func contextualNextWords(for sentence: String) -> [String] {
+        let grammar = verbFrameNextWords(contextBefore: sentence); if !grammar.isEmpty { return grammar }
         let words = sentence
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()

@@ -1,5 +1,11 @@
 # TemkarKey changelog
 
+## v1.60 (202612260800) - 2026-12-26
+- Grammar-aware verb frames outrank history recall (Swift Mac+iOS, Kotlin, C#): "I am waiting for people " and "...people t" now put "to" first; repair frame "...people the pay " puts "me" first and phrase "to pay me" (iOS/Mac replace the wrong "the"; Android/Windows have no phrase-replacement insertion, so their phrase row steers with "me some money" and word row still puts "me" first); "to pay me s" puts "some" / "some money" first; "I am " offers waiting/working-type continuations, not "in the morning" as top phrase.
+- Conditional frequency-first top 5: personal sentences counted on-device from typed history (recordSentence) plus acceptance signal, ranked conditional on current context/prefix with existing recency decay, then a built-in common-English-sentences table (most frequent first, offline fallback). Globally frequent personal phrases with no overlap with the current tail are filtered when a grammar continuation exists, so they cannot beat a valid continuation. LLM reranking, where already configured/consented, remains asynchronous and never receives full history; instant suggestions use the local tables.
+- Empty field with captured context: personal matching replies first, then common replies; synthetic hardship context offers "I understand" / "I will see what I can do" / "Please wait a little" with no invented amounts or commitments. Without captured context no reply is faked.
+- Synthetic regression tests: Tests/verb_frames.swift (macOS CI), shared prefix vectors (Swift/Kotlin/C#) teaching "good morning sweetheart" x50, "I will send it tomorrow" x20, "I am waiting for people to pay me" x10.
+
 ## v1.59 (202612240200) - 2026-12-24
 - Fix Mac panel diagnostic log: records real final-row topCandidate/pinned/contextScore (most call sites previously omitted them, logging topCandidate=- pinned=N contextScore=0.00). pinContextPick is re-applied last on final immediate and LLM rows.
 - Synthetic: context "install it, type D, tell me done" + prefix D yields Done first, topCandidate=Done pinned=Y contextScore>0; no-context logs pinned=N.

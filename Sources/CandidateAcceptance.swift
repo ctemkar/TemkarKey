@@ -11,6 +11,7 @@ enum CandidateAcceptance {
 
     static func plan(selected: String, sentence: String, wordPrefix: String, nextIsSpace: Bool) -> Plan {
         let tail = (!selected.hasSuffix(" ") && !nextIsSpace) ? " " : ""
+        if PersonalHistoryStore.isVerbFrameRepair(typed: sentence, selected: selected) { let lastTwo = sentence.split(separator: " ").suffix(2); let replace = lastTwo.map { $0.utf16.count }.reduce(0, +) + (wordPrefix.isEmpty ? 2 : 1); return Plan(replaceUTF16: replace, insert: selected + tail) }
         // Anchored case-insensitive range match: lowercasing can change Character count (Unicode case expansion), so dropping sentence.count from the original could cut the wrong number of characters.
         if !sentence.isEmpty, let range = selected.range(of: sentence, options: [.caseInsensitive, .anchored]) {
             return Plan(replaceUTF16: 0, insert: loweredShouted(String(selected[range.upperBound...])) + tail)

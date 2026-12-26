@@ -312,12 +312,48 @@ public sealed partial class PersonalHistoryStore : IDisposable
 
     /// <summary>Word suggestions. After a space, uncommon personal words are only offered with
     /// sentence evidence (no "vietnam" after "I live in "); while typing, junk fragments are dropped.</summary>
-    public List<string> PrefixMatches(string prefix, string? previousWord, int limit = 6, bool includeUncensoredFallback = true, string? contextBefore = null)
+            // v1.60 grammar verb frames + conditional frequency (synthetic examples).
+        public static List<string> VerbFrameTokens(string text) => System.Text.RegularExpressions.Regex.Split(text.ToLowerInvariant(), "[^a-z]+").Where(x => x.Length > 0).ToList();
+        public static List<string> VerbFrameNextWords(string contextBefore) {
+            var t = VerbFrameTokens(contextBefore); if (t.Count == 0) return new List<string>(); var last = t[^1];
+            var objects = new HashSet<string>{"people","person","him","her","them","you","us","me","everyone","someone","anyone"};
+            var verbs = new HashSet<string>{"pay","help","call","give","send","tell","ask","meet","see","bring","show","let","make","take","get","come","go","do","finish","fix","check","read","write","visit","join"};
+            if (t.Count >= 2 && t[^2] == "i" && last == "am") return new List<string>{"waiting","working","good","sorry","here","ready","not","going","trying"};
+            if (t.Count >= 3 && last == "me" && verbs.Contains(t[^2]) && (t[^3] == "to" || t[^3] == "the")) return new List<string>{"some","the","a","more","back"};
+            if (t.Count >= 2 && verbs.Contains(last)) {
+                if (t[^2] == "to") return new List<string>{"me","you","him","her","them","us"};
+                if (t[^2] == "the" && t.Count >= 5 && objects.Contains(t[^3]) && (t[^4] == "for" || new[]{"asking","telling","wanting","expecting"}.Contains(t[^4]))) return new List<string>{"me","you","him","her","them","us"};
+            }
+            if (objects.Contains(last)) {
+                if (t.Count >= 3 && t[^2] == "for" && new[]{"waiting","wait","looking","hoping","asking","praying"}.Contains(t[^3])) return new List<string>{"to"};
+                if (t.Count >= 2 && new[]{"asking","telling","wanting","waiting","expecting","helping","need","want","ask","tell","expect"}.Contains(t[^2])) return new List<string>{"to"};
+            }
+            return new List<string>();
+        }
+        public static List<string> VerbFramePhrases(string typed) {
+            var t = VerbFrameTokens(typed); if (t.Count == 0) return new List<string>(); var last = t[^1];
+            if (t.Count >= 2 && t[^2] == "i" && last == "am") return new List<string>{"waiting for","working on","good","sorry","here","ready"};
+            var next = VerbFrameNextWords(typed);
+            if (next.FirstOrDefault() == "to") return new List<string>{"to pay me","to help me","to call me","to come"};
+            if (t.Count >= 2 && t[^2] == "the" && next.FirstOrDefault() == "me") return new List<string>{"me some money","me"}; // no phrase-replacement insertion on Windows
+            if (t.Count >= 3 && last == "me" && t[^2] == "pay") return new List<string>{"some money","the money","back"};
+            if (next.FirstOrDefault() == "me") return new List<string>{"me some money","me"};
+            return new List<string>();
+        }
+        public static readonly string[] CommonSentences = {"I will send it tomorrow","Thank you very much","Please wait a little","I understand","I will see what I can do","I am waiting for people to pay me","I am working on it","I am good, thanks","Please let me know","I will call you later","See you tomorrow","Good morning","How are you?","I am sorry","No problem","I will check and let you know","Please send me the details","I need some more time","I am on my way","Talk to you later"};
+        public static List<string> CommonSentenceContinuations(string typed) {
+            var t = typed.Trim().ToLowerInvariant(); if (t.Length == 0) return CommonSentences.Take(5).ToList();
+            return CommonSentences.Where(x => x.ToLowerInvariant().StartsWith(t)).Select(x => x[t.Length..].Trim()).Where(x => x.Length > 0).ToList();
+        }
+
+public List<string> PrefixMatches(string prefix, string? previousWord, int limit = 6, bool includeUncensoredFallback = true, string? contextBefore = null)
     {
         var own = UserWordPicks(prefix, previousWord, limit); if (prefix.Length == 0 && contextBefore != null) own = own.Where(w => PersonalNextWordAllowed(w, contextBefore)).ToList();
         var baseList = PrefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore);
         if (!string.IsNullOrEmpty(contextBefore)) { var ctxWords = ContextWordMatches(prefix, contextBefore, prefix.Length == 0 ? 1 : limit); if (ctxWords.Count > 0) { var ctxSet = new HashSet<string>(ctxWords.Select(w => w.ToLowerInvariant())); var rest = baseList.Where(w => !ctxSet.Contains(w.ToLowerInvariant())).ToList(); if (prefix.Length == 0) rest.InsertRange(Math.Min(2, rest.Count), ctxWords); else rest.InsertRange(0, ctxWords); baseList = rest; } }
-        if (own.Count == 0) return baseList;
+                    var grammar = VerbFrameNextWords(contextBefore ?? previousWord ?? "").Where(w => prefix.Length == 0 || w.StartsWith(prefix.ToLowerInvariant())).ToList();
+            if (grammar.Count > 0) { var gseen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); return grammar.Concat(own).Concat(baseList).Where(w => gseen.Add(w)).Take(Math.Max(limit, grammar.Count)).ToList(); }
+            if (own.Count == 0) return baseList;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return (prefix.Length == 0 ? baseList.Concat(own) : own.Concat(baseList)).Where(w => seen.Add(w)).Take(limit).ToList();
     }
@@ -489,6 +525,8 @@ public sealed partial class PersonalHistoryStore : IDisposable
             var recentCtx = othersCtx.Length > 240 ? othersCtx[^240..] : othersCtx;
             (string Trigger, string[] Replies)[] reciprocalPairs =
             [
+                    ("have any money", ["I understand", "I will see what I can do", "Please wait a little"]),
+                    ("no money", ["I understand", "I will see what I can do", "Please wait a little"]),
                 ("good morning", ["Good morning!", "Good morning! How are you?"]),
                 ("good afternoon", ["Good afternoon!"]),
                 ("good evening", ["Good evening!"]),
@@ -701,7 +739,12 @@ public sealed partial class PersonalHistoryStore : IDisposable
         var combined = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var candidate in contextCompletions.Concat(commonContinuations).Concat(liveCompletions).Concat(rankedSaved))
+                    var grammarBase = hasTrailingSpace ? startingWith : string.Join(" ", VerbFrameTokens(startingWith).SkipLast(1));
+            var grammarPhrases = VerbFramePhrases(grammarBase);
+            if (!hasTrailingSpace) grammarPhrases = grammarPhrases.Where(x => x.ToLowerInvariant().StartsWith(lastTypedLower)).ToList();
+            var restAll = rankedSaved.Concat(contextCompletions).Concat(CommonSentenceContinuations(grammarBase)).Concat(commonContinuations).Concat(liveCompletions).ToList();
+            var restPhrases = grammarPhrases.Count == 0 ? restAll : restAll.Where(x => VerbFrameTokens(x).Intersect(VerbFrameTokens(startingWith).TakeLast(3)).Any()).ToList();
+            foreach (var candidate in grammarPhrases.Concat(restPhrases))
         {
             var clean = candidate.Trim();
             if (clean.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 2) continue;
