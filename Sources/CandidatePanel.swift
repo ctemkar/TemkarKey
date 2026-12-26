@@ -172,7 +172,7 @@ final class CandidatePanel: NSPanel {
             outerStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        if AccessibilityGrantCoordinator.shared.shouldShowBanner { outerStack.addArrangedSubview(accessibilityBannerRow()) }
+        if (Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" && AccessibilityGrantCoordinator.shared.shouldShowBanner) { outerStack.addArrangedSubview(accessibilityBannerRow()) }
         pillViews = []
 
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -269,7 +269,7 @@ final class CandidatePanel: NSPanel {
 
         let contentW = rowWidths.max() ?? 200
         let panelWidth = contentW + 16
-        let bannerH: CGFloat = AccessibilityGrantCoordinator.shared.shouldShowBanner ? 42 : 0
+        let bannerH: CGFloat = (Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" && AccessibilityGrantCoordinator.shared.shouldShowBanner) ? 42 : 0
         let totalRowsH = rowHeights.reduce(0, +) + bannerH
         let panelHeight = totalRowsH + CGFloat(max(rows.count - 1, 0)) * 6 + 12
         return (panelWidth, panelHeight)
