@@ -1432,8 +1432,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             }
             if (hasJunkToken) continue
             val wordCount = clean.split(Regex("\\s+")).size
-            val isTerminalSingleWord = hasTrailingSpace && typedWords.size >= 2 &&
-                (clean.endsWith("?") || clean.endsWith("!") || clean.endsWith("."))
+            val isTerminalSingleWord = hasTrailingSpace && typedWords.size >= 2
             if (wordCount < 2 && !isTerminalSingleWord) continue
             if (seen.add(clean.lowercase())) {
                 combined.add(clean)

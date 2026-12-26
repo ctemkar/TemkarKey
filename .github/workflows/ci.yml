@@ -1,39 +1,30 @@
 name: CI
-
-# Trimmed to stop Actions billing burn on this private repo: macOS runners
-# bill at a 10x multiplier, so the macOS job no longer runs automatically.
-# It is manual-only (workflow_dispatch with run_macos=true) and otherwise
-# runs locally; see docs/RELEASING.md. Android + Windows run on PRs and on
-# pushes to main. Push is limited to main so a PR branch does not trigger
-# both a push run and a pull_request run for the same commits.
+# macOS core logic runs on Chetan's MacBook as a self-hosted runner
+# (see docs/CI_RUNNER.md). It only runs for pushes to main, manual
+# dispatch (write access only), and pull requests whose head branch
+# is in this repo. Fork PRs never run on the self-hosted runner:
+# the macOS job is skipped for them. Android/Windows stay on
+# GitHub-hosted runners.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
   workflow_dispatch:
     inputs:
       run_macos:
-        description: 'Run the macOS core logic job only (10x billing); leave off to run Android + Windows'
+        description: 'Run the macOS core logic job only (self-hosted); leave off to run Android + Windows'
         type: boolean
         default: false
-
 permissions:
   contents: read
-
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
-
 jobs:
   macos-core:
-    name: macOS core logic
-    runs-on: macos-latest
+    name: macOS core logic (self-hosted; skipped for fork PRs)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKey'
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v4
       - name: Shell script syntax
@@ -46,7 +37,6 @@ jobs:
           ! grep -E 'DEVELOPMENT_TEAM = [A-Z0-9]{10};' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj
       - name: Core logic + autocorrect mock
         run: bash ./Tests/run_ci_macos.sh
-
   windows-core:
     name: Windows core harness
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos
@@ -60,7 +50,6 @@ jobs:
         run: dotnet build Windows/AIKeyboard.Core/AIKeyboard.Core.csproj -c Release
       - name: Run core harness
         run: dotnet run --project Tests/WindowsHarness -c Release
-
   android:
     name: Android unit tests + debug build
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos
