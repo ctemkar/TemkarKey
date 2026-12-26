@@ -1,6 +1,7 @@
 import Cocoa
 import InputMethodKit
 import OSLog
+import ApplicationServices
 
 private let lifecycleLogger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "com.local.AIKeyboard",
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var candidates: IMKCandidates!
     @MainActor static var statusItem: NSStatusItem?
     @MainActor static var cloudStatusMenuItem: NSMenuItem?
+    @MainActor static var accessibilityMenuItem: NSMenuItem?
 
     @MainActor
     static func main() {
@@ -46,8 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem?.button?.title = "TemkarKey"
-        statusItem?.button?.toolTip = "TemkarKey: check mark means window context is captured for replies"
         let menu = NSMenu(title: "TemkarKey")
+        accessibilityMenuItem = NSMenuItem(title: "Accessibility required — Open System Settings…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
+        accessibilityMenuItem?.target = delegate
+        if let accessibilityMenuItem { menu.addItem(accessibilityMenuItem) }
         cloudStatusMenuItem = NSMenuItem(title: CloudAISettingsWindow.menuStatus, action: nil, keyEquivalent: "")
         cloudStatusMenuItem?.isEnabled = false
         if let cloudStatusMenuItem { menu.addItem(cloudStatusMenuItem) }
@@ -56,13 +60,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.target = delegate
         menu.addItem(settings)
         statusItem?.menu = menu
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        refreshStatus()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in
-                statusItem?.button?.title = WindowContextReader.shared.hasCapturedContext ? "TemkarKey ✓" : "TemkarKey"
-                cloudStatusMenuItem?.title = CloudAISettingsWindow.menuStatus
+                refreshStatus()
             }
         }
         app.run()
+    }
+
+    @MainActor
+    private static func refreshStatus() {
+        let trusted = AXIsProcessTrusted()
+        accessibilityMenuItem?.isHidden = trusted
+        statusItem?.button?.title = !trusted ? "TemkarKey ⚠" : (WindowContextReader.shared.hasCapturedContext ? "TemkarKey ✓" : "TemkarKey")
+        statusItem?.button?.toolTip = trusted
+            ? "TemkarKey: check mark means window context is captured for replies"
+            : "Accessibility access is required to capture window context for replies. Open the menu to grant access."
+        cloudStatusMenuItem?.title = CloudAISettingsWindow.menuStatus
+    }
+
+    @MainActor
+    @objc private func openAccessibilitySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @MainActor

@@ -5743,9 +5743,19 @@ extension PersonalHistoryStore {
             }
         }
         let own = Set((ownRecent + [typed]).map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        for raw in cands.reversed() {
-            var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty || t.hasPrefix("Me:") || t.hasPrefix("You:") { continue }
+        for index in cands.indices.reversed() {
+            var t = cands[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = t.lowercased()
+            if t.isEmpty || label.hasPrefix("me:") || label.hasPrefix("you:") ||
+                ["translator:", "translation:", "en:", "english:"].contains(where: { label.hasPrefix($0) }) { continue }
+            if label.hasPrefix("them:"), index + 1 < cands.count {
+                let next = cands[index + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+                let nextLower = next.lowercased()
+                if let marker = ["translator:", "translation:", "en:", "english:"].first(where: { nextLower.hasPrefix($0) }) {
+                    let translation = String(next.dropFirst(marker.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !translation.isEmpty { t = translation }
+                }
+            }
             // "Anna: Can you ..." -> the message part
             if let c = t.firstIndex(of: ":"), t.distance(from: t.startIndex, to: c) <= 30 {
                 let name = t[..<c]
@@ -5812,7 +5822,7 @@ extension PersonalHistoryStore {
         let low = m.lowercased().replacingOccurrences(of: "’", with: "'")
         let words = low.split(whereSeparator: { !$0.isLetter && $0 != "'" && !$0.isNumber }).map(String.init)
         let first = words.first ?? ""
-        if low.contains("like other people") || low.contains("everyone else is doing") || low.contains("other people are doing well") { return Array(["I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way"].prefix(limit)) }
+        if low.contains("like other people") || low.contains("everyone else is doing") || low.contains("other people are doing well") { return Array(["Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?"].prefix(limit)) }
         if low.contains("how are you") { return Array(["I am good, thanks", "All good here", "Doing well, thanks"].prefix(limit)) }
         if low.contains("happy birthday") { return Array(["Thank you so much", "Thanks a lot", "Thank you"].prefix(limit)) }
         if low.contains("congratulations") || low.contains("congrats") { return Array(["Thank you", "Thanks a lot", "Appreciate it"].prefix(limit)) }
@@ -5878,7 +5888,7 @@ extension PersonalHistoryStore {
             let t = Self.topicPhrase(m)
             out = [t.map { "The " + $0 + " should be later today" } ?? "Probably later today", "Let me check and tell you", "Tomorrow, I think"]
         } else if isQ && first == "where" {
-            out = ["At home right now", "Not sure yet, I'll let you know", "I'll send you the location"]
+            out = ["Where do you mean?", "I'm not sure yet", "Can I tell you later?"]
         } else if isQ && (first == "did" || first == "have" || first == "has") {
             out = ["Yes, I did", "Not yet", "Let me check"]
         } else if isQ && (low.hasPrefix("do you want") || low.hasPrefix("would you like") || low.hasPrefix("want to") || low.hasPrefix("wanna") || low.hasPrefix("shall we")) {

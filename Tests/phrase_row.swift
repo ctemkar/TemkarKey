@@ -406,6 +406,11 @@ struct PhraseRowTests {
         check("phrase-prefix-no-cross-line-strip", PersonalHistoryStore.completionPhrase("Oh you slept", context: "Oh\nYou ") == "Oh you slept", "")
         let repWhere = store.replySuggestions(to: "Where should we meet?")
         check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
+        check("reply-translated-last-them", PersonalHistoryStore.latestIncomingMessage(context: "Them: Bạn ở đâu?\nTranslator: Where are you?\nMe: Hi") == "Where are you?", "")
+        check("reply-translator-not-speaker", PersonalHistoryStore.latestIncomingMessage(context: "Translator: Where are you?\nMe: Hi") == nil, "")
+        check("reply-latest-them-wins", PersonalHistoryStore.latestIncomingMessage(context: "Them: Bạn ở đâu?\nTranslator: Where are you?\nThem: Thanks") == "Thanks", "")
+        check("reply-comparison-first", store.replySuggestions(to: "I want to be like other people").first == "Don't compare yourself to them", "")
+        check("reply-where-no-invented-location", !repWhere.contains("At home right now"), "\(repWhere)")
 
         // v1.27: dangling-end LLM guard, brand casing in LLM cleanup, prep+pronoun+verb grammar, and carefull->careful
         check("llm-blocks-dangling-the", !store.llmPhraseIsValid(context: "Are you going to ", phrase: "meet someone at the", prefix: ""), "")

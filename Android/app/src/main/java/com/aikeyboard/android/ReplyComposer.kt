@@ -29,9 +29,20 @@ object ReplyComposer {
             cands.add(line)
         }
         val own = (ownRecent + listOf(typed)).map { it.lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
-        for (raw in cands.asReversed()) {
-            var t = raw.trim()
-            if (t.isEmpty() || t.startsWith("Me:") || t.startsWith("You:")) continue
+        for (index in cands.indices.reversed()) {
+            var t = cands[index].trim()
+            val label = t.lowercase()
+            if (t.isEmpty() || label.startsWith("me:") || label.startsWith("you:") ||
+                listOf("translator:", "translation:", "en:", "english:").any { label.startsWith(it) }) continue
+            if (label.startsWith("them:") && index + 1 < cands.size) {
+                val next = cands[index + 1].trim()
+                val marker = listOf("translator:", "translation:", "en:", "english:")
+                    .firstOrNull { next.lowercase().startsWith(it) }
+                if (marker != null) {
+                    val translation = next.drop(marker.length).trim()
+                    if (translation.isNotEmpty()) t = translation
+                }
+            }
             val colon = t.indexOf(':')
             if (colon in 1..30) {
                 val name = t.substring(0, colon); val rest = t.substring(colon + 1).trim()
@@ -109,7 +120,7 @@ object ReplyComposer {
         }
         val out: List<String> = when {             has(listOf("passed away", "sorry for your loss", "sorry to hear", "condolences", "funeral")) && !isQ -> listOf("I'm so sorry to hear that", "I'm very sorry for your loss", "Please take care — I'm here if you need anything")
             has(listOf("thanks", "thank you", "thank", "thx", "appreciate it")) && !isQ -> listOf("You're welcome!", "Anytime!", "No problem")
-            has(listOf("like other people", "everyone else is doing", "other people are doing well")) && !isQ -> listOf("I understand. What do you want like them?", "Don't compare yourself to them", "You are doing well in your own way")
+            has(listOf("like other people", "everyone else is doing", "other people are doing well")) && !isQ -> listOf("Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?")
             has(listOf("birthday")) && !isQ -> listOf("Thank you so much!", "Thanks a lot!", "Thank you!")
             has(listOf("congrats", "congratulations", "great news", "i got the", "we won", "passed", "got promoted")) && !isQ -> listOf("Congrats! That's great", "Awesome news!", "So happy for you")
             has(listOf("sorry", "apologies", "apologize", "apologise", "apologizing")) && !isQ -> listOf("No worries!", "It's okay", "Don't worry about it")

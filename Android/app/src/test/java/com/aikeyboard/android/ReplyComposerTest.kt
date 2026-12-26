@@ -7,7 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReplyComposerTest {
-    @Test fun comparisonReply() { val r = ReplyComposer.replySuggestions(null, "I want to be like other people, everyone else is doing well"); assertTrue(r.contains("I understand. What do you want like them?")); assertTrue(r.contains("Don't compare yourself to them")) }
+    @Test fun comparisonReply() { val r = ReplyComposer.replySuggestions(null, "I want to be like other people, everyone else is doing well"); assertEquals("Don't compare yourself to them", r.first()); assertEquals(3, r.distinct().size) }
+
+    @Test fun translatorAndOwnLinesAreNotIncoming() {
+        assertEquals("Hello there", ReplyComposer.latestIncomingMessage("Them: Hello there\nTranslator: Hello there\nme: Hi"))
+        assertNull(ReplyComposer.latestIncomingMessage("Translator: Hello there\nMe: Hi"))
+        assertEquals("Where are you?", ReplyComposer.latestIncomingMessage("Them: Bạn ở đâu?\nTranslator: Where are you?\nMe: Hi"))
+        assertEquals("Thanks", ReplyComposer.latestIncomingMessage("Them: Bạn ở đâu?\nTranslator: Where are you?\nThem: Thanks"))
+    }
     @Test
     fun continuationRespectsWordBoundaryAfterTrailingSpace() {
         assertNull(

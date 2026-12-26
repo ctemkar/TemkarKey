@@ -34,7 +34,12 @@ expectations. When you change a rule on one platform, check the others.
 ```
 
 Then enable TemkarKey in System Settings -> Keyboard -> Input Sources and
-grant Accessibility permission when asked. Note: `install.sh` force-kills
+grant Accessibility permission when asked. If the menu bar shows **TemkarKey ⚠**,
+open its menu and select **Accessibility required** to open System Settings.
+Enable TemkarKey/AIKeyboard under **Privacy & Security > Accessibility**;
+check the permission again after reinstalling. The warning clears when access
+is granted. Typing remains available without it, but window context for replies
+is unavailable. Note: `install.sh` force-kills
 the running keyboard, strips quarantine, and edits the HIToolbox
 preferences directly — re-check it after macOS updates.
 
