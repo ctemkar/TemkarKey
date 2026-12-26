@@ -75,7 +75,7 @@ do {
     check("grant banner title", G.bannerTitle == "Enable Accessibility for replies", "")
     check("grant settings url", G.settingsURLString == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", "")
     let line = G.diagnosticFields(trigger: .bannerClick, trustedBefore: false, trustedAfter: false, prompted: true, bannerVisible: true)
-    check("grant log fields", line == "accessibilityTrust trigger=bannerClick trustedBefore=false trustedAfter=false prompt=true banner=true", line, "")
+    check("grant log fields", line == "accessibilityTrust trigger=bannerClick trustedBefore=false trustedAfter=false prompt=true banner=true", line)
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
     let d = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 12))!
     check("grant day key", G.dayKey(for: d, calendar: cal) == "2026-12-26", G.dayKey(for: d, calendar: cal))
