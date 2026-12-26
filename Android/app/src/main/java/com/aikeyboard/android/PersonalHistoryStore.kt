@@ -381,7 +381,42 @@ class PersonalHistoryStore private constructor(context: Context) :
             "home" to listOf("now", "soon", "later", "by", "at", "tomorrow")
         )
 
-        fun contextualNextWords(sentence: String): List<String> {
+        // v1.60 grammar verb frames + conditional frequency (synthetic examples).
+    fun verbFrameTokens(text: String): List<String> = text.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+    fun verbFrameNextWords(contextBefore: String): List<String> {
+        val t = verbFrameTokens(contextBefore); val last = t.lastOrNull() ?: return emptyList()
+        val objects = setOf("people","person","him","her","them","you","us","me","everyone","someone","anyone")
+        val verbs = setOf("pay","help","call","give","send","tell","ask","meet","see","bring","show","let","make","take","get","come","go","do","finish","fix","check","read","write","visit","join")
+        if (t.takeLast(2) == listOf("i","am")) return listOf("waiting","working","good","sorry","here","ready","not","going","trying")
+        if (t.size >= 3 && last == "me" && t[t.size-2] in verbs && t[t.size-3] in setOf("to","the")) return listOf("some","the","a","more","back")
+        if (t.size >= 2 && last in verbs) {
+            if (t[t.size-2] == "to") return listOf("me","you","him","her","them","us")
+            if (t[t.size-2] == "the" && t.size >= 5 && t[t.size-3] in objects && (t[t.size-4] == "for" || t[t.size-4] in setOf("asking","telling","wanting","expecting"))) return listOf("me","you","him","her","them","us")
+        }
+        if (last in objects) {
+            if (t.size >= 3 && t[t.size-2] == "for" && t[t.size-3] in setOf("waiting","wait","looking","hoping","asking","praying")) return listOf("to")
+            if (t.size >= 2 && t[t.size-2] in setOf("asking","telling","wanting","waiting","expecting","helping","need","want","ask","tell","expect")) return listOf("to")
+        }
+        return emptyList()
+    }
+    fun verbFramePhrases(typed: String): List<String> {
+        val t = verbFrameTokens(typed); val last = t.lastOrNull() ?: return emptyList()
+        if (t.takeLast(2) == listOf("i","am")) return listOf("waiting for","working on","good","sorry","here","ready")
+        val next = verbFrameNextWords(typed)
+        if (next.firstOrNull() == "to") return listOf("to pay me","to help me","to call me","to come")
+        if (t.size >= 2 && t[t.size-2] == "the" && next.firstOrNull() == "me") return listOf("me some money","me") // no phrase-replacement insertion on Android; word row steers to me
+        if (t.size >= 3 && last == "me" && t[t.size-2] == "pay") return listOf("some money","the money","back")
+        if (next.firstOrNull() == "me") return listOf("me some money","me")
+        return emptyList()
+    }
+    val commonSentences = listOf("I will send it tomorrow","Thank you very much","Please wait a little","I understand","I will see what I can do","I am waiting for people to pay me","I am working on it","I am good, thanks","Please let me know","I will call you later","See you tomorrow","Good morning","How are you?","I am sorry","No problem","I will check and let you know","Please send me the details","I need some more time","I am on my way","Talk to you later")
+    fun commonSentenceContinuations(typed: String): List<String> {
+        val t = typed.trim().lowercase(); if (t.isEmpty()) return commonSentences.take(5)
+        return commonSentences.filter { it.lowercase().startsWith(t) }.map { it.drop(t.length).trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun contextualNextWords(sentence: String): List<String> {
+        val grammar = verbFrameNextWords(sentence); if (grammar.isNotEmpty()) return grammar
             val words = sentence.trim().lowercase().split(Regex("\\s+"))
                 .map { it.trim { c -> !c.isLetterOrDigit() && c != '\'' } }
                 .filter { it.isNotEmpty() }
@@ -1002,6 +1037,8 @@ class PersonalHistoryStore private constructor(context: Context) :
     fun prefixMatches(prefix: String, previousWord: String?, limit: Int = 4, includeUncensoredFallback: Boolean = true, contextBefore: String? = null): List<String> {
         var own = userWordPicks(prefix, previousWord, limit); if (prefix.isEmpty() && contextBefore != null) { val tokens = contextTokens(contextBefore); own = own.filter { personalNextWordAllowed(it.lowercase(), maxOf(1, userWordCount(it)), tokens) { savedSentenceTokens() } } }
         val base = prefixMatchesBase(prefix, previousWord, limit, includeUncensoredFallback, contextBefore)
+        val grammar = verbFrameNextWords(contextBefore ?: previousWord ?: "").filter { prefix.isEmpty() || it.startsWith(prefix.lowercase()) }
+        if (grammar.isNotEmpty()) return (grammar + own + base).distinctBy { it.lowercase() }.take(maxOf(limit, grammar.size))
         if (own.isEmpty()) return base
         val seen = HashSet<String>()
         return (own + base).filter { seen.add(it.lowercase()) }.take(limit)
@@ -1170,6 +1207,8 @@ class PersonalHistoryStore private constructor(context: Context) :
             // Reply triggers come from the other person's text, never from Jordan's own "Me:" lines.
             val recentCtx = lowerCtx.lines().filterNot { it.trimStart().startsWith("me:") }.joinToString("\n").takeLast(240)
             val reciprocalPairs = listOf(
+                "have any money" to listOf("I understand", "I will see what I can do", "Please wait a little"),
+                "no money" to listOf("I understand", "I will see what I can do", "Please wait a little"),
                 "good morning" to listOf("Good morning!", "Good morning! How are you?"),
                 "good afternoon" to listOf("Good afternoon!"),
                 "good evening" to listOf("Good evening!"),
@@ -1378,9 +1417,14 @@ class PersonalHistoryStore private constructor(context: Context) :
             commonContinuations.addAll(pool.filter { it.lowercase().startsWith(lastTypedLower) })
         }
 
+        val grammarBase = if (hasTrailingSpace) currentLine else verbFrameTokens(currentLine).dropLast(1).joinToString(" ")
+        var grammarPhrases = verbFramePhrases(grammarBase)
+        if (!hasTrailingSpace) grammarPhrases = grammarPhrases.filter { it.lowercase().startsWith(lastTypedLower) }
+        val restAll = rankedSaved + contextCompletions + commonSentenceContinuations(grammarBase) + commonContinuations
+        val restPhrases = if (grammarPhrases.isEmpty()) restAll else restAll.filter { verbFrameTokens(it).intersect(verbFrameTokens(currentLine).takeLast(3).toSet()).isNotEmpty() }
         val combined = mutableListOf<String>()
         val seen = HashSet<String>()
-        for (candidate in contextCompletions + commonContinuations + rankedSaved) {
+        for (candidate in grammarPhrases + restPhrases) {
             val clean = candidate.trim()
             val hasJunkToken = clean.split(Regex("\\s+")).any { token ->
                 val t = token.lowercase().trim { c -> !c.isLetterOrDigit() }

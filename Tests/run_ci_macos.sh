@@ -17,6 +17,9 @@ cp Sources/Resources/en_words_freq.txt "$TMP/"
 cp Sources/Resources/uncensored_words.zlib "$TMP/" 2>/dev/null || true
 cp Tests/shared_vectors.json "$TMP/"
 (cd "$TMP" && ./phrase_row)
+cp Tests/verb_frames.swift "$TMP/main.swift"
+swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift "$TMP/main.swift" -o "$TMP/verb_frames"
+(cd "$TMP" && ./verb_frames)
 echo "core logic OK"
 
 echo "=== Mac autocorrect mock ==="

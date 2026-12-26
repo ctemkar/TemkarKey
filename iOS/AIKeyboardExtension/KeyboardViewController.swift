@@ -1995,7 +1995,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
 
         let typedSentence = lastSentenceContext.trimmingCharacters(in: .whitespacesAndNewlines)
-        if selected.contains(" "), typedSentence.split(separator: " ").count >= 2,
+        if PersonalHistoryStore.isVerbFrameRepair(typed: raw, selected: selected) { let trimmedRaw = raw.trimmingCharacters(in: .whitespacesAndNewlines); let lastTwo = trimmedRaw.split(separator: " ").suffix(2); let deleteCount = (raw.count - trimmedRaw.count) + lastTwo.map { $0.count }.reduce(0, +) + 1; for _ in 0..<deleteCount { textDocumentProxy.deleteBackward() } } else if selected.contains(" "), typedSentence.split(separator: " ").count >= 2,
            selected.count > typedSentence.count, selected.lowercased().hasPrefix(typedSentence.lowercased()) {
             // Full-sentence recall: replace everything typed so far with the remembered sentence.
             let trailing = raw.count - raw.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression).count
