@@ -414,6 +414,9 @@ struct PhraseRowTests {
         check("reply-latest-them-wins", PersonalHistoryStore.latestIncomingMessage(context: "Them: Bạn ở đâu?\nTranslator: Where are you?\nThem: Thanks") == "Thanks", "")
         check("reply-comparison-first", store.replySuggestions(to: "I want to be like other people").first == "Don't compare yourself to them", "")
         check("reply-where-no-invented-location", !repWhere.contains("At home right now"), "\(repWhere)")
+        check("reply-have-grammar", store.replySuggestions(to: "Have you eaten?").first == "Yes, I have", "")
+        check("reply-condolence", store.replySuggestions(to: "I'm sorry to hear about your loss").first == "I'm sorry to hear that", "")
+        check("reply-morning-distinct", PersonalHistoryStore.dedupeNearDuplicatePhrases(store.replySuggestions(to: "Good morning"), limit: 3).count == 3, "")
         let replyVectors: [(String, String)] = [
             ("I don't have enough money", "I'm sorry to hear that"),
             ("I need money for food", "Do you have food now?"),

@@ -50,6 +50,7 @@ public static class ReplyComposer
         if (Has("like other people", "everyone else is doing", "other people are doing well"))
             return ["Don't compare yourself to them", "You're doing well in your own way", "What do you wish was different?"];
         if (Has("thank you", "thanks", "thx")) return ["You're welcome!", "Anytime!", "No problem"];
+        if (m.Contains("good morning")) return ["Good morning", "How did you sleep?", "Hope you slept well"];
         if (Has("where are you", "where should we")) return ["Where do you mean?", "I'm not sure yet", "Can I tell you later?"];
         if (Has("what time", "when should")) return ["What time suits you?", "Let me check", "Can we decide later?"];
         if (Has("are you free")) return ["Yes, I'm free!", "Sorry, I'm busy then.", "What time?"];

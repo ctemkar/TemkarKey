@@ -5811,9 +5811,12 @@ extension PersonalHistoryStore {
         if low.contains("how are you") { return Array(["I am good, thanks", "All good here", "Doing well, thanks"].prefix(limit)) }
         if low.contains("happy birthday") { return Array(["Thank you so much", "Thanks a lot", "Thank you"].prefix(limit)) }
         if low.contains("congratulations") || low.contains("congrats") { return Array(["Thank you", "Thanks a lot", "Appreciate it"].prefix(limit)) }
-        if low.contains("good morning") { return Array(["Good morning", "Morning", "Good morning, thanks"].prefix(limit)) }
+        if low.contains("good morning") { return Array(["Good morning", "How did you sleep?", "Hope you slept well"].prefix(limit)) }
         if low.contains("good night") { return Array(["Good night", "Night", "Sleep well"].prefix(limit)) }
         if low.contains("see you tomorrow") || low.contains("see you later") { return Array(["See you then", "See you", "Sounds good"].prefix(limit)) }
+        if ["passed away", "sorry for your loss", "sorry to hear", "condolences", "funeral"].contains(where: { low.contains($0) }) {
+            return Array(["I'm sorry to hear that", "I'm sorry for your loss", "Please take care"].prefix(limit))
+        }
         if first == "sorry" || low.contains("i am sorry") { return Array(["No worries", "All good", "No problem"].prefix(limit)) }
         if low.contains("what time") { return Array(["What time suits you?", "Let me check", "Can we decide later?"].prefix(limit)) }
         let isQ = m.contains("?")
@@ -5862,7 +5865,7 @@ extension PersonalHistoryStore {
         } else if isQ && first == "where" {
             out = ["Where do you mean?", "I'm not sure yet", "Can I tell you later?"]
         } else if isQ && (first == "did" || first == "have" || first == "has") {
-            out = ["Yes, I did", "Not yet", "Let me check"]
+            out = [first == "did" ? "Yes, I did" : first == "have" ? "Yes, I have" : "Yes, it has", "Not yet", "Let me check"]
         } else if isQ && (low.hasPrefix("do you want") || low.hasPrefix("would you like") || low.hasPrefix("want to") || low.hasPrefix("wanna") || low.hasPrefix("shall we")) {
             out = ["Yes, sounds good", "Maybe later", "Not really, thanks"]
         } else if isQ && ["is", "are", "was", "were", "do", "does", "will", "would", "can", "could", "should", "have", "has"].contains(first) {
