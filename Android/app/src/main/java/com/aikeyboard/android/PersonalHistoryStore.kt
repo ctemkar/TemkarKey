@@ -1704,9 +1704,9 @@ class PersonalHistoryStore private constructor(context: Context) :
         } else {
             val esc = prefix.lowercase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             readableDatabase.rawQuery(
-                "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE ? ESCAPE '\\' AND v.display != ? " +
+                "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE ? ESCAPE '\\' AND (v.lower != ? OR v.count >= 3) " +
                     "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = ? AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT ?;",
-                arrayOf(esc + "%", prefix, prev, (limit * 12).toString())
+                arrayOf(esc + "%", prefix.lowercase(), prev, (limit * 12).toString())
             ).use { c ->
                 while (c.moveToNext()) {
                     val w = c.getString(0); val lw = w.lowercase()

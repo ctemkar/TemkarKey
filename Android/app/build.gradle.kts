@@ -8,11 +8,14 @@ plugins {
 android {
     namespace = "com.aikeyboard.android"
     compileSdk = 37
+    useLibrary("android.test.runner")
+    useLibrary("android.test.base")
 
     defaultConfig {
         applicationId = "com.aikeyboard.android"
         minSdk = 26
         targetSdk = 37
+        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
         // Visible version 1.N comes from ../VERSION; versionCode = 100 + N always increases; the stamp stays internal.
         val appVer = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.1"
         val minor = appVer.substringAfter('.', "1").toIntOrNull() ?: 1

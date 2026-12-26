@@ -212,15 +212,24 @@ final class PredictorEngine: @unchecked Sendable {
             guard let self, !token.isCancelled else { return }
 
             let envContext = self.buildEnvironmentContext() ?? ""
-            let convContext = [previousContext, envContext].filter { !$0.isEmpty }.joined(separator: "\n")
+            let incomingHook = self.e2eIncomingHook()
+            let convContext = [previousContext, envContext, incomingHook].filter { !$0.isEmpty }.joined(separator: "\n")
             // 1.7: the other person's latest message (window text; his own lines above in this field are not it).
             let incoming: String? = PersonalHistoryStore.latestIncomingMessage(
-                context: envContext + "\n" + self.e2eIncomingHook(),
+                context: envContext + "\n" + incomingHook,
                 ownRecent: previousContext.components(separatedBy: "\n"), typed: sentence)
             let replies: [String] = incoming.map { self.store.replySuggestions(to: $0) } ?? []
             if trimmed.isEmpty && !allowEmptyContext && replies.isEmpty {
-                // No conversation to answer: same as before (starter words only).
-                let g = self.store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: true, have: [], count: 3)
+                #if os(macOS)
+                let secure = IsSecureEventInputEnabled()
+                let hasCapturedContext = WindowContextReader.shared.hasCapturedContext
+                #else
+                let secure = RemoteLLM.inSecureField
+                let hasCapturedContext = false
+                #endif
+                let g = secure ? [] : hasCapturedContext
+                    ? self.store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: true, have: [], count: 3)
+                    : PersonalHistoryStore.greetingStarters(hour: Calendar.current.component(.hour, from: Date()), hasContext: false, secure: secure)
                 DispatchQueue.main.async { guard !token.isCancelled else { return }; completion(g) }
                 return
             }
@@ -332,7 +341,7 @@ final class PredictorEngine: @unchecked Sendable {
             // Phrases must fit the sentence: none while a word is half typed (no "The pills still
             // don't show up..." after "th"), and after a space only short ones led by a top word.
             let prevTokenForPhrases = ctxSentence.split(separator: " ").last.map(String.init) ?? ""
-            let hasConvSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || convContext.contains("Visible:")
+            let hasConvSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || incoming != nil
             let rawHistory = self.store.sentenceMatches(startingWith: ctxSentence, conversationContext: convContext, limit: 8)
                 .map { self.clipLine($0) }.filter { !$0.isEmpty }
             var rawSentenceMatches = self.store.relevantPhrases(
@@ -443,7 +452,7 @@ final class PredictorEngine: @unchecked Sendable {
                 : (midWords + phraseList + Array(wordsFinal.dropFirst(midWords.count))))
             var immediate = self.showable(immediateList, recalled: recalled + replyNow + confNow, prefix: prefix, context: completionContext)
         // v1.59: pin LAST on the final row.
-        if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); immediate = PersonalHistoryStore.pinContextPick(immediate, prefix: prefix, context: previousContext, atStart: atStart) }
+        if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); immediate = PersonalHistoryStore.pinContextPick(immediate, prefix: prefix, context: convContext, atStart: atStart) }
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
@@ -530,7 +539,7 @@ final class PredictorEngine: @unchecked Sendable {
             }
 
             #if canImport(llama) && !targetEnvironment(simulator)
-            let hasConversationSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || convContext.contains("Visible:")
+            let hasConversationSignal = !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || incoming != nil
             guard trimmed.count >= 4 || (trimmed.isEmpty && (hasConversationSignal || incoming != nil)) else { return }
             let llmStart = Date()
             let continuations = self.generateContinuations(
@@ -588,7 +597,7 @@ final class PredictorEngine: @unchecked Sendable {
                 }
                 var final = self.showable(finalList, recalled: recalled + replyNow + llmReplies.prefix(1), prefix: prefix, context: completionContext)
         // v1.59: pin LAST on the final row.
-        if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); final = PersonalHistoryStore.pinContextPick(final, prefix: prefix, context: previousContext, atStart: atStart) }
+        if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); final = PersonalHistoryStore.pinContextPick(final, prefix: prefix, context: convContext, atStart: atStart) }
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
                     completion(final)
@@ -838,7 +847,8 @@ final class PredictorEngine: @unchecked Sendable {
     /// 1.7 e2e only: while the test sandbox flag exists, a sample incoming chat message from e2e_incoming.txt.
     private func e2eIncomingHook() -> String {
         if let v = ProcessInfo.processInfo.environment["AIKEYBOARD_TEST_INCOMING"], !v.isEmpty { return "Visible: " + v }   // offline replay only
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "" }
+        guard ProcessInfo.processInfo.environment["HPDB"] == nil,
+              let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "" }
         let dir = appSupport.appendingPathComponent("AIKeyboard")
         guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("e2e_sandbox.on").path),
               let t = try? String(contentsOf: dir.appendingPathComponent("e2e_incoming.txt"), encoding: .utf8) else { return "" }
@@ -848,7 +858,8 @@ final class PredictorEngine: @unchecked Sendable {
 
     private func buildEnvironmentContext() -> String? {
         var parts: [String] = []
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+        if ProcessInfo.processInfo.environment["HPDB"] == nil,
+           let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             let ctxURL = appSupport.appendingPathComponent("AIKeyboard/context.txt")
             if let custom = try? String(contentsOf: ctxURL, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -897,7 +908,9 @@ final class PredictorEngine: @unchecked Sendable {
         // v1.12: Mac shows only real completed words, no literal-typed first slot (iOS/Android keep it).
         if !prefix.isEmpty {
             _ = self.store.isRealCompletedWord(prefix)
-            deduped.removeAll { !$0.contains(" ") && $0.caseInsensitiveCompare(prefix) == .orderedSame }
+            if store.userVocabCount(prefix.lowercased()) < 3 {
+                deduped.removeAll { !$0.contains(" ") && $0.caseInsensitiveCompare(prefix) == .orderedSame }
+            }
         }
         #endif
         var out = Array(deduped.map { CandidateCasing.normalize(candidate: $0, typedPrefix: prefix, context: context) }.prefix(6))

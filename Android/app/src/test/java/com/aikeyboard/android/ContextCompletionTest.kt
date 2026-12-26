@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContextCompletionTest {
+    @Test fun greetingsByLocalHourAndContext() {
+        for ((hour, greeting) in listOf(0 to "Good morning", 11 to "Good morning", 12 to "Good afternoon",
+            16 to "Good afternoon", 17 to "Good evening", 23 to "Good evening")) {
+            assertEquals(listOf(greeting, "Hello", "Hi", "How are you?", "Hey"), greetingStarters(hour, false, false))
+        }
+        assertTrue(greetingStarters(9, true, false).isEmpty())
+        assertTrue(greetingStarters(9, false, true).isEmpty())
+    }
     @Test fun tellMeDoneSingleLetter() {
         assertEquals("done", contextWordMatches("d", "Tell me done", 4).first())
     }

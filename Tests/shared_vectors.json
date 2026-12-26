@@ -12,6 +12,24 @@
   "cases": [
     {
       "kind": "prefix_matches",
+      "name": "frequently typed exact word beats dictionary extensions",
+      "recordWords": ["done", "done", "done", "done", "done", "done", "done", "done", "done", "done"],
+      "prefix": "done",
+      "previousWord": "",
+      "contextBefore": "",
+      "expectFirst": "done"
+    },
+    {
+      "kind": "prefix_matches",
+      "name": "frequently typed word completes a short prefix",
+      "recordWords": ["done", "done", "done", "done", "done", "done", "done", "done", "done", "done"],
+      "prefix": "d",
+      "previousWord": "",
+      "contextBefore": "",
+      "expectFirst": "done"
+    },
+    {
+      "kind": "prefix_matches",
       "name": "personal-history leak gate: vietnam must not surface in an unrelated context",
       "recordSentences": [
         "i live in vietnam",

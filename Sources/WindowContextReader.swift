@@ -1,12 +1,18 @@
 import Cocoa
 import ApplicationServices
+import Carbon
 
 final class WindowContextReader: @unchecked Sendable {
     static let shared = WindowContextReader()
 
     private var lastFetchTime: CFTimeInterval = 0
     private var cachedContext: String = ""
+    private var diagnostic = "not captured yet"
+    private var captured = false
+    private var cachedPID: pid_t?
+    private var cachedWindow: AXUIElement?
     private let lock = NSLock()
+    private let fetchLock = NSLock()
     private var axEnabledPIDs = Set<pid_t>()
 
     private init() {}
@@ -15,17 +21,84 @@ final class WindowContextReader: @unchecked Sendable {
     var hasCapturedContext: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return cachedContext.contains("Visible:")
+        return captured
+    }
+
+    var lastDiagnostic: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return diagnostic
+    }
+
+    var captureStatus: (captured: Bool, reason: String, context: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (captured, diagnostic, captured ? cachedContext : "")
+    }
+
+    private func save(_ summary: String, pid: pid_t?, window: AXUIElement? = nil, captured: Bool, reason: String) {
+        lock.lock()
+        cachedContext = summary
+        cachedPID = pid
+        cachedWindow = window
+        self.captured = captured
+        diagnostic = reason
+        lastFetchTime = CFAbsoluteTimeGetCurrent()
+        lock.unlock()
+    }
+
+    static func captureResult(trusted: Bool, hasWindow: Bool, textCount: Int) -> (captured: Bool, reason: String) {
+        if !trusted { return (false, "Accessibility not trusted") }
+        if textCount > 0 { return (true, "captured visible text") }
+        return (false, hasWindow ? "no visible AX text after retries" : "no focused or unambiguous window")
+    }
+
+    private func windowForApp(_ app: AXUIElement) -> AXUIElement? {
+        var ref: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &ref) != .success {
+            _ = AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &ref)
+        }
+        if let ref { return (ref as! AXUIElement) }
+        var windowsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+           let windows = windowsRef as? [AXUIElement], windows.count == 1 { return windows[0] }
+        return nil
     }
 
     /// Returns a compact, cached summary of the active app, window title, and (if Accessibility
     /// permission is granted) nearby visible text in the focused window.
     func currentWindowContext() -> String {
         // Offline replay (HPDB set) must not walk Accessibility: a busy frontmost app can hang past the 4s predict timeout.
-        if ProcessInfo.processInfo.environment["HPDB"] != nil { return "" }
+        fetchLock.lock()
+        defer { fetchLock.unlock() }
+        if ProcessInfo.processInfo.environment["HPDB"] != nil {
+            save("", pid: nil, captured: false, reason: "disabled for offline replay")
+            return ""
+        }
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else {
+            save("", pid: nil, captured: false, reason: "no frontmost application")
+            return ""
+        }
+        if IsSecureEventInputEnabled() {
+            save("", pid: frontApp.processIdentifier, captured: false, reason: "secure field")
+            return ""
+        }
+        let trusted = AXIsProcessTrusted()
+        let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, 0.15)
+        let currentWindow = trusted ? windowForApp(appElement) : nil
+        if trusted {
+            var focusedRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+               let focusedRef, stringAttribute(kAXSubroleAttribute, on: focusedRef as! AXUIElement) == (kAXSecureTextFieldSubrole as String) {
+                save("", pid: frontApp.processIdentifier, captured: false, reason: "secure field")
+                return ""
+            }
+        }
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
-        if now - lastFetchTime < 1.5, !cachedContext.isEmpty {
+        if trusted, let currentWindow, let cachedWindow, CFEqual(currentWindow, cachedWindow),
+           cachedPID == frontApp.processIdentifier, now - lastFetchTime < (captured ? 1.5 : 0.3) {
             let result = cachedContext
             lock.unlock()
             return result
@@ -33,24 +106,31 @@ final class WindowContextReader: @unchecked Sendable {
         lock.unlock()
 
         var parts: [String] = []
-        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return "" }
         if let appName = frontApp.localizedName, !appName.isEmpty {
             parts.append("App: \(appName)")
         }
 
-        if AXIsProcessTrusted() {
-            let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
+        var foundWindow = false
+        var usedWindow: AXUIElement?
+        var snippets: [String] = []
+        var secure = false
+        if trusted {
             // Chromium / Electron apps (Grok Bot, Slack, Discord, Chrome) only build their accessibility tree when asked.
             if !axEnabledPIDs.contains(frontApp.processIdentifier) {
                 AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
                 AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
                 axEnabledPIDs.insert(frontApp.processIdentifier)
+                Thread.sleep(forTimeInterval: 0.15)
             }
-            var focusedWindowRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
-               let windowEl = focusedWindowRef {
-                let win = windowEl as! AXUIElement
-                if let title = stringAttribute(kAXTitleAttribute, on: win), !title.isEmpty {
+            for attempt in 0...2 {
+                if attempt > 0 {
+                    Thread.sleep(forTimeInterval: 0.15 * Double(attempt))
+                    AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                }
+                guard let win = windowForApp(appElement) else { continue }
+                foundWindow = true
+                usedWindow = win
+                if attempt == 0, let title = stringAttribute(kAXTitleAttribute, on: win), !title.isEmpty {
                     parts.append("Window: \(String(title.prefix(80)))")
                 }
 
@@ -60,41 +140,49 @@ final class WindowContextReader: @unchecked Sendable {
                    let focusedEl = focusedRef {
                     let el = focusedEl as! AXUIElement
                     focusedElement = el
+                    if stringAttribute(kAXSubroleAttribute, on: el) == (kAXSecureTextFieldSubrole as String) {
+                        secure = true
+                        break
+                    }
                     let focusedHint = stringAttribute(kAXPlaceholderValueAttribute, on: el)
                         ?? stringAttribute(kAXDescriptionAttribute, on: el)
                         ?? stringAttribute(kAXTitleAttribute, on: el)
-                    if let focusedHint, !focusedHint.isEmpty {
+                    if attempt == 0, let focusedHint, !focusedHint.isEmpty {
                         parts.append("Field: \(String(focusedHint.prefix(60)))")
                     }
-                    if let focusedVal = stringAttribute(kAXValueAttribute, on: el), focusedVal.count >= 4 {
+                    if attempt == 0, let focusedVal = stringAttribute(kAXValueAttribute, on: el), focusedVal.count >= 4 {
                         let single = focusedVal.replacingOccurrences(of: "\n", with: " ")
                         parts.append("Focused: \(String(single.suffix(120)))")
                     }
                 }
 
                 // Collect recent visible text snippets from the window (e.g. recent chat lines)
-                var snippets: [String] = []
                 // The other person's messages: skip the field being typed in and secure fields.
-                collectVisibleText(from: win, depth: 0, maxDepth: 40, skip: focusedElement, into: &snippets)
-                if !snippets.isEmpty {
-                    let cleaned = Self.cleanWindowTexts(snippets)
-                let kept = cleaned.count <= 20 ? cleaned : Array(cleaned.prefix(5)) + Array(cleaned.suffix(15))
-                let joined = kept.joined(separator: " | ")
-                    parts.append("Visible: \(joined.count <= 1400 ? joined : String(joined.prefix(400)) + " | " + String(joined.suffix(1000)))")
-                }
+                var visited = 0
+                collectVisibleText(from: win, depth: 0, maxDepth: 70, skip: focusedElement, into: &snippets,
+                                   visited: &visited, deadline: CFAbsoluteTimeGetCurrent() + 0.8)
+                snippets = Self.cleanWindowTexts(snippets)
+                if !snippets.isEmpty { break }
             }
         }
 
+        if secure {
+            save("", pid: frontApp.processIdentifier, captured: false, reason: "secure field")
+            return ""
+        }
+        if !snippets.isEmpty {
+            let kept = snippets.count <= 20 ? snippets : Array(snippets.prefix(5)) + Array(snippets.suffix(15))
+            let joined = kept.joined(separator: " | ")
+            parts.append("Visible: \(joined.count <= 1400 ? joined : String(joined.prefix(400)) + " | " + String(joined.suffix(1000)))")
+        }
         // 1.7: a notification banner from this same app ("Anna: Are you free at 5?") is the newest incoming message.
-        if AXIsProcessTrusted(), let appName = frontApp.localizedName, let banner = latestBanner(forAppNamed: appName) {
+        if trusted, let appName = frontApp.localizedName, let banner = latestBanner(forAppNamed: appName) {
             if !parts.contains(where: { $0.hasPrefix("Visible: ") }) { parts.append("Visible: " + banner) } else { parts.append(banner) }
+            snippets.append(banner)
         }
         let summary = parts.joined(separator: " | ")
-        Self.lastDiagnostic = summary.isEmpty ? (AXIsProcessTrusted() ? "empty: no visible AX text collected" : "empty: Accessibility not trusted") : "captured (summary.count) chars"
-        lock.lock()
-        lastFetchTime = now
-        cachedContext = summary
-        lock.unlock()
+        let result = Self.captureResult(trusted: trusted, hasWindow: foundWindow, textCount: snippets.count)
+        save(summary, pid: frontApp.processIdentifier, window: usedWindow, captured: result.captured, reason: result.reason)
         return summary
     }
 
@@ -107,7 +195,9 @@ final class WindowContextReader: @unchecked Sendable {
         guard AXUIElementCopyAttributeValue(el, kAXWindowsAttribute as CFString, &winsRef) == .success,
               let wins = winsRef as? [AXUIElement], !wins.isEmpty else { return nil }
         var texts: [String] = []
-        for w in wins.prefix(3) { collectVisibleText(from: w, depth: 0, maxDepth: 12, skip: nil, into: &texts) }
+        var visited = 0
+        let deadline = CFAbsoluteTimeGetCurrent() + 0.3
+        for w in wins.prefix(3) { collectVisibleText(from: w, depth: 0, maxDepth: 12, skip: nil, into: &texts, visited: &visited, deadline: deadline) }
         guard texts.count >= 2 else { return nil }
         let low = appName.lowercased()
         // Banner text order: app name, sender/title, body (optionally a time). Require the app to match.
@@ -138,7 +228,6 @@ final class WindowContextReader: @unchecked Sendable {
         }
         return Array(out.suffix(40))
     }
-    static private(set) var lastDiagnostic = "not captured yet"
     private func stringAttribute(_ attr: String, on element: AXUIElement) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success,
@@ -147,8 +236,9 @@ final class WindowContextReader: @unchecked Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func collectVisibleText(from element: AXUIElement, depth: Int, maxDepth: Int, skip: AXUIElement? = nil, into out: inout [String]) {
-        guard depth <= maxDepth, out.count < 90 else { return }
+    private func collectVisibleText(from element: AXUIElement, depth: Int, maxDepth: Int, skip: AXUIElement? = nil, into out: inout [String], visited: inout Int, deadline: CFTimeInterval) {
+        guard depth <= maxDepth, visited < 5000, CFAbsoluteTimeGetCurrent() < deadline else { return }
+        visited += 1
         if let skip, CFEqual(skip, element) { return }
         if stringAttribute(kAXSubroleAttribute, on: element) == (kAXSecureTextFieldSubrole as String) { return }
 
@@ -164,6 +254,7 @@ final class WindowContextReader: @unchecked Sendable {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !singleLine.isEmpty, out.last != singleLine {
                     out.append(String(singleLine.suffix(220)))
+                    if out.count > 180 { out.removeFirst() }
                 }
             }
         }
@@ -172,11 +263,9 @@ final class WindowContextReader: @unchecked Sendable {
         guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement] else { return }
 
-        // Focus on the tail of child lists where recent messages/content usually live
-        let slice = children.count > 40 ? Array(children.suffix(40)) : children
-        for child in slice {
-            if out.count >= 180 { break }
-            collectVisibleText(from: child, depth: depth + 1, maxDepth: maxDepth, skip: skip, into: &out)
+        for child in children {
+            if visited >= 5000 || CFAbsoluteTimeGetCurrent() >= deadline { break }
+            collectVisibleText(from: child, depth: depth + 1, maxDepth: maxDepth, skip: skip, into: &out, visited: &visited, deadline: deadline)
         }
     }
 }

@@ -67,6 +67,7 @@ class AIKeyboardService : InputMethodService() {
     private var currentPhrases: List<String> = emptyList()
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
+    private var activePinContext: String = ""
     private var cloudQueryGeneration = 0
     private var lastCommittedWord: String? = null
     private var isShifted = false
@@ -215,10 +216,6 @@ class AIKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        // seedEmptyOpeners: blank field must never show an empty bar
-        if ((currentInputConnection?.getTextBeforeCursor(8, 0)?.toString() ?: "").isEmpty()) {
-            updateCandidateBar(listOf("I", "The", "You", "It", "We", "Can"), emptyList())
-        }
         AppSuggester.refresh(applicationContext)
         val latest = loadKeyboardSize()
         if (latest != keyboardSize) {
@@ -748,10 +745,10 @@ class AIKeyboardService : InputMethodService() {
     private fun schedulePredictions() {
         cloudQueryGeneration += 1
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
-        // emptyBarOpeners: blank field must show something immediately (debounce can miss the first empty paint).
-        val beforeNow = currentInputConnection?.getTextBeforeCursor(8, 0)?.toString().orEmpty()
-        if (beforeNow.isEmpty()) {
-            updateCandidateBar(listOf("I", "The", "You", "It", "We", "Can"), emptyList())
+        activePinContext = ""
+        if (isSecureField()) {
+            updateCandidateBar(emptyList(), emptyList())
+            return
         }
         if (isSearchField() && !isSecureField()) {
             val q = currentInputConnection?.getTextBeforeCursor(60, 0)?.toString().orEmpty()
@@ -865,6 +862,18 @@ class AIKeyboardService : InputMethodService() {
             val fullContext = listOf(ownRecent.joinToString("\n") { "Me: " + it }, notifContext, screenContext, afterCursor, pastedContext, fieldHint)
                 .filter { it.isNotBlank() }
                 .joinToString("\n")
+            activePinContext = listOf(ownRecent.joinToString("\n") { "Me: " + it }, notifContext, screenContext, afterCursor, pastedContext)
+                .filter { it.isNotBlank() }.joinToString("\n")
+            val hasIncomingConversation = screenContext.isNotBlank() || pastedContext.isNotBlank() || afterCursor.isNotBlank() ||
+                notifContext.isNotBlank()
+            if (ctxSentence.isBlank() && !searchApps) {
+                val starters = greetingStarters(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+                    hasIncomingConversation, isSecureField())
+                if (starters.isNotEmpty()) {
+                    updateCandidateBar(starters, emptyList())
+                    return@Runnable
+                }
+            }
             val phrases = store.sentenceMatches(ctxSentence, conversationContext = fullContext, limit = 6)
 
             val keepCap = prefix.firstOrNull()?.isUpperCase() == true || (prefix.isEmpty() && isShifted)
@@ -924,7 +933,7 @@ class AIKeyboardService : InputMethodService() {
             val nbWords = if (typoPrefixMatches.isEmpty() && prefix.length >= 2 && (!store.isKnownWord(prefix) || prefix.length == 2)) store.neighborTypoMatches(prefix, prevWord, 1) else emptyList()
             val wordsForNb = store.withLiteralAndPossessives(store.refineWordRow(store.preferCommonPrefixOrder(uniqueWords, prefix), prefix, ctxSentence), prefix)
             val uniqueWordsNb = if (nbWords.isEmpty()) wordsForNb else run {
-                val uniqueWords = pinContextPick(wordsForNb, prefix, fullContext, atSentenceStart)
+                val uniqueWords = pinContextPick(wordsForNb, prefix, activePinContext, atSentenceStart)
                 val top = matchCase(nbWords[0]); val lpN = prefix.lowercase()
                 // 1.5: only common words or his own count as real completions ("oswald" does not);
                 // 2 letters that start common words ("bi" -> big, bill) get no correction.
@@ -938,8 +947,6 @@ class AIKeyboardService : InputMethodService() {
             val recalled = if (isSecureField()) null else store.recalledSentence(sentence)
             currentRecalled = recalled
 
-            val hasIncomingConversation = screenContext.isNotBlank() || pastedContext.isNotBlank() || afterCursor.isNotBlank() ||
-                notifContext.isNotBlank()
             val hasConversation = hasIncomingConversation || ownRecent.isNotEmpty()
             // Never suggest something already sent in this conversation.
             val alreadySent = ownRecent.map { it.lowercase().trim() }.toSet()
@@ -980,7 +987,7 @@ class AIKeyboardService : InputMethodService() {
                 }
             }
 
-            val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(pinContextPick(uniqueWordsNb, prefix, fullContext, atSentenceStart), uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
+            val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(pinContextPick(uniqueWordsNb, prefix, activePinContext, atSentenceStart), uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
             // 1.7: after align (which keeps phrases that extend word pills), put reply-to-message phrases first.
             var aligned = aligned0
             if (!isSecureField()) {
@@ -1068,8 +1075,8 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun updateCandidateBar(words: List<String>, phrases: List<String>) {
-        var words = words
-        var phrases = phrases
+        var words = if (isSecureField()) emptyList() else words
+        var phrases = if (isSecureField()) emptyList() else phrases
         val typedPrefix = getCurrentWordPrefix()
         val textBefore = currentInputConnection?.getTextBeforeCursor(400, 0)?.toString().orEmpty()
         val completionContext = if (typedPrefix.isNotEmpty() && textBefore.endsWith(typedPrefix, ignoreCase = true)) {
@@ -1081,14 +1088,20 @@ class AIKeyboardService : InputMethodService() {
             if (phrase.startsWith("ⓘ") || !phrase.contains(' ')) phrase
             else store.completionPhrase(phrase, completionContext)
         }.filter { it.startsWith("ⓘ") || GrammarNumberAgreement.isValidPhrase(completionContext, it, store::isKnownWord) }, 3)
-        if (typedPrefix.isNotEmpty()) words = store.withLiteralAndPossessives(words, typedPrefix)
+        if (typedPrefix.isNotEmpty() && !isSecureField()) words = store.withLiteralAndPossessives(words, typedPrefix)
+        if (typedPrefix.isNotEmpty() && !searchApps && !isSecureField()) {
+            val beforePrefix = if (lastSentenceContext.endsWith(typedPrefix, ignoreCase = true))
+                lastSentenceContext.dropLast(typedPrefix.length).trimEnd() else lastSentenceContext.trimEnd()
+            val atStart = beforePrefix.isEmpty() || beforePrefix.lastOrNull()?.let { it in ".!?" } == true
+            words = pinContextPick(words, typedPrefix, activePinContext, atStart)
+        }
         if (typedPrefix.isEmpty() && !isSecureField()) {
             val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString().orEmpty()
             val sent = before.substringAfterLast('\n').split(Regex("(?<=[.!?])\\s+")).last()
             val conf = confirmationContinuations(sent)
             if (conf.isNotEmpty()) { val sc = HashSet<String>(); phrases = (conf + phrases).filter { sc.add(it.lowercase()) }.take(3) }
         }
-        if (words.isEmpty() && phrases.isEmpty()) {
+        if (words.isEmpty() && phrases.isEmpty() && !isSecureField()) {
             // Never empty bar: show common sentence openers on a blank field.
             words = listOf("I", "The", "You", "It", "We", "Can")
         }
@@ -1099,7 +1112,7 @@ class AIKeyboardService : InputMethodService() {
             if (before.isEmpty() || before.endsWith(" ")) "" else before.split(" ").last()
         }
         val hasLit = typedForCollapse.isNotEmpty() && words.firstOrNull() == typedForCollapse
-        val collapseN = if (hasLit) 4 else 3
+        val collapseN = if (words.getOrNull(3) == "How are you?") 5 else if (hasLit) 4 else 3
         val shown = if (!expandedWordMore && words.size > collapseN) words.take(collapseN) else words
         currentCandidates = shown
         currentPhrases = phrases

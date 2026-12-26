@@ -140,10 +140,10 @@ public sealed partial class PersonalHistoryStore
             else
             {
                 var esc = prefix.ToLowerInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
-                cmd.CommandText = "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE $pat ESCAPE '\\' AND v.display != $typed " +
+                cmd.CommandText = "SELECT v.display, v.count FROM user_vocab v WHERE v.lower LIKE $pat ESCAPE '\\' AND (v.lower != $typed OR v.count >= 3) " +
                     "ORDER BY (SELECT COUNT(*) FROM user_pairs p WHERE p.prev = $p AND p.lower = v.lower) DESC, (v.count + CASE WHEN v.last_used > strftime('%s','now') - 86400 THEN 12 WHEN v.last_used > strftime('%s','now') - 259200 THEN 8 WHEN v.last_used > strftime('%s','now') - 604800 THEN 4 ELSE 0 END) DESC, v.last_used DESC LIMIT $lim;";
                 cmd.Parameters.AddWithValue("$pat", esc + "%");
-                cmd.Parameters.AddWithValue("$typed", prefix);
+                cmd.Parameters.AddWithValue("$typed", prefix.ToLowerInvariant());
                 cmd.Parameters.AddWithValue("$p", prev);
             }
             cmd.Parameters.AddWithValue("$lim", string.IsNullOrEmpty(prefix) ? limit : limit * 12);

@@ -40,6 +40,7 @@ Output will be in `Windows\dist\win-x64\AIKeyboard.exe`.
 ## Status
 
 The core engine and `Tests/WindowsHarness` are the deliverable in this repo today. The WPF app shell described above is planned and not yet in the repo, so the publish flow does not run yet.
+The eventual input host must detect secure/password fields and pass `secure: true` to the prediction API; the core cannot identify the focused field by itself.
 
 ## Commercial Packaging & Signing Notes
 

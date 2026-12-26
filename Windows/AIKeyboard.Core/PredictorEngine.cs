@@ -21,11 +21,13 @@ public sealed class PredictorEngine
         string previousContext,
         string prefix,
         string? previousWord,
-        Action<IReadOnlyList<string>> onResults)
+        Action<IReadOnlyList<string>> onResults,
+        bool secure = false)
     {
         _pendingCts?.Cancel();
+        if (secure) { onResults([]); return; }
         var trimmed = sentence.Trim();
-        if (!(previousWord != null && sentence.EndsWith(" ")) && trimmed.Length < 5 && prefix.Length < 1)
+        if (trimmed.Length > 0 && !(previousWord != null && sentence.EndsWith(" ")) && trimmed.Length < 5 && prefix.Length < 1)
         {
             // Never empty: guess common starters / completions instead of showing nothing.
             onResults(_store.GuessWords(prefix, previousWord ?? "", trimmed.Length == 0, [], 3));
@@ -56,8 +58,18 @@ public sealed class PredictorEngine
 
     /// <summary>Synchronous prediction (used by PredictAsync and tests). Finished typos are
     /// corrected before they are used as context; valid words are never treated as typos.</summary>
-    public List<string> Predict(string sentence, string previousContext, string prefix, string? previousWord)
+    public static List<string> GreetingStarters(int hour, bool hasContext, bool secure)
     {
+        if (hasContext || secure) return [];
+        var greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+        return [greeting, "Hello", "Hi", "How are you?", "Hey"];
+    }
+
+    public List<string> Predict(string sentence, string previousContext, string prefix, string? previousWord, bool secure = false)
+    {
+                if (secure) return [];
+                if (string.IsNullOrWhiteSpace(sentence) && string.IsNullOrWhiteSpace(previousContext))
+                    return GreetingStarters(DateTime.Now.Hour, hasContext: false, secure: false);
                 var ctxSentence = _store.CorrectedContext(sentence);
                 var effectivePrev = previousWord;
                 if (string.IsNullOrEmpty(prefix) && !string.IsNullOrEmpty(previousWord))
@@ -122,6 +134,7 @@ public sealed class PredictorEngine
                     ? AgreeRecalledSentence(sentence, c)
                     : OwnCase(AgreeCandidate(agreementContext, prefix, c))))
                 .Take(6).ToList();
+                if (prefix.Length > 0) shown = PersonalHistoryStore.PinContextPick(shown, prefix, previousContext, atStart).Take(6).ToList();
                 return shown.Count > 0 ? shown : ["the", "a", "to"];
     }
 
