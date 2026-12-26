@@ -28,7 +28,7 @@ swiftc -O -target arm64-apple-macosx14.0 \
   Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/CloudAISettings.swift Sources/AIKeyboardController.swift Sources/CandidatePanel.swift Sources/CaretGeometry.swift Tests/MacAutocorrectMock.swift \
   -o "$TMP/mock"
 cp Sources/Resources/en_words_freq.txt "$TMP/" 2>/dev/null || true
-(cd "$TMP" && ./mock) | tail -5
+(cd "$TMP" && HOME="$TMP" CFFIXED_USER_HOME="$TMP" ./mock) | tail -5
 echo "autocorrect mock OK"
 
 echo "=== iOS Swift syntax (parse only) ==="
