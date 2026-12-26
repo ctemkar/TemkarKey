@@ -1065,7 +1065,6 @@ final class PersonalHistoryStore: @unchecked Sendable {
             if hasJunkToken { continue }
             let wordCount = clean.split(separator: " ").count
             let isTerminalSingleWord = hasTrailingSpace && typedWords.count >= 2
-                && (clean.hasSuffix("?") || clean.hasSuffix("!") || clean.hasSuffix("."))
             guard wordCount >= 2 || isTerminalSingleWord else { continue }
             let key = clean.lowercased()
             if seen.insert(key).inserted {

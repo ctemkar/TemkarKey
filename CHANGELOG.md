@@ -1,5 +1,8 @@
 # TemkarKey changelog
 
+## v1.61 (202612260900) - 2026-12-26
+- Fix single-word sentence completion dropped unless it ended in punctuation: I will send it + space now offers tomorrow from personal history or the common fallback (Swift + Kotlin). This was the macOS CI failure on merged main after v1.60 (verb_frames common-or-personal-tomorrow / common-fallback returned empty); the PR-head macOS job had been cancelled, so it never ran there.
+
 ## v1.60 (202612260800) - 2026-12-26
 - Grammar-aware verb frames outrank history recall (Swift Mac+iOS, Kotlin, C#): "I am waiting for people " and "...people t" now put "to" first; repair frame "...people the pay " puts "me" first and phrase "to pay me" (iOS/Mac replace the wrong "the"; Android/Windows have no phrase-replacement insertion, so their phrase row steers with "me some money" and word row still puts "me" first); "to pay me s" puts "some" / "some money" first; "I am " offers waiting/working-type continuations, not "in the morning" as top phrase.
 - Conditional frequency-first top 5: personal sentences counted on-device from typed history (recordSentence) plus acceptance signal, ranked conditional on current context/prefix with existing recency decay, then a built-in common-English-sentences table (most frequent first, offline fallback). Globally frequent personal phrases with no overlap with the current tail are filtered when a grammar continuation exists, so they cannot beat a valid continuation. LLM reranking, where already configured/consented, remains asynchronous and never receives full history; instant suggestions use the local tables.
