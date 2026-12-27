@@ -956,7 +956,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             for item in orderedCandidates {
                 if seen.insert(item.lowercased()).inserted {
                     result.append(item)
-                    if result.count >= limit { break }
+                    if result.count >= 100 { break }
                 }
             }
             return result
@@ -1332,15 +1332,15 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let current = sentence.rangeOfCharacter(from: boundaries, options: .backwards).map { String(sentence[$0.upperBound...]) } ?? sentence
         let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return topPhraseSentences(allowPersonal: allowPersonal, limit: limit) }
-        var result = sentenceMatches(startingWith: typed, limit: limit)
+        var result = sentenceMatches(startingWith: typed, limit: 50)
         let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.count < limit, !word.isEmpty, word.lowercased() != typed.lowercased() {
-            for candidate in sentenceMatches(startingWith: word, limit: limit) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
+        if !word.isEmpty, word.lowercased() != typed.lowercased() {
+            for candidate in sentenceMatches(startingWith: word, limit: 50) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
                 result.append(candidate)
-                if result.count >= limit { break }
+                if result.count >= 100 { break }
             }
         }
-        return Array(result.prefix(limit))
+        return Array(result.filter { $0.lowercased().hasPrefix(typed.lowercased()) || (!word.isEmpty && $0.lowercased().hasPrefix(word.lowercased())) }.prefix(limit)) // matching only: never fill with unrelated top phrases
     }
 
     static func rankedPhraseDisplay(_ phrase: String, context: String) -> String {
