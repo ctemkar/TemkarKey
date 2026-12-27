@@ -179,7 +179,7 @@ final class PredictorEngine: @unchecked Sendable {
             guard !secure else { originalCompletion(items.filter { !$0.contains(" ") }); return }
             let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased())
                 ? String(sentence.dropLast(prefix.count)) : sentence
-            let ranked = store.topPhraseSentences(allowPersonal: true).map {
+            let ranked = store.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map {
                 PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
             }
             var seen = Set(ranked.map { $0.lowercased() })
