@@ -28,7 +28,7 @@ check("standalone i -> I", SentenceCapitalization.transformed("i", context: "and
 check("selected suggestion at start capitalized", CandidateCasing.normalize(candidate: "why", typedPrefix: "", context: "") == "Why")
 // 2 Done first with tell-me-done context
 let ctxDone = "Them: Please tell me when it is done"
-let doneWords = store.pinContextPick(["Do", "did", "will"], prefix: "D", context: ctxDone, atStart: true)
+let doneWords = PersonalHistoryStore.pinContextPick(["Do", "did", "will"], prefix: "D", context: ctxDone, atStart: true)
 check("Done first (tell-me-done)", doneWords.first == "Done", "\(doneWords)")
 // 3 You / You are / di dif diff
 let youNext = words("", "you", have: ["were", "want", "need"])
