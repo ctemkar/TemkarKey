@@ -1,5 +1,4 @@
 import Foundation
-import Carbon
 var failures = 0
 func check(_ name: String, _ ok: Bool, _ detail: String = "") { print("\(ok ? "PASS" : "FAIL") \(name) \(detail)"); if !ok { failures += 1 } }
 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("verbframes-\(UUID().uuidString).sqlite")
@@ -124,9 +123,6 @@ let windowFields = PersonalHistoryStore.panelDiagnosticFields(finalRow: windowPi
 check("window-context-done-pinned", windowPinnedRow.first == "Done" && windowFields.pinned, "\(windowPinnedRow)")
 setenv("AIKEYBOARD_TEST_INCOMING", "How are you?", 1)
 let replyRow = predict("", "", "")
-if !replyRow.contains("I am good, thanks") {
-    print("synthetic-reply-diagnostic secure=\(IsSecureEventInputEnabled()) junk=\(fresh.pillHasJunk("I am good, thanks", typedPrefix: ""))")
-}
 check("incoming-reply-not-greeting", replyRow.contains("I am good, thanks") && !replyRow.contains("Good morning"), "\(replyRow)")
 unsetenv("AIKEYBOARD_TEST_INCOMING")
 unsetenv("HPDB")
