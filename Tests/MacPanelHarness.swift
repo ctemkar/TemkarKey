@@ -27,6 +27,7 @@ final class PanelMockClient: NSObject, IMKTextInput {
     func firstRect(forCharacterRange range: NSRange, actualRange: UnsafeMutablePointer<NSRange>!) -> NSRect { NSRect(x: 0, y: 0, width: 1, height: 1) }
     func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
     func uniqueClientIdentifierString() -> String! { "panel-harness" }
+    
 }
 
 @main
@@ -66,3 +67,10 @@ struct MacPanelHarness {
         print("PASS Mac panel harness: all keystroke sequences")
     }
 }
+    extension PanelMockClient {
+    func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
+    func string(from range: NSRange, actualRange: UnsafeMutablePointer<NSRange>!) -> String! { "" }
+
+
+    }
+
