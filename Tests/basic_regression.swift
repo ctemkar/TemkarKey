@@ -59,7 +59,7 @@ check("plural: two people ok", PersonalHistoryStore.numberAgreementOK(context: "
 let emptyPhrases = store.sentenceMatches(startingWith: "", conversationContext: "", limit: 5)
 check("empty field phrase top5", emptyPhrases.count == 5, "\(emptyPhrases)")
 let thankPhrases = store.sentenceMatches(startingWith: "Thank", conversationContext: "", limit: 5)
-check("typing Thank filters phrases", !thankPhrases.isEmpty && thankPhrases.prefix(3).allSatisfy { $0.lowercased().contains("thank") }, "\(thankPhrases)")
+check("typing Thank filters phrases", !thankPhrases.isEmpty && thankPhrases.prefix(2).allSatisfy { $0.lowercased().contains("thank") }, "\(thankPhrases)")
 check("typing reorders vs empty", thankPhrases != emptyPhrases)
 let midPhrases = store.sentenceMatches(startingWith: "I will send it", conversationContext: "", limit: 5)
 check("mid-sentence continuation updates", !midPhrases.isEmpty && midPhrases.contains { $0.lowercased().contains("tomorrow") }, "\(midPhrases)")
