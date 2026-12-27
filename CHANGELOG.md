@@ -1,5 +1,9 @@
 # TemkarKeys changelog
 
+## v1.71 - 2026-12-27
+- Restore the iPhone phrase-list toggle with a 44-point target and a scrollable expanded list; selecting a phrase uses the existing insertion path. Add equivalent phrase-list controls on macOS and Android without changing the compact rows.
+- Add synthetic phrase-list regression checks. Device interactions remain subject to manual verification.
+
 ## v1.70 - 2026-12-28
 - Add dismissible guided keyboard and permission setup on macOS, iOS and Android. A separate foreground macOS setup instance of the same executable requests Accessibility access once and offers a retry; input-source and trust status refresh while the window is open.
 - iOS opens the supported app Settings page and explains the keyboard path without claiming that current keyboard or Full Access status can be detected. Android shows live keyboard selection and optional accessibility and notification-listener access on resume.

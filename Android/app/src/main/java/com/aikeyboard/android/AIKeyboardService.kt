@@ -23,6 +23,8 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.BaseAdapter
+import android.widget.ListView
 import android.widget.TextView
 import java.io.File
 
@@ -59,6 +61,10 @@ class AIKeyboardService : InputMethodService() {
     private var candidateRow: LinearLayout? = null
     private var phraseScrollView: HorizontalScrollView? = null
     private var phraseRow: LinearLayout? = null
+    private var phraseBar: LinearLayout? = null
+    private var phraseList: ListView? = null
+    private var phraseListButton: TextView? = null
+    private var expandedPhraseList = false
     private var keyboardRowsContainer: LinearLayout? = null
     private var sizeButton: TextView? = null
     private var pasteButton: TextView? = null
@@ -174,15 +180,18 @@ class AIKeyboardService : InputMethodService() {
         root.addView(topBar)
 
         // Separate horizontally scrollable sentence/phrase pill strip
-        val pScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
+        val pBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(34)
-            ).apply {
-                bottomMargin = dp(4)
-            }
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(34)
+            ).apply { bottomMargin = dp(4) }
+        }
+        val pScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f
+            )
         }
         val pRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -195,7 +204,28 @@ class AIKeyboardService : InputMethodService() {
         pScroll.addView(pRow)
         phraseScrollView = pScroll
         phraseRow = pRow
-        root.addView(pScroll)
+        pBar.addView(pScroll)
+        val listButton = makeUtilityButton("⌄", isDark).apply {
+            contentDescription = "Expand phrase list"
+            layoutParams = LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.MATCH_PARENT)
+            setOnClickListener {
+                expandedPhraseList = !expandedPhraseList
+                updateCandidateBar(allWordCandidates, currentPhraseInput, currentPhraseRowIsReply)
+            }
+        }
+        phraseListButton = listButton
+        pBar.addView(listButton)
+        phraseBar = pBar
+        root.addView(pBar)
+
+        val list = ListView(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(150)
+            ).apply { bottomMargin = dp(4) }
+        }
+        phraseList = list
+        root.addView(list)
 
         // Keyboard key rows
         val keysContainer = LinearLayout(this).apply {
@@ -221,6 +251,9 @@ class AIKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        expandedPhraseList = false
+        phraseList?.adapter = null
+        phraseList?.visibility = View.GONE
         autoSpaceBefore = null
         AppSuggester.refresh(applicationContext)
         val latest = loadKeyboardSize()
@@ -1236,9 +1269,10 @@ class AIKeyboardService : InputMethodService() {
         pScroll.scrollTo(0, 0)
 
         if (phrases.isEmpty()) {
-            pScroll.visibility = View.GONE
+            phraseBar?.visibility = View.GONE
+            expandedPhraseList = false
         } else {
-            pScroll.visibility = View.VISIBLE
+            phraseBar?.visibility = View.VISIBLE
             for (entry in entries) {
                 val pill = TextView(this).apply {
                     text = entry.display
@@ -1263,6 +1297,45 @@ class AIKeyboardService : InputMethodService() {
                 pRow.addView(pill)
             }
         }
+        phraseListButton?.apply {
+            text = if (expandedPhraseList) "⌃" else "⌄"
+            contentDescription = if (expandedPhraseList) "Close phrase list" else "Expand phrase list"
+        }
+        phraseList?.visibility = if (expandedPhraseList) View.VISIBLE else View.GONE
+        if (expandedPhraseList) {
+            val allSentences = store.phraseRowSentences(lastSentenceContext, typedPrefix, limit = Int.MAX_VALUE)
+            val listEntries = PhraseRow.expandedEntries(entries, allSentences, lastSentenceContext)
+            phraseList?.apply {
+                adapter = object : BaseAdapter() {
+                    override fun getCount() = listEntries.size
+                    override fun getItem(position: Int) = listEntries[position]
+                    override fun getItemId(position: Int) = position.toLong()
+                    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                        val item = (convertView as? TextView) ?: TextView(this@AIKeyboardService).apply {
+                            setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            gravity = Gravity.CENTER_VERTICAL
+                            minHeight = dp(44)
+                            setPadding(dp(12), dp(4), dp(12), dp(4))
+                        }
+                        item.text = listEntries[position].display
+                        return item
+                    }
+                }
+                setOnItemClickListener { _, _, position, _ ->
+                    val entry = listEntries[position]
+                    expandedPhraseList = false
+                    visibility = View.GONE
+                    phraseListButton?.apply {
+                        text = "⌄"
+                        contentDescription = "Expand phrase list"
+                    }
+                    insertCandidate(entry.full, sentencePhrase = !entry.isReply)
+                }
+            }
+        } else {
+            phraseList?.adapter = null
+        }
         rootLayout?.requestLayout()
     }
 
@@ -1271,9 +1344,12 @@ class AIKeyboardService : InputMethodService() {
         currentPhrases = emptyList()
         currentPhraseEntries = emptyList()
         currentPhraseInput = emptyList()
+        expandedPhraseList = false
         candidateRow?.removeAllViews()
         phraseRow?.removeAllViews()
-        phraseScrollView?.visibility = View.GONE
+        phraseBar?.visibility = View.GONE
+        phraseList?.adapter = null
+        phraseList?.visibility = View.GONE
     }
 
     /** His own remembered sentence currently shown first (Tab may take it); null otherwise. */

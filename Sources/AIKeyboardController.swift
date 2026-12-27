@@ -221,7 +221,10 @@ final class AIKeyboardController: IMKInputController {
                     if suggestions.isEmpty {
                         CandidatePanel.shared.hidePanel()
                     } else {
-                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays()) { [weak self] idx in
+                        let allPhrases = self.allRankedPhraseCandidates()
+                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays(), allRankedPhrases: allPhrases.map(\.display), allRankedPhraseValues: allPhrases.map(\.phrase), onPhraseSelect: { [weak self] display, phrase in
+                            self?.candidateSelected(NSAttributedString(string: display), rankedPhrase: phrase)
+                        }) { [weak self] idx in
                             guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                             self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                         }
@@ -275,7 +278,10 @@ final class AIKeyboardController: IMKInputController {
                             let initSel = self.initialTabIndex(for: suggestions)
                             self.selectedIndex = initSel
                             self.hasNavigatedCandidates = false
-                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays()) { [weak self] idx in
+                            let allPhrases = self.allRankedPhraseCandidates()
+                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays(), allRankedPhrases: allPhrases.map(\.display), allRankedPhraseValues: allPhrases.map(\.phrase), onPhraseSelect: { [weak self] display, phrase in
+                                self?.candidateSelected(NSAttributedString(string: display), rankedPhrase: phrase)
+                            }) { [weak self] idx in
                                 guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                                 self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                             }
@@ -375,7 +381,10 @@ final class AIKeyboardController: IMKInputController {
                 if !CandidatePanelDecision.shouldShow(candidates: suggestions, prefix: currentPrefix) {
                     CandidatePanel.shared.hidePanel()
                 } else {
-                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays()) { [weak self] idx in
+                    let allPhrases = self.allRankedPhraseCandidates()
+                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays(), allRankedPhrases: allPhrases.map(\.display), allRankedPhraseValues: allPhrases.map(\.phrase), onPhraseSelect: { [weak self] display, phrase in
+                        self?.candidateSelected(NSAttributedString(string: display), rankedPhrase: phrase)
+                    }) { [weak self] idx in
                         guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                         self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                     }
@@ -808,6 +817,10 @@ final class AIKeyboardController: IMKInputController {
     }
 
     override func candidateSelected(_ candidateString: NSAttributedString!) {
+        candidateSelected(candidateString, rankedPhrase: nil)
+    }
+
+    private func candidateSelected(_ candidateString: NSAttributedString!, rankedPhrase: String?) {
         guard let selected = candidateString?.string,
               let client = self.client() else { return }
 
@@ -842,8 +855,13 @@ final class AIKeyboardController: IMKInputController {
 
         let completionContext = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
             ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        let rankedSentence = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: !IsSecureEventInputEnabled()).first {
-            PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext) == selected
+        let rankedSentence: String?
+        if !IsSecureEventInputEnabled(), let rankedPhrase, PersonalHistoryStore.rankedPhraseDisplay(rankedPhrase, context: completionContext) == selected {
+            rankedSentence = rankedPhrase
+        } else {
+            rankedSentence = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: !IsSecureEventInputEnabled()).first {
+                PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext) == selected
+            }
         }
         let plan = rankedSentence.map {
             CandidateAcceptance.phrasePlan(selected: $0, sentence: lastSentenceContext, nextIsSpace: nextIsSpaceBefore)
@@ -898,6 +916,21 @@ final class AIKeyboardController: IMKInputController {
         return PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true).map {
             PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
         }
+    }
+
+    private func allRankedPhraseCandidates() -> [(display: String, phrase: String)] {
+        guard !IsSecureEventInputEnabled() else { return [] }
+        let context = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
+            ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
+        let row = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true)
+        let expanded = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true, limit: .max)
+        var seen = Set(row.map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context).lowercased() })
+        let preservedRow = row.map { (display: PersonalHistoryStore.rankedPhraseDisplay($0, context: context), phrase: $0) }
+        let extra = expanded.compactMap { phrase -> (display: String, phrase: String)? in
+            let display = PersonalHistoryStore.rankedPhraseDisplay(phrase, context: context)
+            return seen.insert(display.lowercased()).inserted ? (display, phrase) : nil
+        }
+        return preservedRow + extra
     }
 
     private func highlightSelectedCandidate(in candidatesWindow: IMKCandidates?) {
@@ -1090,6 +1123,15 @@ extension AIKeyboardController {
         guard !IsSecureEventInputEnabled() else { return [] }
         let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence
         return PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
+    }
+
+    static func allRankedPhraseDisplaysStaticForTesting(sentence: String, prefix: String) -> [String] {
+        guard !IsSecureEventInputEnabled() else { return [] }
+        let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence
+        let row = PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
+        let expanded = PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true, limit: .max).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
+        var seen = Set(row.map { $0.lowercased() })
+        return row + expanded.filter { seen.insert($0.lowercased()).inserted }
     }
 }
 

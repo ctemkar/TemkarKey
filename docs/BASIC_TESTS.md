@@ -26,3 +26,11 @@ Must pass every version (CI: `Tests/run_ci_macos.sh` runs `Tests/basic_regressio
 | 8c | Android IME: empty -> type `T`/`Th`/`Tha`/`Than`/`Thank`; mid-sentence `Hi Thank`; backspace `Than`; backspace to empty | Same expected row changes. CI substitute only (JVM `PhraseRowTest.panelHarnessKeystrokeSequencesChangePhraseRow`): exact PhraseRow logic the IME calls; no emulator/device in CI, NOT device-tested |
 | 12 | Empty field with junk history (address/Thai/999, `You are diff`, `Good I've`, `This I`) most frequent; then type a long phrase prefix | Empty top-5 = real complete sentences only (2-6 words, mostly letters), common sentences fill if none qualify; junk/long excluded empty, long allowed only matching typed; iOS row compact horizontal scroll like Mac, never vertical stack. Synthetic junk test in `Tests/verb_frames.swift`; hosted iOS CI builds simulator app+extension (missing symbols/target membership fail CI), NOT device-tested |
 | 13 | iOS extension build (simulator in CI, device locally) | AIKeyboardExtension links with no undefined `_llama_*` and no `UIUtilities` not found; extension compiles `SentenceCapitalization.swift` only, never `PredictorEngine.swift`/llama — hosted iOS CI builds the simulator extension and app and link-checks the built `.appex` (`nm`/`otool`), NOT device-tested in CI |
+
+## Phrase list (manual, synthetic data)
+
+- **iPhone:** Tap the phrase-list button, scroll past the compact row, and tap a phrase; confirm the exact phrase is inserted. Open the list again and close it; the keyboard and compact row return.
+- **macOS:** Open the phrase list from the candidate panel, scroll past the compact row, and select a phrase; confirm insertion. Open and close the list and confirm the candidate panel returns to its compact row.
+- **Android:** Open the phrase list from the phrase row, scroll past the compact row, and tap a phrase; confirm insertion. Open and close the list and confirm the keyboard and compact row return.
+
+The compact iOS row in check 12 remains horizontal; its explicitly opened list is vertical.

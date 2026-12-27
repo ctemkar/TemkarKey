@@ -1333,12 +1333,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let current = sentence.rangeOfCharacter(from: boundaries, options: .backwards).map { String(sentence[$0.upperBound...]) } ?? sentence
         let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return topPhraseSentences(allowPersonal: allowPersonal, limit: limit) }
-        var result = sentenceMatches(startingWith: typed, limit: 50).filter { Self.isQualityPhrase($0, allowLong: true) }
+        let candidateLimit = max(50, limit)
+        var result = sentenceMatches(startingWith: typed, limit: candidateLimit).filter { Self.isQualityPhrase($0, allowLong: true) }
         let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         if !word.isEmpty, word.lowercased() != typed.lowercased() {
-            for candidate in sentenceMatches(startingWith: word, limit: 50) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
+            for candidate in sentenceMatches(startingWith: word, limit: candidateLimit) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
                 if Self.isQualityPhrase(candidate, allowLong: true) { result.append(candidate) }
-                if result.count >= 100 { break }
+                if result.count >= max(100, limit) { break }
             }
         }
         return Array(result.filter { $0.lowercased().hasPrefix(typed.lowercased()) || (!word.isEmpty && $0.lowercased().hasPrefix(word.lowercased())) }.prefix(limit)) // matching only: never fill with unrelated top phrases

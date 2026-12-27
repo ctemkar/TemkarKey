@@ -21,14 +21,20 @@ object PhraseRow {
 
     /** 1.67: phrase-prompt row from CURRENT typed text per keystroke. Empty -> top-5;
      * otherwise phrases matching typed sentence, plus mid-sentence current-word matches. */
-    fun promptCandidates(personal: List<PersonalSentence>, common: List<String>, secure: Boolean, sentence: String, prefix: String): List<String> {
-        val pool = candidates(personal, common, secure, limit = 50)
+    fun promptCandidates(personal: List<PersonalSentence>, common: List<String>, secure: Boolean, sentence: String, prefix: String, limit: Int = 5): List<String> {
+        if (limit <= 0) return emptyList()
         val typed = sentence.substringAfterLast('.').substringAfterLast('!').substringAfterLast('?').trim()
-        if (typed.isEmpty()) return pool.take(5)
         val word = prefix.trim()
-        val exact = pool.filter { it.startsWith(typed, ignoreCase = true) }
-        val continuation = if (word.isEmpty() || word.equals(typed, true)) emptyList() else pool.filter { it.startsWith(word, ignoreCase = true) }
-        return (exact + continuation).distinctBy { it.lowercase(Locale.ROOT) }.take(5)
+        fun matching(pool: List<String>): List<String> {
+            if (typed.isEmpty()) return pool
+            val exact = pool.filter { it.startsWith(typed, ignoreCase = true) }
+            val continuation = if (word.isEmpty() || word.equals(typed, true)) emptyList() else pool.filter { it.startsWith(word, ignoreCase = true) }
+            return (exact + continuation).distinctBy { it.lowercase(Locale.ROOT) }
+        }
+        val row = matching(candidates(personal, common, secure, limit = 50)).take(5)
+        if (limit <= 5) return row.take(limit)
+        val all = matching(candidates(personal, common, secure, limit = Int.MAX_VALUE))
+        return (row + all).distinctBy { it.lowercase(Locale.ROOT) }.take(limit)
     }
 
     fun insertion(sentence: String, typed: String): Insertion {
@@ -46,5 +52,12 @@ object PhraseRow {
             Entry(sentence, completion.ifEmpty { sentence }, false)
         }
         return ranked + replies.map { Entry(it, it, true) }
+    }
+
+    fun expandedEntries(row: List<Entry>, sentences: List<String>, typed: String): List<Entry> {
+        val shownSentences = row.filterNot { it.isReply }.mapTo(HashSet()) { it.full.lowercase(Locale.ROOT) }
+        return row + entries(sentences, emptyList(), typed).filterNot {
+            it.full.lowercase(Locale.ROOT) in shownSentences
+        }
     }
 }
