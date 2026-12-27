@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 bash Tests/install_migration.sh
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP" CFFIXED_USER_HOME="$TMP"
 swiftc Sources/PermissionStep.swift Tests/permission_steps.swift -o "$TMP/permission_steps"
 "$TMP/permission_steps"
 

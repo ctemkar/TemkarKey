@@ -40,15 +40,29 @@ struct MacPanelHarness {
     static func main() {
         _ = NSApplication.shared
         let mock = PanelMockClient()
+        var selectedExpandedPhrase: String?
         // IMKInputController init rejects mock clients (no real IMK client in CI); static controller entry used below.
         func rendered(sentence: String, prefix: String) -> [String] {
             let row = AIKeyboardController.rankedPhraseDisplaysStaticForTesting(sentence: sentence, prefix: prefix)
-            CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: 0, client: mock, rankedPhrases: row) { _ in }
+            let all = AIKeyboardController.allRankedPhraseDisplaysStaticForTesting(sentence: sentence, prefix: prefix)
+            check("expanded phrase prefix for \(sentence.isEmpty ? "empty" : sentence)", Array(all.prefix(row.count)) == row)
+            CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: 0, client: mock, rankedPhrases: row, allRankedPhrases: all, onPhraseSelect: { display, _ in selectedExpandedPhrase = display }) { _ in }
             return CandidatePanel.shared.renderedPhraseCandidatesForTesting
         }
         // Synthetic keystroke sequence: empty -> type Thank -> mid-sentence -> backspace.
         let empty = rendered(sentence: "", prefix: "")
         check("empty field shows top-5 phrase prompts", empty.count == 5, "\(empty)")
+        let expandedEmpty = AIKeyboardController.allRankedPhraseDisplaysStaticForTesting(sentence: "", prefix: "")
+        check("expanded list preserves the existing row prefix", Array(expandedEmpty.prefix(empty.count)) == empty, "\(expandedEmpty)")
+        check("expanded list includes more ranked phrases", expandedEmpty.count > empty.count, "row=\(empty.count) all=\(expandedEmpty.count)")
+        check("panel retains every expanded phrase candidate", CandidatePanel.shared.renderedAllPhraseCandidatesForTesting == expandedEmpty)
+        let beyondRowIndex = empty.count
+        CandidatePanel.shared.selectExpandedPhraseForTesting(at: beyondRowIndex)
+        check("expanded phrase selection preserves its display", selectedExpandedPhrase == expandedEmpty[beyondRowIndex])
+        CandidatePanel.shared.togglePhraseListForTesting()
+        check("phrase list expands", CandidatePanel.shared.isPhraseListExpandedForTesting)
+        CandidatePanel.shared.togglePhraseListForTesting()
+        check("phrase list closes", !CandidatePanel.shared.isPhraseListExpandedForTesting)
         var previous = empty
         for typed in ["T", "Th", "Tha", "Than", "Thank"] {
             let row = rendered(sentence: typed, prefix: typed)

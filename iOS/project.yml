@@ -14,7 +14,7 @@ settings:
     # "iOS signing (local)" for the full setup, incl. XcodeGen regeneration.
     DEVELOPMENT_TEAM: ""
     CURRENT_PROJECT_VERSION: "202612271129"
-    MARKETING_VERSION: "1.70"
+    MARKETING_VERSION: "1.71"
 targets:
   AIKeyboardiOS:
     type: application

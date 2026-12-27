@@ -11,9 +11,13 @@ final class CandidatePanel: NSPanel {
     private var pillViews: [CandidatePillView] = []
     private var candidates: [String] = []
     private var phraseIndices: Set<Int> = []
+    private var allPhraseCandidates: [String] = []
+    private var allPhraseValues: [String] = []
     private var selectedIndex: Int = 0
     private var onSelect: ((Int) -> Void)?
+    private var onPhraseSelect: ((String, String) -> Void)?
     private var expandedMore = false
+    private var phraseListExpanded = false
     private var typedLiteral: String = ""
     private var lastShowCandidates: [String] = []
     private var lastShowSelected = 0
@@ -26,6 +30,13 @@ final class CandidatePanel: NSPanel {
 
     /// 1.67 panel harness: phrase row as rendered (phraseIndices over candidates).
     var renderedPhraseCandidatesForTesting: [String] { phraseIndices.sorted().compactMap { candidates.indices.contains($0) ? candidates[$0] : nil } }
+    var renderedAllPhraseCandidatesForTesting: [String] { allPhraseCandidates }
+    var isPhraseListExpandedForTesting: Bool { phraseListExpanded }
+    func togglePhraseListForTesting() { togglePhraseList() }
+    func selectExpandedPhraseForTesting(at index: Int) {
+        guard allPhraseCandidates.indices.contains(index) else { return }
+        onPhraseSelect?(allPhraseCandidates[index], allPhraseValues[index])
+    }
 
     var isVisiblePanel: Bool { isVisible }
 
@@ -96,6 +107,9 @@ final class CandidatePanel: NSPanel {
         selectedIndex: Int,
         client: IMKTextInput?,
         rankedPhrases: [String] = [],
+        allRankedPhrases: [String] = [],
+        allRankedPhraseValues: [String] = [],
+        onPhraseSelect: ((String, String) -> Void)? = nil,
         onSelect: @escaping (Int) -> Void
     ) {
         guard !candidates.isEmpty else {
@@ -111,6 +125,9 @@ final class CandidatePanel: NSPanel {
         } else {
             phraseIndices = []
         }
+        self.allPhraseCandidates = allRankedPhrases
+        self.allPhraseValues = allRankedPhraseValues.count == allRankedPhrases.count ? allRankedPhraseValues : allRankedPhrases
+        if self.allPhraseCandidates.isEmpty { self.phraseListExpanded = false }
         // End-to-end test hook: only while the tester flag file exists (dummy data), mirror the visible pills.
         let flag = NSHomeDirectory() + "/Library/Application Support/TemkarKeys/candidate_dump.on"
         if FileManager.default.fileExists(atPath: flag) {
@@ -128,8 +145,11 @@ final class CandidatePanel: NSPanel {
         }
         self.selectedIndex = min(max(selectedIndex, 0), self.candidates.count - 1)
         self.onSelect = onSelect
+        self.onPhraseSelect = onPhraseSelect
         // expandedMore preserved when toggling chevron; cleared when candidates change
-        if self.lastShowCandidates != candidates { self.expandedMore = false }
+        if self.lastShowCandidates != candidates {
+            self.expandedMore = false
+        }
         self.lastShowCandidates = candidates
         self.lastShowSelected = self.selectedIndex
         self.lastClient = client
@@ -151,10 +171,20 @@ final class CandidatePanel: NSPanel {
     func hidePanel() {
         candidates = []
         pillViews = []
+        allPhraseCandidates = []
+        allPhraseValues = []
         selectedIndex = 0
         onSelect = nil
+        onPhraseSelect = nil
+        phraseListExpanded = false
         lockedAnchor = nil
         orderOut(nil)
+    }
+
+    private func refreshPanel() {
+        let (panelWidth, panelHeight) = rebuildSeparatedRows()
+        layoutAndPosition(client: lastClient, panelWidth: panelWidth, panelHeight: panelHeight)
+        orderFrontRegardless()
     }
 
     private func accessibilityBannerRow() -> NSView {
@@ -255,8 +285,7 @@ final class CandidatePanel: NSPanel {
             let chevron = CandidatePillView(originalIndex: -1, text: expandedMore ? "⌃" : "⌄", maxWidth: 40, isSelected: false) { [weak self] _ in
                 guard let self else { return }
                 self.expandedMore.toggle()
-                let sel = self.onSelect
-                self.show(candidates: self.lastShowCandidates, selectedIndex: self.lastShowSelected, client: self.lastClient, onSelect: sel ?? { _ in })
+                self.refreshPanel()
             }
             if var last = rows.last {
                 last.append(chevron)
@@ -280,12 +309,65 @@ final class CandidatePanel: NSPanel {
             outerStack.addArrangedSubview(rowStack)
         }
 
-        let contentW = rowWidths.max() ?? 200
+        var extraContentWidth: CGFloat = 0
+        if !allPhraseCandidates.isEmpty {
+            let title = phraseListExpanded ? "Close phrase list" : "All phrases (\(allPhraseCandidates.count))"
+            let phraseToggle = NSButton(title: title, target: self, action: #selector(togglePhraseList))
+            phraseToggle.bezelStyle = .rounded
+            phraseToggle.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            extraContentWidth = min(maxContentWidth, ceil(phraseToggle.intrinsicContentSize.width))
+            phraseToggle.widthAnchor.constraint(equalToConstant: extraContentWidth).isActive = true
+            phraseToggle.setAccessibilityIdentifier("temkarkey.phraseList.toggle")
+            outerStack.addArrangedSubview(phraseToggle)
+
+            if phraseListExpanded {
+                let scrollView = NSScrollView()
+                scrollView.hasVerticalScroller = true
+                scrollView.hasHorizontalScroller = false
+                scrollView.borderType = .noBorder
+                scrollView.translatesAutoresizingMaskIntoConstraints = false
+                let phraseStack = NSStackView()
+                phraseStack.orientation = .vertical
+                phraseStack.alignment = .leading
+                phraseStack.spacing = 4
+                for (index, phrase) in allPhraseCandidates.enumerated() {
+                    let button = NSButton(title: phrase, target: self, action: #selector(expandedPhraseClicked(_:)))
+                    button.tag = index
+                    button.bezelStyle = .rounded
+                    button.alignment = .left
+                    button.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+                    button.setAccessibilityIdentifier("temkarkey.phraseList.candidate.\(index)")
+                    button.widthAnchor.constraint(equalToConstant: maxContentWidth - 20).isActive = true
+                    button.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                    phraseStack.addArrangedSubview(button)
+                }
+                phraseStack.setFrameSize(NSSize(width: maxContentWidth - 16, height: CGFloat(allPhraseCandidates.count) * 34))
+                scrollView.documentView = phraseStack
+                outerStack.addArrangedSubview(scrollView)
+                NSLayoutConstraint.activate([
+                    scrollView.widthAnchor.constraint(equalToConstant: maxContentWidth),
+                    scrollView.heightAnchor.constraint(equalToConstant: 220)
+                ])
+            }
+        }
+
+        let contentW = max(rowWidths.max() ?? 200, max(extraContentWidth, phraseListExpanded && !allPhraseCandidates.isEmpty ? maxContentWidth : 0))
         let panelWidth = contentW + 16
         let bannerH: CGFloat = (Bundle.main.bundleIdentifier == "com.local.inputmethod.TemkarKeys" && AccessibilityGrantCoordinator.shared.shouldShowBanner) ? 42 : 0
         let totalRowsH = rowHeights.reduce(0, +) + bannerH
-        let panelHeight = totalRowsH + CGFloat(max(rows.count - 1, 0)) * 6 + 12
+        let phraseExtraH: CGFloat = allPhraseCandidates.isEmpty ? 0 : (phraseListExpanded ? 260 : 34)
+        let panelHeight = totalRowsH + CGFloat(max(rows.count - 1, 0)) * 6 + phraseExtraH + 12
         return (panelWidth, panelHeight)
+    }
+
+    @objc private func togglePhraseList() {
+        phraseListExpanded.toggle()
+        refreshPanel()
+    }
+
+    @objc private func expandedPhraseClicked(_ sender: NSButton) {
+        guard allPhraseCandidates.indices.contains(sender.tag) else { return }
+        onPhraseSelect?(allPhraseCandidates[sender.tag], allPhraseValues[sender.tag])
     }
 
     private static func savedCaret(for bundle: String) -> CGRect? {

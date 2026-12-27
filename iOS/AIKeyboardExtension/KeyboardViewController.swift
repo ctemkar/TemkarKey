@@ -35,6 +35,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var currentCandidates: [String] = []; private var handledCurrentKeyTouch = false
     private var currentPhrases: [String] = []
     private var currentRankedSentences: [String] = []
+    private var rankedListSentences: [Int: String] = [:]
+    private var phraseBarWords: [String] = []
+    private var phraseBarInput: [String] = []
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
     private var activePinContext: String = ""
@@ -120,7 +123,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private let phraseListButton = UIButton(type: .custom)
     private let pasteContextButton = UIButton(type: .custom)
     private let sizeButton = UIButton(type: .custom)
-    private var isPhraseListMode: Bool = false // 1.68: compact horizontal phrase row only, like Mac
+    private var isPhraseListMode: Bool = false
     // v1.17 native look: hairline separators between plain-text suggestions.
     private let rowDivider = UIView()
     private var phraseSeparators: [UIView] = []
@@ -389,16 +392,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     @objc private func togglePhraseListMode() {
-        isPhraseListMode = false
-        UserDefaults.standard.set(isPhraseListMode, forKey: "AIKeyboardPhraseListMode")
+        isPhraseListMode.toggle()
         updatePhraseListButtonIcon()
-        updateCandidateBar(words: currentCandidates, phrases: currentPhrases)
+        updateCandidateBar(words: phraseBarWords, phrases: phraseBarInput, requestCloud: false)
     }
 
     private func updatePhraseListButtonIcon() {
         let symbolName = isPhraseListMode ? "rectangle.grid.1x2" : "list.bullet"
         let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         phraseListButton.setImage(UIImage(systemName: symbolName, withConfiguration: cfg), for: .normal)
+        phraseListButton.accessibilityLabel = isPhraseListMode ? "Close phrase list" : "Open phrase list"
     }
 
     @objc private func cycleKeyboardSize() {
@@ -572,10 +575,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             personaButton.widthAnchor.constraint(equalToConstant: 36),
             candHeight,
 
-            phraseListButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            phraseListButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
+            phraseListButton.centerYAnchor.constraint(equalTo: candidateScrollView.centerYAnchor),
+            phraseListButton.heightAnchor.constraint(equalToConstant: 44),
             phraseListButton.trailingAnchor.constraint(equalTo: pasteContextButton.leadingAnchor, constant: -3),
-            phraseListButton.widthAnchor.constraint(equalToConstant: 26),
+            phraseListButton.widthAnchor.constraint(equalToConstant: 44),
 
             pasteContextButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
             pasteContextButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
@@ -1519,6 +1522,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     #endif
 
     private func updateCandidateBar(words wordsIn: [String], phrases phrasesIn: [String], requestCloud: Bool = true) {
+        phraseBarWords = wordsIn
+        phraseBarInput = phrasesIn
         refreshSecureLLMFlag()
         let typedPrefix: String = {
             let before = (textDocumentProxy.documentContextBeforeInput ?? "")
@@ -1555,6 +1560,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             $0 == "Use copied context" || $0 == "Dismiss copied context"
         }
         currentRankedSentences = []
+        rankedListSentences = [:]
         if !secure && !searchApps && !isAction {
             currentRankedSentences = sharedStore.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true)
             let ranked = currentRankedSentences.map {
@@ -1607,6 +1613,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let beforeText = (ctxBefore()).trimmingCharacters(in: .whitespacesAndNewlines)
         if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
             phrases.append("ⓘ TemkarKeys v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
+        }
+        if isPhraseListMode && !secure && !searchApps && !isAction {
+            let all = sharedStore.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true, limit: .max)
+            var seen = Set(phrases.map { $0.lowercased() })
+            for full in all {
+                let display = PersonalHistoryStore.rankedPhraseDisplay(full, context: completionContext)
+                if seen.insert(display.lowercased()).inserted {
+                    rankedListSentences[phrases.count] = full
+                    phrases.append(display)
+                }
+            }
         }
         if allWordCandidates != words { expandedWordMore = false }
         allWordCandidates = words
@@ -1792,7 +1809,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private func attachPhraseStackIfNeeded() {
         if phraseStack.superview !== phraseScrollView {
             phraseScrollView.addSubview(phraseStack)
-            let w = phraseStack.widthAnchor.constraint(greaterThanOrEqualTo: phraseScrollView.frameLayoutGuide.widthAnchor)
+            let w = phraseStack.widthAnchor.constraint(equalTo: phraseScrollView.frameLayoutGuide.widthAnchor)
             let h = phraseStack.heightAnchor.constraint(equalTo: phraseScrollView.frameLayoutGuide.heightAnchor)
             phraseStackWidthConstraint = w
             phraseStackHeightConstraint = h
@@ -1901,6 +1918,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         currentCandidates = []
         currentPhrases = []
         currentRankedSentences = []
+        rankedListSentences = [:]
+        phraseBarWords = []
+        phraseBarInput = []
         candidateButtons.forEach { $0.removeFromSuperview() }
         candidateButtons.removeAll()
         phrasePillButtons.forEach { $0.removeFromSuperview() }
@@ -1935,8 +1955,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         if phrase == "Use copied context" { UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: "copiedContextChangeCount"); pasteContextFromClipboard(); return }
         if phrase == "Dismiss copied context" { UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: "copiedContextChangeCount"); schedulePredictions(); return }
-        if sender.tag < currentRankedSentences.count {
-            let full = currentRankedSentences[sender.tag]
+        let ranked = sender.tag < currentRankedSentences.count ? currentRankedSentences[sender.tag] : rankedListSentences[sender.tag]
+        if let full = ranked {
             let raw = ctxBefore()
             let sentence = !lastSentenceContext.isEmpty && raw.last?.isWhitespace == true
                 ? lastSentenceContext + " " : lastSentenceContext

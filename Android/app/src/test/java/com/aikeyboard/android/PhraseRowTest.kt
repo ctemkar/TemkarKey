@@ -108,4 +108,37 @@ class PhraseRowTest {
         assertEquals(full, typed.dropLast(insertion.deleteBefore) + entry.full)
         assertEquals(full, PhraseRow.entries(listOf(full), emptyList(), "Unrelated").first().display)
     }
+
+    @Test
+    fun expandedPromptsIncludeAllRankedMatchesWithoutChangingTheRow() {
+        val personal = listOf(sentence("Alpha personal", 3, 1.0), sentence("Alpha newer", 3, 2.0))
+        val common = (1..60).map { "Alpha common $it" } + "ALPHA PERSONAL!"
+        val row = PhraseRow.promptCandidates(personal, common, false, "Alpha", "Alpha")
+        val all = PhraseRow.promptCandidates(personal, common, false, "Alpha", "Alpha", Int.MAX_VALUE)
+        assertEquals(listOf("Alpha newer", "Alpha personal"), all.take(2))
+        assertEquals(row, all.take(row.size))
+        assertEquals(62, all.size)
+        assertEquals("Alpha common 60", all.last())
+        assertEquals(all.take(8), PhraseRow.promptCandidates(personal, common, false, "Alpha", "Alpha", 8))
+        assertTrue(PhraseRow.promptCandidates(personal, common, false, "", "", 0).isEmpty())
+        assertEquals(common.take(60), PhraseRow.promptCandidates(personal, common, true, "", "", Int.MAX_VALUE))
+    }
+
+    @Test
+    fun expandedMidSentenceKeepsRowPrefixAndInsertsThroughPhrasePath() {
+        val common = (1..50).map { "Alpha continuation $it" } + listOf("Hello Alpha exact", "Alpha continuation 51")
+        val typed = "Hello Alpha"
+        val row = PhraseRow.promptCandidates(emptyList(), common, false, typed, "Alpha")
+        val all = PhraseRow.promptCandidates(emptyList(), common, false, typed, "Alpha", Int.MAX_VALUE)
+        assertEquals(row, all.take(row.size))
+        assertEquals(52, all.size)
+        assertTrue(all.contains("Hello Alpha exact"))
+        val entries = PhraseRow.entries(all, listOf("Synthetic reply"), typed)
+        val selected = entries.first { it.full == "Hello Alpha exact" }
+        assertEquals("exact", selected.display)
+        val insertion = PhraseRow.insertion(selected.full, typed)
+        assertEquals(selected.full, typed.dropLast(insertion.deleteBefore) + selected.full)
+        assertTrue(entries.last().isReply)
+        assertEquals("Synthetic reply", entries.last().full)
+    }
 }

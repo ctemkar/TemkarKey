@@ -981,7 +981,7 @@ class PersonalHistoryStore private constructor(context: Context) :
         readableDatabase.rawQuery("SELECT 1 FROM style_sentences WHERE lower(sentence) = lower(?) LIMIT 1;", arrayOf(s))
             .use { it.moveToFirst() }
 
-    fun phraseRowSentences(sentence: String = "", prefix: String = ""): List<String> {
+    fun phraseRowSentences(sentence: String = "", prefix: String = "", limit: Int = 5): List<String> {
         val personal = mutableListOf<PhraseRow.PersonalSentence>()
         readableDatabase.rawQuery("SELECT sentence, count, last_used FROM style_sentences ORDER BY id ASC", null).use { c ->
             while (c.moveToNext()) {
@@ -990,7 +990,7 @@ class PersonalHistoryStore private constructor(context: Context) :
                 personal.add(PhraseRow.PersonalSentence(sentence, count, c.getDouble(2)))
             }
         }
-        return PhraseRow.promptCandidates(personal, commonSentences, secure = false, sentence = sentence, prefix = prefix)
+        return PhraseRow.promptCandidates(personal, commonSentences, secure = false, sentence = sentence, prefix = prefix, limit = limit)
     }
 
     fun recordSentence(sentence: String, learnTokens: Boolean = true) {
