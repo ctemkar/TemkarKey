@@ -11,7 +11,7 @@ import XCTest
   }
   func setupAndRun(mode: String) throws {
     try? FileManager.default.createDirectory(atPath: "/tmp/emu_shots_r7d", withIntermediateDirectories: true)
-    // 1.9: turn on "Allow Full Access" for TemkarKey in the SIMULATOR's Settings (the clipboard reply path needs it,
+    // 1.9: turn on "Allow Full Access" for TemkarKeys in the SIMULATOR's Settings (the clipboard reply path needs it,
     // same as on his iPhone). Only touches the simulator under test.
     do {
       let st = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -28,11 +28,11 @@ import XCTest
       let labels = st.staticTexts.allElementsBoundByIndex.prefix(40).map { $0.label }.filter { !$0.isEmpty }
       let cells = st.cells.allElementsBoundByIndex.prefix(30).map { $0.label }.filter { !$0.isEmpty }
       log("INFO sim-keyboards-page staticTexts=\(labels) cells=\(cells)")
-      var kb = st.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKey' OR label CONTAINS[c] 'AIKeyboard'")).firstMatch
+      var kb = st.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKeys'")).firstMatch
       if !kb.waitForExistence(timeout: 3) { st.swipeUp(); usleep(500_000) }
       if kb.exists { kb.tap(); sleep(1); path.append(kb.label) }
       else {
-        let c = st.cells.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKey' OR label CONTAINS[c] 'AIKeyboard'")).firstMatch
+        let c = st.cells.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKeys'")).firstMatch
         if c.exists { c.tap(); sleep(1); path.append("cell:" + c.label) }
       }
       let sw = st.switches.matching(NSPredicate(format: "label CONTAINS[c] 'Full Access'")).firstMatch
@@ -49,9 +49,9 @@ import XCTest
       log("INFO sim-full-access path=\(path) switch=\(state)")
       st.terminate()
     }
-    let app = XCUIApplication(bundleIdentifier: "com.local.inputmethod.AIKeyboardiOS")
+    let app = XCUIApplication(bundleIdentifier: "com.local.inputmethod.TemkarKeysiOS")
     app.launch()
-    let appVer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'TemkarKey v1.'")).firstMatch
+    let appVer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'TemkarKeys v1.'")).firstMatch
     let appVerLabel = appVer.waitForExistence(timeout: 5) ? appVer.label : "not found"
     app.swipeUp(); let tf = app.textFields.firstMatch
     log("textfield exists=\(tf.waitForExistence(timeout: 10))")
@@ -63,7 +63,7 @@ import XCTest
       let g = app.buttons["Next keyboard"]
       if g.exists { g.tap(); sleep(2) } else { break }
     }
-    log("onTemkarKey=\(onTK)")
+    log("onTemkarKeys=\(onTK)")
     if !onTK { shot("not_on_tk"); return }
     func btn(_ id: String) -> XCUIElement { app.buttons.matching(identifier: id).firstMatch }
     // Suggestion rows sit above the "q" key: words (lower row) and phrase pills (upper row).
@@ -141,7 +141,7 @@ import XCTest
     }
     func fieldText() -> String { (tf.value as? String) ?? "" }
     // R12: the simulator sometimes drops the keyboard after return (queue timeout / extension torn down).
-    // Bring it back by tapping the field; if that fails, relaunch the host app and re-pick TemkarKey.
+    // Bring it back by tapping the field; if that fails, relaunch the host app and re-pick TemkarKeys.
     func ensureKeyboard(_ why: String) {
       if btn("q").exists { return }
       for _ in 0..<3 { if tf.exists { tf.tap(); sleep(2) }; if btn("q").exists { log("RECOVER(\(why)) keyboard back after tap"); return } }
@@ -322,7 +322,7 @@ import XCTest
         return (!dupes && !frag && !bad && !ws.isEmpty, "dupes=\(dupes) fragmentEchoed=\(frag) misspelled=\(bad)")
       }
       let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
-      check("container-app-version", appVerLabel.hasPrefix("TemkarKey v1."), appVerLabel)
+      check("container-app-version", appVerLabel.hasPrefix("TemkarKeys v1."), appVerLabel)
       clear(); usleep(2_500_000)
       var r = rows()
       check("empty-never-empty", !r.words.isEmpty, "words=\(r.words) phrases=\(r.phrases)")
@@ -331,7 +331,7 @@ import XCTest
       clear(); typeStr("to do it qui"); usleep(2_500_000); r = rows()
       let quiTop = r.words.first(where: { ["quite", "quiet"].contains($0.lowercased()) })?.lowercased() ?? ""
       check("v18-qui-default-clean", quiTop == "quite", "words=\(r.words)")
-      check("keyboard-version-pill", (rEmpty.words + rEmpty.phrases).contains { $0.hasPrefix("ⓘ TemkarKey v1.") }, "phrases=\(rEmpty.phrases)")
+      check("keyboard-version-pill", (rEmpty.words + rEmpty.phrases).contains { $0.hasPrefix("ⓘ TemkarKeys v1.") }, "phrases=\(rEmpty.phrases)")
       if !fast {
 
       // 1.8: literal typed text first + Yesterday / Yesterday's + chevron (screenshot parity).

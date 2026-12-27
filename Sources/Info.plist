@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>TemkarKey</string>
+    <string>TemkarKeys</string>
     <key>CFBundleExecutable</key>
     <string>AIKeyboard</string>
     <key>CFBundleIdentifier</key>
-    <string>com.local.inputmethod.AIKeyboard</string>
+    <string>com.local.inputmethod.TemkarKeys</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>TemkarKey</string>
+    <string>TemkarKeys</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,11 +25,11 @@
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>InputMethodConnectionName</key>
-    <string>com.local.inputmethod.AIKeyboard_Connection</string>
+    <string>com.local.inputmethod.TemkarKeys_Connection</string>
     <key>InputMethodServerControllerClass</key>
     <string>AIKeyboardController</string>
     <key>TISInputSourceID</key>
-    <string>com.local.inputmethod.AIKeyboard</string>
+    <string>com.local.inputmethod.TemkarKeys</string>
     <key>TISIntendedLanguage</key>
     <string>en</string>
     <key>tsInputMethodIconFileKey</key>
@@ -44,14 +44,14 @@
     <dict>
         <key>tsVisibleInputModeOrderedArrayKey</key>
         <array>
-            <string>com.local.inputmethod.AIKeyboard.en</string>
+            <string>com.local.inputmethod.TemkarKeys.en</string>
         </array>
         <key>tsInputModeListKey</key>
         <dict>
-            <key>com.local.inputmethod.AIKeyboard.en</key>
+            <key>com.local.inputmethod.TemkarKeys.en</key>
             <dict>
                 <key>TISInputSourceID</key>
-                <string>com.local.inputmethod.AIKeyboard.en</string>
+                <string>com.local.inputmethod.TemkarKeys.en</string>
                 <key>TISIntendedLanguage</key>
                 <string>en</string>
                 <key>tsInputModeMenuIconFileKey</key>

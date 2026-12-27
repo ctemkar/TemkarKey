@@ -21,7 +21,7 @@ final class CloudAISettingsWindow: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "TemkarKey Cloud AI Settings"
+        window.title = "TemkarKeys Cloud AI Settings"
         super.init(window: window)
         buildContent()
         window.center()

@@ -14,10 +14,10 @@ Procedure:
 3. Check that tag `vX.YZ` does not already exist; never overwrite or move
    an existing tag.
 4. Create and push an annotated tag at the merge commit:
-   `git tag -a vX.YZ <merge-commit> -m "TemkarKey vX.YZ"` then
+   `git tag -a vX.YZ <merge-commit> -m "TemkarKeys vX.YZ"` then
    `git push origin refs/tags/vX.YZ`.
 5. Create the GitHub Release for that tag (for example with
-   `gh release create vX.YZ --verify-tag --title "TemkarKey vX.YZ"`
+   `gh release create vX.YZ --verify-tag --title "TemkarKeys vX.YZ"`
    and notes taken from the `CHANGELOG.md` entry for that version).
 6. Delete the merged feature branch.
 

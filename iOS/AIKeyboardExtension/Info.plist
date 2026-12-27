@@ -5,7 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>TemkarKey</string>
+	<string>TemkarKeys</string>
+	<key>TemkarKeysKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)com.local.inputmethod.TemkarKeysiOS</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

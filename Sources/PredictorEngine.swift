@@ -17,7 +17,7 @@ import llama
 #endif
 
 private let engineLogger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.AIKeyboard",
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.TemkarKeys",
     category: "Predictor"
 )
 
@@ -165,11 +165,28 @@ final class PredictorEngine: @unchecked Sendable {
         previousContext: String = "",
         prefix: String,
         previousWord: String?,
-        completion: @escaping @Sendable ([String]) -> Void
+        completion originalCompletion: @escaping @Sendable ([String]) -> Void
     ) {
         pendingWorkItem?.cancel()
         pendingToken?.cancel()
 
+        let completion: @Sendable ([String]) -> Void = { [store] items in
+            #if os(macOS)
+            let secure = IsSecureEventInputEnabled()
+            #else
+            let secure = RemoteLLM.inSecureField
+            #endif
+            guard !secure else { originalCompletion(items.filter { !$0.contains(" ") }); return }
+            let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased())
+                ? String(sentence.dropLast(prefix.count)) : sentence
+            let ranked = store.topPhraseSentences(allowPersonal: true).map {
+                PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
+            }
+            var seen = Set(ranked.map { $0.lowercased() })
+            let words = items.filter { !$0.contains(" ") }
+            let otherPhrases = items.filter { $0.contains(" ") && seen.insert($0.lowercased()).inserted }
+            originalCompletion(words + ranked + otherPhrases)
+        }
         let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         let allowEmptyContext = trimmed.isEmpty && !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // 1.7: an empty field goes on to the work item, which answers the other person's latest message when there is one.
@@ -857,7 +874,7 @@ final class PredictorEngine: @unchecked Sendable {
         if let v = ProcessInfo.processInfo.environment["AIKEYBOARD_TEST_INCOMING"], !v.isEmpty { return "Visible: " + v }   // offline replay only
         guard ProcessInfo.processInfo.environment["HPDB"] == nil,
               let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return "" }
-        let dir = appSupport.appendingPathComponent("AIKeyboard")
+        let dir = appSupport.appendingPathComponent("TemkarKeys")
         guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("e2e_sandbox.on").path),
               let t = try? String(contentsOf: dir.appendingPathComponent("e2e_incoming.txt"), encoding: .utf8) else { return "" }
         let m = t.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -868,7 +885,7 @@ final class PredictorEngine: @unchecked Sendable {
         var parts: [String] = []
         if ProcessInfo.processInfo.environment["HPDB"] == nil,
            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let ctxURL = appSupport.appendingPathComponent("AIKeyboard/context.txt")
+            let ctxURL = appSupport.appendingPathComponent("TemkarKeys/context.txt")
             if let custom = try? String(contentsOf: ctxURL, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines),
                !custom.isEmpty {
@@ -1018,7 +1035,7 @@ enum CandidatePanelDecision {
     /// One support-readable diagnostic line: version, how many candidates
     /// were computed, and whether any surrounding context was captured.
     static func diagnosticLine(version: String, candidateCount: Int, contextCaptured: Bool, prefixCount: Int, topCandidate: String = "-", pinned: Bool = false, contextScore: Double = 0) -> String {
-        "TemkarKey panel diag version=\(version) candidates=\(candidateCount) contextCaptured=\(contextCaptured ? "Y" : "N") prefixCount=\(prefixCount) topCandidate=\(topCandidate) pinned=\(pinned ? "Y" : "N") contextScore=\(String(format: "%.2f", contextScore))"
+        "TemkarKeys panel diag version=\(version) candidates=\(candidateCount) contextCaptured=\(contextCaptured ? "Y" : "N") prefixCount=\(prefixCount) topCandidate=\(topCandidate) pinned=\(pinned ? "Y" : "N") contextScore=\(String(format: "%.2f", contextScore))"
     }
 }
 

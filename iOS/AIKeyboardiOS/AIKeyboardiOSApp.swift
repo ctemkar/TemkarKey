@@ -123,20 +123,20 @@ struct ContentView: View {
                 Section("Screenshot context") {
                     Text("An iOS keyboard cannot screenshot the app you are typing in. Use the share route instead:")
                     Text("1. Take a screenshot of the chat.")
-                    Text("2. Tap Share, then TemkarKey. It reads the screenshot on-device and keeps the context for 5 minutes.")
+                    Text("2. Tap Share, then TemkarKeys Context. It reads the screenshot on-device and keeps the context for 5 minutes.")
                     Text("3. Return to your chat. Reply suggestions will use that context.")
                     Button("Open Photos") { if let url = URL(string: "photos-redirect://") { UIApplication.shared.open(url) } }
                     Text("Tip: or copy chat text, open the keyboard, and tap Use copied context.")
                 }
                 Section("About") {
-                    Text("TemkarKey v\((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev")")
+                    Text("TemkarKeys v\((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev")")
                         .accessibilityIdentifier("buildStamp")
                 }
 
                 Section("Enable Keyboard on iPhone") {
                     Text("1. Open **Settings → General → Keyboard → Keyboards → Add New Keyboard…**")
-                    Text("2. Select **TemkarKey**.")
-                    Text("3. Tap **TemkarKey → Allow Full Access** (optional, shares `history.sqlite` via App Group).")
+                    Text("2. Select **TemkarKeys**.")
+                    Text("3. Tap **TemkarKeys → Allow Full Access** (optional, enables shared context and cloud settings).")
                 }
 
                 Section("Test Local Model + Personal History") {
@@ -153,7 +153,7 @@ struct ContentView: View {
                         }
 
                     // Notes/Messages-like multi-line UITextView that reports autocapitalizationType = none
-                    // (many host apps do); TemkarKey must still capitalize sentence starts here.
+                    // (many host apps do); TemkarKeys must still capitalize sentence starts here.
                     TextEditor(text: $noCapText)
                         .frame(minHeight: 60)
                         .textInputAutocapitalization(.never)
@@ -189,7 +189,7 @@ struct ContentView: View {
                     }
                 }
                 }
-                .navigationTitle("TemkarKey")
+                .navigationTitle("TemkarKeys")
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase != .active {
                         PredictorEngine.shared.cancelPendingPredictions()
@@ -248,7 +248,7 @@ struct ContentView: View {
     }
 
     private func loadCloudSettings() {
-        let defaults = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")
+        let defaults = UserDefaults(suiteName: "group.com.local.inputmethod.TemkarKeysiOS")
         cloudEnabled = defaults?.bool(forKey: "TemkarKeyLLMEnabled") ?? false
         cloudConsent = defaults?.bool(forKey: "TemkarKeyLLMConsent") ?? false
         cloudEndpoint = defaults?.string(forKey: "TemkarKeyLLMEndpoint")
@@ -259,7 +259,7 @@ struct ContentView: View {
     }
 
     private func saveCloudSettings() {
-        guard let defaults = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS") else {
+        guard let defaults = UserDefaults(suiteName: "group.com.local.inputmethod.TemkarKeysiOS") else {
             cloudStatus = "Could not access shared settings."
             return
         }
@@ -298,9 +298,9 @@ struct ContentView: View {
     }
 
     private func contextFileURL() -> URL {
-        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.local.inputmethod.AIKeyboardiOS") { return group.appendingPathComponent("context.txt") }; let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.local.inputmethod.TemkarKeysiOS") { return group.appendingPathComponent("context.txt") }; let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let dir = appSupport.appendingPathComponent("AIKeyboard", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("TemkarKeys", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("context.txt")
     }

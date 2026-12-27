@@ -23,7 +23,7 @@
         android:theme="@style/Theme.AIKeyboard">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.aikeyboard.android.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -34,13 +34,13 @@
 
         <!-- exported=true is required: Tests/r8/android_search.sh launches this activity via adb shell am start (shell uid). -->
         <activity
-            android:name=".SearchTestActivity"
+            android:name="com.aikeyboard.android.SearchTestActivity"
             android:exported="true"
-            android:label="TemkarKey search test"
+            android:label="TemkarKeys search test"
             android:windowSoftInputMode="adjustResize" />
 
         <service
-            android:name=".AIKeyboardService"
+            android:name="com.aikeyboard.android.AIKeyboardService"
             android:exported="true"
             android:label="@string/ime_name"
             android:permission="android.permission.BIND_INPUT_METHOD">
@@ -54,7 +54,7 @@
 
         <!-- Optional conversation context; the user turns it on in Accessibility settings. -->
         <service
-            android:name=".ConversationContextService"
+            android:name="com.aikeyboard.android.ConversationContextService"
             android:exported="false"
             android:label="@string/context_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -68,7 +68,7 @@
 
         <!-- Optional incoming-message context; off until the user grants Notification access. -->
         <service
-            android:name=".MessageNotificationService"
+            android:name="com.aikeyboard.android.MessageNotificationService"
             android:exported="true"
             android:label="@string/notification_service_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

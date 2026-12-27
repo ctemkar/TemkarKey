@@ -13,8 +13,8 @@ settings:
     # the keychain group follows whichever team signs the build. See README
     # "iOS signing (local)" for the full setup, incl. XcodeGen regeneration.
     DEVELOPMENT_TEAM: ""
-    CURRENT_PROJECT_VERSION: "202612262000"
-    MARKETING_VERSION: "1.64"
+    CURRENT_PROJECT_VERSION: "202612271129"
+    MARKETING_VERSION: "1.65"
 targets:
   AIKeyboardiOS:
     type: application
@@ -39,9 +39,10 @@ targets:
       path: AIKeyboard.entitlements
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardiOS
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.TemkarKeysiOS
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: TemkarKey
+        INFOPLIST_KEY_CFBundleDisplayName: TemkarKeys
+        INFOPLIST_KEY_TemkarKeysKeychainAccessGroup: "$(AppIdentifierPrefix)com.local.inputmethod.TemkarKeysiOS"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -69,13 +70,14 @@ targets:
       - path: AIKeyboardExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../Sources/PersonalHistoryStore.swift
+      - path: ../Sources/CandidateAcceptance.swift
     dependencies:
       - sdk: libsqlite3.tbd
     entitlements:
       path: AIKeyboard.entitlements
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardiOS.Keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.TemkarKeysiOS.Keyboard
         INFOPLIST_FILE: AIKeyboardExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
     postBuildScripts:
@@ -102,7 +104,7 @@ targets:
       path: AIKeyboard.entitlements
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardiOS.Share
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.TemkarKeysiOS.Share
         INFOPLIST_FILE: AIKeyboardShareExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
     postBuildScripts:
@@ -125,7 +127,7 @@ targets:
       - target: AIKeyboardiOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.AIKeyboardUITests
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.inputmethod.TemkarKeysUITests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: AIKeyboardiOS
 schemes:

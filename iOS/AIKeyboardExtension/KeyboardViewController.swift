@@ -34,6 +34,7 @@ private final class NativeBarButton: UIButton {
 final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDelegate {
     private var currentCandidates: [String] = []
     private var currentPhrases: [String] = []
+    private var currentRankedSentences: [String] = []
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
     private var activePinContext: String = ""
@@ -216,7 +217,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         // Always show which build this is (same stamp on every platform) when there is nothing else to show.
         let stamp = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
-        let versionPill = "ⓘ TemkarKey v" + stamp
+        let versionPill = "ⓘ TemkarKeys v" + stamp
         updateCandidateBar(words: currentCandidates, phrases: [hint.map { $0 + " · " + stamp } ?? versionPill])
     }
 
@@ -266,6 +267,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        autoSpaceBefore = nil
         stopBackspaceRepeat()
     }
 
@@ -318,14 +320,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     private nonisolated static func localContextURL() -> URL {
-        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.local.inputmethod.AIKeyboardiOS") {
-            let dir = groupURL.appendingPathComponent("Library/Application Support/AIKeyboard", isDirectory: true)
+        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.local.inputmethod.TemkarKeysiOS") {
+            let dir = groupURL.appendingPathComponent("Library/Application Support/TemkarKeys", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             return dir.appendingPathComponent("context.txt")
         }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let dir = appSupport.appendingPathComponent("AIKeyboard", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("TemkarKeys", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("context.txt")
     }
@@ -930,6 +932,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         case "⌫":
             break
         case "space":
+            autoSpaceBefore = nil
             let corrected = applyAutocorrectIfNeeded()
             commitCurrentWord(isReturn: false)
             proxyInsert(" ")
@@ -937,6 +940,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             updateAutoShift()
             schedulePredictions()
         case "return":
+            autoSpaceBefore = nil
             if isSearchField, textDocumentProxy.isSecureTextEntry != true { AppSuggester.shared.recordTyped(ctxBefore() + (textDocumentProxy.documentContextAfterInput ?? "")) }
             // v1.32: remember the text being sent when Return acts as Send, so a host that still reports the
             // old text for a moment after clearing the field cannot resurrect it as stale context/prefix.
@@ -958,6 +962,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             lastSwipedWord = nil
             lastAutocorrection = nil
             if keyboardMode == .emoji {
+                autoSpaceBefore = nil
                 proxyInsert(key)
                 schedulePredictions()
                 return
@@ -969,16 +974,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 out = key.uppercased()
             }
             var punctuationCorrection: (original: String, corrected: String)?
-            if out.count == 1, "?!.,:;".contains(out) {
+            let before = ctxBefore()
+            let replacement = CandidateAcceptance.punctuationReplacement(
+                out, hasAutoSpace: autoSpaceBefore == before && textDocumentProxy.selectedText == nil,
+                before: before, after: textDocumentProxy.documentContextAfterInput ?? "")
+            autoSpaceBefore = nil
+            if replacement == nil, out.count == 1, "?!.,:;".contains(out) {
                 punctuationCorrection = applyAutocorrectIfNeeded()
             }
-            if out.count == 1, "?!.,:;".contains(out) {
-                let before = ctxBefore()
-                if before.hasSuffix(" "), before.dropLast().last?.isWhitespace == false {
-                    proxyDelete()
-                }
-            }
-            proxyInsert(out)
+            if replacement != nil { proxyDelete() }
+            proxyInsert(replacement ?? out)
             if let pc = punctuationCorrection {
                 lastAutocorrection = (original: pc.original, corrected: pc.corrected, separator: out)
             }
@@ -987,7 +992,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 rebuildKeyRows()
             }
             if ".!?".contains(out) {
-                let raw = ctxBefore()
+                let context = ctxBefore()
+                let raw = replacement != nil && context.hasSuffix(" ") ? String(context.dropLast()) : context
                 let withoutLast = raw.hasSuffix(out) ? String(raw.dropLast(out.count)) : raw
                 let boundaries = CharacterSet(charactersIn: ".!?\n")
                 let completedSentence: String
@@ -1521,7 +1527,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let atStart = before.isEmpty || before.last.map { ".!?".contains($0) } == true
             words = PersonalHistoryStore.pinContextPick(words, prefix: typedPrefix, context: activePinContext, atStart: atStart)
         }
-        var phrases = textDocumentProxy.isSecureTextEntry == true ? [] : phrasesIn
+        let secure = textDocumentProxy.isSecureTextEntry == true
+        var phrases = secure ? [] : phrasesIn
         let textBefore = textDocumentProxy.documentContextBeforeInput ?? ""
         let completionContext = typedPrefix.isEmpty || !textBefore.lowercased().hasSuffix(typedPrefix.lowercased())
             ? textBefore : String(textBefore.dropLast(typedPrefix.count))
@@ -1534,6 +1541,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if typedPrefix.isEmpty || confEndsPunct, textDocumentProxy.isSecureTextEntry != true {
             let conf = PersonalHistoryStore.confirmationContinuations(sentence: readContext().currentSentence + " ")
             if !conf.isEmpty { var sc = Set<String>(); phrases = Array((conf + phrases).filter { sc.insert($0.lowercased()).inserted }.prefix(3)) }
+        }
+        let isAction = phrasesIn.contains {
+            $0.hasPrefix("Enable Allow Full Access") || $0.hasPrefix("Copy a message first") ||
+            $0 == "Use copied context" || $0 == "Dismiss copied context"
+        }
+        currentRankedSentences = []
+        if !secure && !searchApps && !isAction {
+            currentRankedSentences = sharedStore.topPhraseSentences(allowPersonal: true)
+            let ranked = currentRankedSentences.map {
+                PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext)
+            }
+            var seen = Set(ranked.map { $0.lowercased() })
+            phrases = ranked + phrases.filter { seen.insert($0.lowercased()).inserted }
         }
         // 1.10: optional HTTP LLM endpoint (TemkarKeyLLMEndpoint). Instant local bar first; late answer only if still current.
         // Apple FoundationModels is already queried above; this is for a local/server OpenAI-compatible endpoint.
@@ -1577,14 +1597,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         // Empty field: also show which build this is (same stamp on every platform) in a spare phrase slot.
         let beforeText = (ctxBefore()).trimmingCharacters(in: .whitespacesAndNewlines)
-        // v1.36: empty field with no copied message (paste-context, fresh for 5 min): no phrases at all, from any
-        // path (history, replies, on-device model, late remote model). Only the version pill stays.
-        if beforeText.isEmpty, (textDocumentProxy.documentContextAfterInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           !Self.hasFreshPastedContext() {
-            phrases = phrases.filter { p in p.hasPrefix("\u{24D8}") || p == "Use copied context" || p == "Dismiss copied context" }
-        }
-        if beforeText.isEmpty, phrases.count < 3, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
-            phrases.append("ⓘ TemkarKey v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
+        if beforeText.isEmpty, !phrases.contains(where: { $0.hasPrefix("ⓘ") }) {
+            phrases.append("ⓘ TemkarKeys v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
         }
         if allWordCandidates != words { expandedWordMore = false }
         allWordCandidates = words
@@ -1876,6 +1890,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private func clearCandidates() {
         currentCandidates = []
         currentPhrases = []
+        currentRankedSentences = []
         candidateButtons.forEach { $0.removeFromSuperview() }
         candidateButtons.removeAll()
         phrasePillButtons.forEach { $0.removeFromSuperview() }
@@ -1910,6 +1925,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         if phrase == "Use copied context" { UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: "copiedContextChangeCount"); pasteContextFromClipboard(); return }
         if phrase == "Dismiss copied context" { UserDefaults.standard.set(UIPasteboard.general.changeCount, forKey: "copiedContextChangeCount"); schedulePredictions(); return }
+        if sender.tag < currentRankedSentences.count {
+            let full = currentRankedSentences[sender.tag]
+            let raw = ctxBefore()
+            let sentence = !lastSentenceContext.isEmpty && raw.last?.isWhitespace == true
+                ? lastSentenceContext + " " : lastSentenceContext
+            let after = textDocumentProxy.documentContextAfterInput ?? ""
+            let plan = CandidateAcceptance.phrasePlan(selected: full, sentence: sentence, nextIsSpace: CandidateAcceptance.nextIsSeparator(after.first))
+            guard !plan.insert.isEmpty else { return }
+            proxyInsert(plan.insert)
+            if learningOK { sharedStore.markGenerated(full, context: lastSentenceContext) }
+            lastWordPrefix = ""
+            lastSwipedWord = nil
+            lastCommittedWord = nil
+            updateAutoShift()
+            schedulePredictions()
+            return
+        }
         insertCandidate(phrase)
     }
 
@@ -2017,6 +2049,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     private func insertCandidate(_ selected: String) {
+        autoSpaceBefore = nil
         lastAutocorrection = nil
         if searchApps {
             for _ in 0..<searchQuery.count { proxyDelete() }
@@ -2058,6 +2091,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let nextIsSpace = afterCursor.first?.isWhitespace == true || afterCursor.first?.isNewline == true
         if !selected.hasSuffix(" ") && !nextIsSpace {
             proxyInsert(" ")
+            autoSpaceBefore = ctxBefore()
         }
 
         if !learningOK {
@@ -2086,6 +2120,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     /// What we typed in the last moments, ahead of what the host app reports (documentContextBeforeInput lags
     /// behind our own insertText, so shift was computed from stale text and the capital was missed).
     private var shadowBefore: (text: String, at: Date)?
+    private var autoSpaceBefore: String?
     private var capsLock = false
     private var lastShiftTap = Date.distantPast
 
@@ -2147,12 +2182,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     private func proxyInsert(_ text: String) {
+        autoSpaceBefore = nil
         let base = ctxBefore()
         pendingSendText = nil   // v1.36: our own edit after Send is new typing (e.g. "Oh" typed again)
         textDocumentProxy.insertText(text)
         shadowBefore = (String((base + text).suffix(600)), Date())
     }
     private func proxyDelete() {
+        autoSpaceBefore = nil
         let base = ctxBefore()
         let hadSelection = textDocumentProxy.selectedText != nil
         textDocumentProxy.deleteBackward()

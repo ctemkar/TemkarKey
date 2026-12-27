@@ -112,7 +112,7 @@ class MessageNotificationService : NotificationListenerService() {
             NotificationContext.add(sbn.packageName, title, text)
         }
         // Never log message text (counts only).
-        if (isDebug) android.util.Log.d("TemkarKey", "NOTIF pkg=${sbn.packageName} chars=" + NotificationContext.forApp(sbn.packageName).length)
+        if (isDebug) android.util.Log.d("TemkarKeys", "NOTIF pkg=${sbn.packageName} chars=" + NotificationContext.forApp(sbn.packageName).length)
     }
 
     override fun onListenerDisconnected() {

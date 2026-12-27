@@ -1,6 +1,6 @@
-# TemkarKey store submission checklist
+# TemkarKeys store submission checklist
 
-App Store + Google Play, specific to TemkarKey. Checked items are verified in
+App Store + Google Play, specific to TemkarKeys. Checked items are verified in
 this repo as of 2026-12-21; everything else still needs doing. Keep this file
 and `docs/PRIVACY.md` in sync with the shipped builds.
 

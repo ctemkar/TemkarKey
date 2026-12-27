@@ -51,7 +51,7 @@ class ManifestPermissionsTest {
     fun backupStaysDisabledAndSearchTestActivityStaysExported() {
         val text = manifestText()
         assertTrue(text.contains("android:allowBackup=\"false\""))
-        val searchTest = Regex("""<activity[^>]*android:name="\.SearchTestActivity"[^>]*>""")
+        val searchTest = Regex("""<activity[^>]*android:name="com\.aikeyboard\.android\.SearchTestActivity"[^>]*>""")
             .find(text)?.value ?: ""
         assertTrue("SearchTestActivity must stay exported=true: $searchTest",
             searchTest.contains("android:exported=\"true\""))

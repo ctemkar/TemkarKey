@@ -3,7 +3,7 @@
 # SAFETY: every keystroke/key code goes through send_*, which first verifies that TextEdit is the
 # frontmost app AND its front window is e2e.txt; otherwise the test aborts without typing anything.
 D=$HOME/emu_test/r8mac; OUT=$D/e2e_result.txt; : > $OUT
-FLAG="$HOME/Library/Application Support/AIKeyboard/candidate_dump.on"; DUMP=/tmp/aikeyboard_candidates.json
+FLAG="$HOME/Library/Application Support/TemkarKeys/candidate_dump.on"; DUMP=/tmp/aikeyboard_candidates.json
 ASK() { perl -e 'alarm 30; exec @ARGV' osascript -e "$1" 2>&1; }
 idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'; }
 front() { ASK 'tell application "System Events" to get name of first process whose frontmost is true'; }
@@ -32,7 +32,7 @@ send_optdown() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell applicati
 send_down() { safe || abort "focus not TextEdit/e2e.txt"; ASK 'tell application "System Events" to key code 125' >/dev/null; sleep 0.4; }
 KLOG=/tmp/aikeyboard_keys.log
 clear_doc() { send_cmd_a; send_key 51; sleep 0.5; }
-ALT="$HOME/Library/Application Support/AIKeyboard/candidates_e2e.json"
+ALT="$HOME/Library/Application Support/TemkarKeys/candidates_e2e.json"
 # R12: poll up to 12 s for the candidate dump (either path) instead of a single read after 4 s.
 pills() { sleep 2; for i in 1 2 3 4 5 6 7 8 9 10; do
   for f in "$DUMP" "$ALT"; do
@@ -50,7 +50,7 @@ rmdump() { rm -f "$DUMP" "$ALT"; }
 : > $D/e2e.txt; open -a TextEdit $D/e2e.txt; sleep 2; ASK 'tell application "TextEdit" to activate' >/dev/null; sleep 1.5
 safe || abort "TextEdit did not come to front"
 touch "$FLAG"; rmdump
-echo "installed build: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Library/Input Methods/AIKeyboard.app/Contents/Info.plist")" >> $OUT
+echo "installed build: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$HOME/Library/Input Methods/TemkarKeys.app/Contents/Info.plist")" >> $OUT
 clear_doc; send_text "to do it qui"; P=$(pills); echo "CASE[to do it qui] pills=$P doc=[$(doc)]" >> $OUT
 python3 - "$P" >> $OUT <<'PY'
 import sys
@@ -250,7 +250,7 @@ t=sys.argv[1]
 print(("PASS" if t=="To do it quiet " else "FAIL")+" v16-tab-accepts-his-word :: ["+t+"]")
 PY
 # ---- 1.7: reply phrases answer the other persons latest message (sandbox e2e_incoming.txt) ----
-SB="$HOME/Library/Application Support/AIKeyboard"
+SB="$HOME/Library/Application Support/TemkarKeys"
 printf "%s\n" "Can you send me the APK tonight?" > "$SB/e2e_incoming.txt"
 clear_doc; rmdump; sleep 0.8; send_key 48; P=$(pills); echo "V17REPLY[apk] pills=$P" >> $OUT
 python3 - "$P" >> $OUT <<'PY'

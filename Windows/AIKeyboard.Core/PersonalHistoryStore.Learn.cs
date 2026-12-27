@@ -562,16 +562,4 @@ public sealed partial class PersonalHistoryStore
         return outList;
     }
 
-    private static List<string> PhraseChunks(string sentence)
-    {
-        var outList = new List<string>();
-        foreach (var clause in sentence.Split(new[] { ',', ';', ':', '.', '!', '?' }, StringSplitOptions.RemoveEmptyEntries).Select(c => c.Trim()))
-        {
-            var w = clause.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (w.Length < 2) continue;
-            if (w.Length <= 6) { outList.Add(string.Join(' ', w)); continue; }
-            for (int i = 0; i < w.Length - 1; i += 3) outList.Add(string.Join(' ', w.Skip(i).Take(6)));
-        }
-        return outList.Distinct().Take(12).ToList();
-    }
 }

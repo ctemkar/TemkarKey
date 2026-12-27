@@ -4,7 +4,7 @@ import OSLog
 import ApplicationServices
 
 private let lifecycleLogger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "com.local.AIKeyboard",
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.TemkarKeys",
     category: "Lifecycle"
 )
 
@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let delegate = AppDelegate()
         app.delegate = delegate
 
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.local.AIKeyboard"
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.local.inputmethod.TemkarKeys"
         let connectionName = (Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String)
             ?? "\(bundleID)_Connection"
 
@@ -47,8 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem?.button?.title = "TemkarKey"
-        let menu = NSMenu(title: "TemkarKey")
+        statusItem?.button?.title = "TemkarKeys"
+        let menu = NSMenu(title: "TemkarKeys")
         accessibilityMenuItem = NSMenuItem(title: "Grant Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
         accessibilityMenuItem?.target = delegate
         if let accessibilityMenuItem { menu.addItem(accessibilityMenuItem) }
@@ -77,9 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func refreshStatus() {
         let trusted = AXIsProcessTrusted()
         accessibilityMenuItem?.isHidden = trusted
-        statusItem?.button?.title = !trusted ? "TemkarKey ⚠" : (WindowContextReader.shared.hasCapturedContext ? "TemkarKey ✓" : "TemkarKey")
+        statusItem?.button?.title = !trusted ? "TemkarKeys ⚠" : (WindowContextReader.shared.hasCapturedContext ? "TemkarKeys ✓" : "TemkarKeys")
         statusItem?.button?.toolTip = trusted
-            ? "TemkarKey: check mark means window context is captured for replies"
+            ? "TemkarKeys: check mark means window context is captured for replies"
             : "Accessibility access is required to capture window context for replies. Open the menu to grant access."
         cloudStatusMenuItem?.title = CloudAISettingsWindow.menuStatus
     }
@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func resolveModelPath() -> String? {
         if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             let overrideModel = appSupport
-                .appendingPathComponent("AIKeyboard", isDirectory: true)
+                .appendingPathComponent("TemkarKeys", isDirectory: true)
                 .appendingPathComponent("model.gguf")
             if FileManager.default.fileExists(atPath: overrideModel.path) {
                 return overrideModel.path

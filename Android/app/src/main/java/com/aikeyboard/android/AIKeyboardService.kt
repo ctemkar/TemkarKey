@@ -65,6 +65,9 @@ class AIKeyboardService : InputMethodService() {
     private var allWordCandidates: List<String> = emptyList()
     private var expandedWordMore = false
     private var currentPhrases: List<String> = emptyList()
+    private var currentPhraseRowIsReply = false
+    private var currentPhraseEntries: List<PhraseRow.Entry> = emptyList()
+    private var currentPhraseInput: List<String> = emptyList()
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
     private var activePinContext: String = ""
@@ -158,7 +161,7 @@ class AIKeyboardService : InputMethodService() {
             setOnClickListener {
                 val service = ConversationContextService.instance
                 if (service == null) {
-                    android.widget.Toast.makeText(this@AIKeyboardService, "Enable TemkarKey context in Accessibility settings first", android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(this@AIKeyboardService, "Enable TemkarKeys context in Accessibility settings first", android.widget.Toast.LENGTH_LONG).show()
                 } else {
                     service.captureScreenshotContext { ok -> mainHandler.post { android.widget.Toast.makeText(this@AIKeyboardService, if (ok) "Screenshot saved on-device (OCR coming; screen text context is active)" else "Screenshot failed", android.widget.Toast.LENGTH_LONG).show() } }
                 }
@@ -216,6 +219,7 @@ class AIKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        autoSpaceBefore = null
         AppSuggester.refresh(applicationContext)
         val latest = loadKeyboardSize()
         if (latest != keyboardSize) {
@@ -254,6 +258,7 @@ class AIKeyboardService : InputMethodService() {
                 return true
             }
             if (keyCode == KeyEvent.KEYCODE_DEL) {
+                autoSpaceBefore = null
                 if (lastAutocorrection != null) {
                     performBackspace()
                     consumedHwKey = keyCode
@@ -265,21 +270,24 @@ class AIKeyboardService : InputMethodService() {
                 return false
             }
             val ch = event.unicodeChar.toChar()
-            if (event.unicodeChar != 0 && ch in ",.!?;:") {
+            if (event.unicodeChar != 0 && ch in "?.,!;:%)]") {
                 handleKeyTap(ch.toString())
                 consumedHwKey = keyCode
                 return true
             }
-            if (event.isPrintingKey) lastAutocorrection = null
+            if (event.isPrintingKey) {
+                lastAutocorrection = null
+                autoSpaceBefore = null
+            }
         }
         if (keyCode == KeyEvent.KEYCODE_TAB && event.repeatCount == 0) {
             // Tab takes the top word pill; a phrase only when it is his own recalled sentence or the only pill.
             val firstPhrase = currentPhrases.firstOrNull { !it.startsWith("ⓘ") }
-            val top = if (firstPhrase != null && firstPhrase == currentRecalled) firstPhrase
-                else currentCandidates.firstOrNull() ?: firstPhrase
+            val choosePhrase = firstPhrase != null && (firstPhrase == currentRecalled || currentCandidates.isEmpty())
+            val top = if (choosePhrase) firstPhrase else currentCandidates.firstOrNull()
             if (top != null) {
                 consumedTabDown = true
-                insertCandidate(top)
+                insertCandidate(top, sentencePhrase = choosePhrase && currentPhraseEntries.firstOrNull { !it.full.startsWith("ⓘ") }?.isReply == false)
                 return true
             }
         }
@@ -594,6 +602,7 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun performBackspace() {
+        autoSpaceBefore = null
         val ic = currentInputConnection ?: return
         lastAutocorrection?.let { ac ->
             lastAutocorrection = null
@@ -622,6 +631,8 @@ class AIKeyboardService : InputMethodService() {
         schedulePredictions()
     }
 
+    private var autoSpaceBefore: String? = null
+
     private fun handleKeyTap(rawKey: String) {
         val ic = currentInputConnection ?: return
         when (rawKey) {
@@ -643,6 +654,7 @@ class AIKeyboardService : InputMethodService() {
                 if (!isNumbersMode) updateAutoShift()   // v1.27 (parity with iOS v1.25): re-apply sentence-start shift on ABC
             }
             "space" -> {
+                autoSpaceBefore = null
                 ic.finishComposingText()
                 var corrected = applyAutocorrectIfNeeded(ic)
                 // 1.10: if brand casing still wrong after the normal AC pass (adb/composing edge cases), force it.
@@ -665,6 +677,7 @@ class AIKeyboardService : InputMethodService() {
                 schedulePredictions()
             }
             "return" -> {
+                autoSpaceBefore = null
                 if (isSearchField() && !isSecureField()) AppSuggester.recordTyped(this, ic.getTextBeforeCursor(60, 0)?.toString().orEmpty() + ic.getTextAfterCursor(60, 0)?.toString().orEmpty())
                 applyAutocorrectIfNeeded(ic)
                 lastAutocorrection = null
@@ -701,15 +714,23 @@ class AIKeyboardService : InputMethodService() {
                 lastCommittedWord = null
                 lastAutocorrection = null
                 val out = if (!isNumbersMode && isShifted && rawKey.length == 1) rawKey.uppercase() else rawKey
-                val punctuationFix = if (out.length == 1 && out[0] in ",.!?;:") applyAutocorrectIfNeeded(ic) else null
-                ic.commitText(out, 1)
+                val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                val replacement = PunctuationSpacing.replacement(
+                    out, autoSpaceBefore != null && autoSpaceBefore == before && ic.getSelectedText(0).isNullOrEmpty(),
+                    before, ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                )
+                autoSpaceBefore = null
+                val punctuationFix = if (replacement == null && out.length == 1 && out[0] in ",.!?;:") applyAutocorrectIfNeeded(ic) else null
+                if (replacement != null) ic.deleteSurroundingText(1, 0)
+                ic.commitText(replacement ?: out, 1)
                 lastAutocorrection = punctuationFix?.let { Autocorrection(it.first, it.second, out) }
                 if (isShifted && !capsLock) {
                     isShifted = false
                     rebuildKeyRows()
                 }
                 if (out in setOf(".", "!", "?")) {
-                    val raw = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                    val context = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                    val raw = if (replacement != null && context.endsWith(" ")) context.dropLast(1) else context
                     val withoutLast = if (raw.endsWith(out)) raw.dropLast(out.length) else raw
                     val prevBreak = withoutLast.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
                     val completed = (if (prevBreak >= 0) withoutLast.substring(prevBreak + 1) else withoutLast).trim() + out
@@ -849,7 +870,7 @@ class AIKeyboardService : InputMethodService() {
             // Other person's messages on screen (optional Accessibility service, in memory only).
             val screenContext = ScreenContext.forApp(info?.packageName)
             if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && screenContext.isNotEmpty()) {
-                android.util.Log.d("TemkarKey", "CONTEXT chars=" + screenContext.length)
+                android.util.Log.d("TemkarKeys", "CONTEXT chars=" + screenContext.length)
             }
             // Incoming messages from notifications for this app (optional, in memory only) and what
             // Jordan already sent in this conversation ("Me:" lines, so replies build on it).
@@ -857,7 +878,7 @@ class AIKeyboardService : InputMethodService() {
             val notifContext = if (NotificationContext.enabled(this)) NotificationContext.forApp(info?.packageName, includeShellTestPosts = isDebugBuild) else ""
             val ownRecent = ConversationMemory.recent(info?.packageName)
             if (isDebugBuild && (notifContext.isNotEmpty() || ownRecent.isNotEmpty())) {
-                android.util.Log.d("TemkarKey", "CONVO notifChars=" + notifContext.length + " meCount=" + ownRecent.size)
+                android.util.Log.d("TemkarKeys", "CONVO notifChars=" + notifContext.length + " meCount=" + ownRecent.size)
             }
             val fullContext = listOf(ownRecent.joinToString("\n") { "Me: " + it }, notifContext, screenContext, afterCursor, pastedContext, fieldHint)
                 .filter { it.isNotBlank() }
@@ -981,15 +1002,16 @@ class AIKeyboardService : InputMethodService() {
             // one-off history sentence; phrase row keeps only the version pill while the word row shows starters.
             if (ctxSentence.isBlank()) {
                 uniquePhrases = if (hasIncomingConversation) {
-                    uniquePhrases.take(2) + ("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
+                    uniquePhrases.take(2) + ("ⓘ TemkarKeys v" + BuildConfig.VERSION_NAME)
                 } else {
-                    listOf("ⓘ TemkarKey v" + BuildConfig.VERSION_NAME)
+                    listOf("ⓘ TemkarKeys v" + BuildConfig.VERSION_NAME)
                 }
             }
 
             val aligned0 = if (searchApps) Pair(uniqueWordsNb, uniquePhrases) else store.alignPhrases(pinContextPick(uniqueWordsNb, prefix, activePinContext, atSentenceStart), uniquePhrases, prefix, if (prefix.isEmpty()) ctxSentence else ctxSentence.dropLast(prefix.length), listOfNotNull(recalled))
             // 1.7: after align (which keeps phrases that extend word pills), put reply-to-message phrases first.
             var aligned = aligned0
+            var showingReplies = false
             if (!isSecureField()) {
                 val incoming = ReplyComposer.latestIncomingMessage(
                     listOf(screenContext, afterCursor, pastedContext, notifContext).filter { it.isNotBlank() }.joinToString("\n"),
@@ -1000,6 +1022,7 @@ class AIKeyboardService : InputMethodService() {
                         else if (prefix.isEmpty()) replies.mapNotNull { ReplyComposer.replyContinuation(it, ctxSentence) }
                         else emptyList()
                     if (replyNow.isNotEmpty()) {
+                        showingReplies = true
                         val seen = HashSet<String>()
                         val ph = (replyNow + aligned.second.filter { !it.startsWith("ⓘ") }).filter { seen.add(it.lowercase()) }.take(3)
                         aligned = Pair(aligned.first, ph)
@@ -1018,7 +1041,7 @@ class AIKeyboardService : InputMethodService() {
                 it.startsWith("ⓘ") || GrammarNumberAgreement.isValidPhrase(agreementContext, it, store::isKnownWord)
             }
             val dedupPhrases = store.dedupeNearDuplicatePhrases(agreementPhrases, 3)
-            updateCandidateBar(moreWords, dedupPhrases.ifEmpty { agreementPhrases })
+            updateCandidateBar(moreWords, dedupPhrases.ifEmpty { agreementPhrases }, showingReplies)
             requestCloudReplies(sentence, fullContext, info?.packageName, moreWords)
         }
         debounceRunnable = runnable
@@ -1043,7 +1066,7 @@ class AIKeyboardService : InputMethodService() {
         val apiKey = try {
             CloudKeyStore.load(applicationContext).orEmpty()
         } catch (_: Exception) {
-            android.util.Log.w("TemkarKey", "Cloud AI key unavailable; re-enter it in settings.")
+            android.util.Log.w("TemkarKeys", "Cloud AI key unavailable; re-enter it in settings.")
             return
         }
         if (!CloudReply.isConfigured(enabled, consented, endpoint, model, apiKey)) return
@@ -1068,7 +1091,7 @@ class AIKeyboardService : InputMethodService() {
                     || expectedContext != currentCloudContext(expectedApp)) return@post
                 val combined = store.dedupeNearDuplicatePhrases(
                     replies.filter { GrammarNumberAgreement.isValidPhrase("", it, store::isKnownWord) }, 3)
-                if (combined.size == 3) updateCandidateBar(words, combined)
+                if (combined.size == 3) updateCandidateBar(words, combined, replyMode = true)
             }
         }
     }
@@ -1084,7 +1107,8 @@ class AIKeyboardService : InputMethodService() {
             notifications, ScreenContext.forApp(app), after, pasted).filter { it.isNotBlank() }.joinToString("\n")
     }
 
-    private fun updateCandidateBar(words: List<String>, phrases: List<String>) {
+    private fun updateCandidateBar(words: List<String>, phrases: List<String>, replyMode: Boolean = false) {
+        currentPhraseInput = phrases
         var words = if (isSecureField()) emptyList() else words
         var phrases = if (isSecureField()) emptyList() else phrases
         val typedPrefix = getCurrentWordPrefix()
@@ -1115,6 +1139,10 @@ class AIKeyboardService : InputMethodService() {
             // Never empty bar: show common sentence openers on a blank field.
             words = listOf("I", "The", "You", "It", "We", "Can")
         }
+        val entries = if (!searchApps && !isSecureField()) {
+            PhraseRow.entries(store.phraseRowSentences(), if (replyMode) phrases else emptyList(), lastSentenceContext)
+        } else emptyList()
+        phrases = entries.map { it.full }
         if (allWordCandidates != words) expandedWordMore = false
         allWordCandidates = words
         val typedForCollapse = run {
@@ -1126,14 +1154,16 @@ class AIKeyboardService : InputMethodService() {
         val shown = if (!expandedWordMore && words.size > collapseN) words.take(collapseN) else words
         currentCandidates = shown
         currentPhrases = phrases
+        currentPhraseEntries = entries
+        currentPhraseRowIsReply = replyMode
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             // Debug builds only: lets tests read the suggestion bar from logcat.
             // Contents are never logged, except while a tester has created the dummy-data flag file
             // files/test_suggest_log (adb run-as ... touch files/test_suggest_log); delete it to stop.
             if (File(filesDir, "test_suggest_log").exists()) {
-                android.util.Log.d("TemkarKey", "SUGGEST words=" + words.take(6) + " phrases=" + phrases.take(4) + (if (searchApps) " apps=1" else ""))
+                android.util.Log.d("TemkarKeys", "SUGGEST words=" + words.take(6) + " phrases=" + phrases.take(4) + (if (searchApps) " apps=1" else ""))
             } else {
-                android.util.Log.d("TemkarKey", "SUGGEST words=" + words.size + " phrases=" + phrases.size)
+                android.util.Log.d("TemkarKeys", "SUGGEST words=" + words.size + " phrases=" + phrases.size)
             }
         }
         val isDark = isDarkMode()
@@ -1192,7 +1222,7 @@ class AIKeyboardService : InputMethodService() {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
                 setOnClickListener {
                     expandedWordMore = !expandedWordMore
-                    updateCandidateBar(allWordCandidates, currentPhrases)
+                    updateCandidateBar(allWordCandidates, currentPhraseInput, currentPhraseRowIsReply)
                 }
             }
             cRow.addView(chev)
@@ -1207,9 +1237,9 @@ class AIKeyboardService : InputMethodService() {
             pScroll.visibility = View.GONE
         } else {
             pScroll.visibility = View.VISIBLE
-            for (phrase in phrases) {
+            for (entry in entries) {
                 val pill = TextView(this).apply {
-                    text = phrase
+                    text = entry.display
                     setTextColor(if (isDark) Color.WHITE else Color.parseColor("#111111"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -1226,7 +1256,7 @@ class AIKeyboardService : InputMethodService() {
                     ).apply {
                         marginEnd = dp(6)
                     }
-                    setOnClickListener { insertCandidate(phrase) }
+                    setOnClickListener { insertCandidate(entry.full, sentencePhrase = !entry.isReply) }
                 }
                 pRow.addView(pill)
             }
@@ -1237,6 +1267,8 @@ class AIKeyboardService : InputMethodService() {
     private fun clearCandidates() {
         currentCandidates = emptyList()
         currentPhrases = emptyList()
+        currentPhraseEntries = emptyList()
+        currentPhraseInput = emptyList()
         candidateRow?.removeAllViews()
         phraseRow?.removeAllViews()
         phraseScrollView?.visibility = View.GONE
@@ -1252,7 +1284,8 @@ class AIKeyboardService : InputMethodService() {
         return before.split(" ").last()
     }
 
-    private fun insertCandidate(selected: String) {
+    private fun insertCandidate(selected: String, sentencePhrase: Boolean = false) {
+        autoSpaceBefore = null
         if (selected.startsWith("ⓘ")) return  // info pill (build stamp): inserts nothing
         lastAutocorrection = null
         if (searchApps) {
@@ -1271,7 +1304,12 @@ class AIKeyboardService : InputMethodService() {
         }
 
         val typedSentence = lastSentenceContext.trim()
-        if (selected.contains(" ") && typedSentence.split(Regex("\\s+")).size >= 2 &&
+        if (sentencePhrase) {
+            val insertion = PhraseRow.insertion(selected, lastSentenceContext)
+            if (insertion.alreadyPresent) return
+            if (insertion.deleteBefore > 0) ic.deleteSurroundingText(insertion.deleteBefore, 0)
+            if (insertion.leadingSpace) ic.commitText(" ", 1)
+        } else if (selected.contains(" ") && typedSentence.split(Regex("\\s+")).size >= 2 &&
             selected.length > typedSentence.length && selected.lowercase().startsWith(typedSentence.lowercase())) {
             // Full-sentence recall: replace everything typed so far with the remembered sentence.
             val trailing = lastSentenceContext.length - lastSentenceContext.trimEnd().length
@@ -1287,6 +1325,7 @@ class AIKeyboardService : InputMethodService() {
         val nextIsWhitespace = after.firstOrNull()?.isWhitespace() == true
         if (!selected.endsWith(" ") && !nextIsWhitespace) {
             ic.commitText(" ", 1)
+            autoSpaceBefore = ic.getTextBeforeCursor(400, 0)?.toString()
         }
 
         if (isSecureField()) {

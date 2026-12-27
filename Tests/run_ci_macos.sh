@@ -5,6 +5,7 @@
 # Keep the swiftc invocations in sync with run_tests.sh sections 1 and 6.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash Tests/install_migration.sh
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 

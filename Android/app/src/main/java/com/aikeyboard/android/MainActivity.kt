@@ -38,13 +38,13 @@ class MainActivity : AppCompatActivity() {
         var rootScroll: ScrollView? = null
 
         val title = TextView(this).apply {
-            text = "TemkarKey"
+            text = "TemkarKeys"
             textSize = 26f
             setPadding(0, 0, 0, 24)
         }
         root.addView(title)
         root.addView(TextView(this).apply {
-            text = "TemkarKey v" + BuildConfig.VERSION_NAME
+            text = "TemkarKeys v" + BuildConfig.VERSION_NAME
             textSize = 14f
             contentDescription = "buildStamp"
             setPadding(0, 0, 0, 24)
@@ -52,13 +52,13 @@ class MainActivity : AppCompatActivity() {
 
         // Setup buttons for emulator testing
         val settingsBtn = Button(this).apply {
-            text = "1. Enable TemkarKey in Settings"
+            text = "1. Enable TemkarKeys in Settings"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
             }
         }
         val pickerBtn = Button(this).apply {
-            text = "2. Switch to TemkarKey"
+            text = "2. Switch to TemkarKeys"
             setOnClickListener {
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.showInputMethodPicker()
@@ -67,7 +67,7 @@ class MainActivity : AppCompatActivity() {
         val contextBtn = Button(this).apply {
             text = "3. Optional: read on-screen messages for better replies"
             setOnClickListener {
-                // Opens Accessibility settings; the user turns on "TemkarKey conversation context".
+                // Opens Accessibility settings; the user turns on "TemkarKeys conversation context".
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         // Optional: incoming message notifications as reply context.
         val ctxPrefs = getSharedPreferences("aikeyboard_context", Context.MODE_PRIVATE)
         val notifInfo = TextView(this).apply {
-            text = "4. Optional: use incoming message notifications for better replies. TemkarKey keeps the " +
+            text = "4. Optional: use incoming message notifications for better replies. TemkarKeys keeps the " +
                 "last few messages (sender and text) from messaging apps in memory on this phone, only to " +
                 "suggest replies in the same app. Nothing is saved or sent anywhere. Needs Notification access."
             setPadding(0, 24, 0, 8)
@@ -184,7 +184,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(testHeader)
 
         val testInput = EditText(this).apply {
-            hint = "Tap here and type to test TemkarKey..."
+            hint = "Tap here and type to test TemkarKeys..."
             minLines = 3
             // Like a normal message box: capital letters at the start of each sentence.
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -231,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         val dismissed = prefs.getBoolean("cloud_onboarding_dismissed", false)
         if (!dismissed) {
             card.addView(TextView(this).apply {
-                text = "Optional bring-your-own-key cloud replies. On-device prediction remains the default. You can skip setup and keep TemkarKey offline."
+                text = "Optional bring-your-own-key cloud replies. On-device prediction remains the default. You can skip setup and keep TemkarKeys offline."
             })
             card.addView(TextView(this).apply {
                 text = "1. Get a free API key from your provider.\n2. Paste the key and test the connection below.\n3. Enable cloud replies, give consent, and save your settings."

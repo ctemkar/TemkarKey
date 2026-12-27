@@ -34,6 +34,36 @@ let fresh = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirec
 let fallback = fresh.sentenceMatches(startingWith: "I will send it ", conversationContext: "", limit: 5)
 check("common-fallback", fallback.first == "tomorrow", "\(fallback)")
 check("contextual-to", PersonalHistoryStore.contextualNextWords(for: "I am waiting for people").first == "to")
+let rankURL = FileManager.default.temporaryDirectory.appendingPathComponent("phrase-rank-\(UUID().uuidString).sqlite")
+let rankedStore = PersonalHistoryStore(databaseURL: rankURL)
+let synthetic = [
+    "Blue lanterns glow beside the quiet garden gate tonight",
+    "Silver bicycles cross the bridge",
+    "Orange paper boats float downstream",
+    "Purple kites circle above rooftops",
+    "Green umbrellas brighten rainy streets",
+    "Golden leaves cover the path",
+    "White clouds drift beyond hills"
+]
+for (sentence, count) in zip(synthetic, [7, 6, 5, 4, 3, 3, 1]) {
+    for _ in 0..<count { rankedStore.recordSentence(sentence, learnTokens: false) }
+}
+rankedStore.flush()
+let expectedRank = [synthetic[0], synthetic[1], synthetic[2], synthetic[3], synthetic[5]]
+check("overall-frequency-and-recency", rankedStore.topPhraseSentences(allowPersonal: true) == expectedRank, "\(rankedStore.topPhraseSentences(allowPersonal: true))")
+check("secure-no-personal-phrases", rankedStore.topPhraseSentences(allowPersonal: false) == Array(PersonalHistoryStore.commonSentences.prefix(5)))
+let smallStore = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("phrase-fill-\(UUID().uuidString).sqlite"))
+smallStore.recordSentence("thank you very much!", learnTokens: false)
+smallStore.flush()
+check("common-fill-deduplicated", smallStore.topPhraseSentences(allowPersonal: true) == ["thank you very much!", "I will send it tomorrow", "Please wait a little", "I understand", "I will see what I can do"])
+check("long-sentence-not-truncated", rankedStore.topPhraseSentences(allowPersonal: true).first == synthetic[0] && synthetic[0].split(separator: " ").count > 6)
+check("long-sentence-insertion", CandidateAcceptance.plan(selected: synthetic[0], sentence: "", wordPrefix: "", nextIsSpace: false).insert == synthetic[0] + " ")
+check("ranked-phrase-unmatched-insertion", CandidateAcceptance.phrasePlan(selected: synthetic[0], sentence: "I am waiting", nextIsSpace: false).insert == " " + synthetic[0] + " ")
+check("ranked-phrase-prefix-insertion", CandidateAcceptance.phrasePlan(selected: synthetic[0], sentence: "Blue lan", nextIsSpace: false).insert == "terns glow beside the quiet garden gate tonight ")
+check("matching-prefix-completion-display", PersonalHistoryStore.rankedPhraseDisplay(synthetic[0], context: "Blue lanterns ") == "glow beside the quiet garden gate tonight")
+check("single-word-completion-display", PersonalHistoryStore.rankedPhraseDisplay("Blue lanterns glow", context: "Blue lanterns ") == "glow")
+check("unmatched-prefix-full-display", PersonalHistoryStore.rankedPhraseDisplay(synthetic[0], context: "I am waiting for people ") == synthetic[0])
+check("unmatched-suffix-full-display", PersonalHistoryStore.rankedPhraseDisplay(synthetic[0], context: "I see blue ") == synthetic[0])
 for (hour, expected) in [(0, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (16, "Good afternoon"), (17, "Good evening"), (23, "Good evening")] {
     let starters = PersonalHistoryStore.greetingStarters(hour: hour, hasContext: false, secure: false)
     check("greeting-\(hour)", starters == [expected, "Hello", "Hi", "How are you?", "Hey"], "\(starters)")
@@ -61,6 +91,18 @@ func predict(_ sentence: String, _ previous: String, _ prefix: String) -> [Strin
     }
     return result ?? []
 }
+let rankedEngine = PredictorEngine(store: rankedStore)
+func predictRanked(_ sentence: String, prefix: String) -> [String] {
+    nonisolated(unsafe) var result: [String]? = nil
+    rankedEngine.predictSentences(sentence: sentence, prefix: prefix, previousWord: nil) { result = $0 }
+    let deadline = Date().addingTimeInterval(6)
+    while result == nil && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    return (result ?? []).filter { $0.contains(" ") }
+}
+check("ranked-row-unrelated-context", Array(predictRanked("Please check the ", prefix: "").prefix(5)) == expectedRank)
+check("ranked-row-mid-sentence", Array(predictRanked("I am waiting for people t", prefix: "t").prefix(5)) == expectedRank)
 let dRow = predict("d", "", "d")
 check("frequent-done-top-three", dRow.prefix(3).contains { $0.lowercased() == "done" }, "\(dRow)")
 let doneRow = predict("done", "", "done")

@@ -1,5 +1,10 @@
 # TemkarKey changelog
 
+## v1.65 (202612271129) - 2026-12-27
+- Fix punctuation after an accepted suggestion on macOS, iOS and Android: remove the suggestion's automatic space before `?.,!;:%)]` and add a sentence-ending space after `?`, `.` or `!` when needed. Deliberately typed spaces are left alone.
+- Correct phrase ranking per Chetan: the top five are his most-used sentences overall, always first, ordered by on-device frequency with recency only breaking ties; common English sentences fill unused slots. Personal phrases are suppressed in secure fields, and long sentences remain intact.
+- Rename the app to TemkarKeys with new platform identifiers. On macOS, the installer migrates the old local history and preferences and installs `TemkarKeys.app`; keyboard and Accessibility setup must be repeated. The new iOS and Android identities cannot directly read the old apps' private data.
+
 ## v1.64 (202612262000) - 2026-12-26
 - Fix Accessibility grant on macOS (v1.63 device failure: no prompt, no menu, app absent from the Accessibility list). Root cause: the trust prompt and status item were created in main() before NSApplication.run() in the LSBackgroundOnly input-method process with no user gesture, so macOS suppressed both.
 - Trust is now re-requested from activateServer/first keystroke, throttled to once per launch and once per day, with attempt/result logged to panel-diagnostic.log (no typed text).

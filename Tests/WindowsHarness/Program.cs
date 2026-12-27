@@ -1,4 +1,5 @@
 using AIKeyboard.Core;
+using Microsoft.Data.Sqlite;
 using System.Text.Json;
 int pass = 0, fail = 0;
 void Check(string name, bool ok, string detail) { Console.WriteLine($"{(ok ? "PASS" : "FAIL")}|{name}|{detail}"); if (ok) pass++; else fail++; }
@@ -28,6 +29,141 @@ foreach (var (message, firstReply) in new[] {
 Check("reply empty context", ReplyComposer.LatestIncoming("Me: Ok") == null && ReplyComposer.Suggestions("").Count == 0, "");
 Check("reply grammar preserves Vietnamese and fragments", NumberAgreement.Apply("", "Cảm ơn") == "Cảm ơn" && NumberAgreement.Apply("", "Ok") == "Ok", "");
 var engine = new PredictorEngine(store);
+{
+    var phraseDb = Path.Combine(Path.GetDirectoryName(db)!, "phrase-row.sqlite");
+    using var phraseStore = new PersonalHistoryStore(phraseDb);
+    using var connection = new SqliteConnection($"Data Source={phraseDb}");
+    connection.Open();
+    void SetSentence(string sentence, int count, double lastUsed)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO style_sentences (sentence, count, last_used) VALUES ($s, $c, $t)";
+        cmd.Parameters.AddWithValue("$s", sentence);
+        cmd.Parameters.AddWithValue("$c", count);
+        cmd.Parameters.AddWithValue("$t", lastUsed);
+        cmd.ExecuteNonQuery();
+    }
+
+    var phraseEngine = new PredictorEngine(phraseStore);
+    var emptyRow = phraseEngine.PredictPhraseRow("");
+    Check("phrase row ignores untouched seeds", emptyRow.Select(x => x.Display).SequenceEqual(PersonalHistoryStore.CommonSentences.Take(5)), string.Join(" | ", emptyRow));
+    SetSentence("I am heading to the office now.", 2, 50);
+    Check("phrase row counts typed seeded sentence", phraseEngine.PredictPhraseRow("")[0].Display == "I am heading to the office now.", "");
+    SetSentence("I am heading to the office now.", 1, 50);
+    const string longSentence = "My unusually long sentence has more than six words and stays exactly as I wrote it today.";
+    SetSentence(longSentence, 6, 100);
+    SetSentence("older frequent sentence", 4, 10);
+    SetSentence("newer frequent sentence", 4, 20);
+    SetSentence("recent but less frequent", 2, 1000);
+    SetSentence("I will send it tomorrow", 1, 200);
+    SetSentence("i will send it tomorrow", 1, 300);
+    var row = phraseEngine.PredictPhraseRow("She is ", secure: false);
+    Check("phrase row ranks counts before recency and ignores grammar", row.Select(x => x.Display).SequenceEqual(
+        new[] { longSentence, "newer frequent sentence", "older frequent sentence", "recent but less frequent", "i will send it tomorrow" }), string.Join(" | ", row));
+    Check("phrase row is full and inserts unrelated sentence", row[0].Display == longSentence && row[0].InsertText == longSentence, row[0].ToString());
+    var prefixRow = phraseEngine.PredictPhraseRow("my unusually long ");
+    Check("phrase row displays completion and inserts full sentence", prefixRow[0].Display == longSentence["my unusually long ".Length..] &&
+        prefixRow[0].InsertText == longSentence, prefixRow[0].ToString());
+    var partialRow = phraseEngine.PredictPhraseRow("My unusu");
+    Check("phrase row displays partial word completion and inserts full sentence", partialRow[0].Display == longSentence["My unusu".Length..] && partialRow[0].InsertText == longSentence, partialRow[0].ToString());
+    var exactRow = phraseEngine.PredictPhraseRow(longSentence);
+    Check("phrase row does not display an empty exact completion", exactRow[0].Display == longSentence && exactRow[0].InsertText == longSentence, exactRow[0].ToString());
+    Check("secure phrase row suppressed", phraseEngine.PredictPhraseRow("", secure: true).Count == 0, "");
+    using (var clear = connection.CreateCommand())
+    {
+        clear.CommandText = "DELETE FROM style_sentences WHERE sentence NOT IN ('I will send it tomorrow', 'i will send it tomorrow')";
+        clear.ExecuteNonQuery();
+    }
+    var padded = phraseEngine.PredictPhraseRow("unrelated");
+    Check("phrase row fills from common sentences without duplicates", padded.Count == 5 &&
+        padded[0].Display == "i will send it tomorrow" &&
+        padded.Select(x => x.Display).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 5 &&
+        padded.Skip(1).Select(x => x.Display).SequenceEqual(PersonalHistoryStore.CommonSentences.Skip(1).Take(4)), string.Join(" | ", padded));
+    SetSentence("Thank you very much!", 1, 400);
+    var punctuated = phraseEngine.PredictPhraseRow("");
+    Check("phrase row deduplicates common punctuation variants", punctuated.Select(x => x.InsertText).Contains("Thank you very much!") &&
+        !punctuated.Select(x => x.InsertText).Contains("Thank you very much") && punctuated.Count == 5, string.Join(" | ", punctuated));
+    const string learned = "A full sentence that was actually typed here";
+    for (var i = 0; i < 3; i++) phraseStore.RecordSentence(learned, learnTokens: false);
+    var recorded = SpinWait.SpinUntil(() =>
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT count FROM style_sentences WHERE sentence = $s";
+        cmd.Parameters.AddWithValue("$s", learned);
+        return Convert.ToInt64(cmd.ExecuteScalar() ?? 0L) == 3;
+    }, TimeSpan.FromSeconds(10));
+    Check("phrase row reads recorded sentence counts", recorded && phraseEngine.PredictPhraseRow("other")[0].Display == learned, "");
+}
+{
+    var phraseDb = Path.Combine(Path.GetDirectoryName(db)!, "learned-phrase-row.sqlite");
+    using var phraseStore = new PersonalHistoryStore(phraseDb);
+    using var connection = new SqliteConnection($"Data Source={phraseDb}");
+    connection.Open();
+    var veryLong = "Our full sentence begins with these carefully chosen words, " +
+        string.Join(" ", Enumerable.Repeat("extraordinary", 42)) + " and ends intact.";
+    var learned = new (string Sentence, int Count, int Recency)[]
+    {
+        (veryLong, 8, 10),
+        ("The sapphire kite is flying", 7, 20),
+        ("A copper lantern glows brightly", 6, 30),
+        ("Our little garden needs water", 6, 40),
+        ("The purple bus arrived early", 4, 50),
+        ("Three paper boats float away", 3, 60),
+        ("Those yellow flowers smell sweet", 2, 1000)
+    };
+    foreach (var (sentence, count, _) in learned)
+        for (var i = 0; i < count; i++) phraseStore.RecordSentence(sentence, learnTokens: false);
+    long Count(string sentence)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT count FROM style_sentences WHERE sentence = $s";
+        cmd.Parameters.AddWithValue("$s", sentence);
+        return Convert.ToInt64(cmd.ExecuteScalar() ?? 0L);
+    }
+    var recorded = SpinWait.SpinUntil(() => learned.All(s => Count(s.Sentence) == s.Count), TimeSpan.FromSeconds(15));
+    Check("seven sentences learned with exact counts", recorded, string.Join(" | ", learned.Select(s => $"{Count(s.Sentence)}/{s.Count}")));
+    foreach (var (sentence, _, recency) in learned)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "UPDATE style_sentences SET last_used = $t WHERE sentence = $s";
+        cmd.Parameters.AddWithValue("$t", recency);
+        cmd.Parameters.AddWithValue("$s", sentence);
+        cmd.ExecuteNonQuery();
+    }
+    using (var cmd = connection.CreateCommand())
+    {
+        cmd.CommandText = "SELECT COUNT(*) FROM style_sentences";
+        Check("long recording creates no fragment rows", Convert.ToInt64(cmd.ExecuteScalar()) == 22, "");
+    }
+    var phraseEngine = new PredictorEngine(phraseStore);
+    var expected = new[] { learned[0].Sentence, learned[1].Sentence, learned[3].Sentence, learned[2].Sentence, learned[4].Sentence };
+    foreach (var context in new[] { "", "She is ", "unrelated half", "Our full " })
+    {
+        var row = phraseEngine.PredictPhraseRow(context);
+        Check($"learned phrase ranking in context [{context}]", row.Select(x => x.InsertText).SequenceEqual(expected), string.Join(" | ", row));
+    }
+    var completion = phraseEngine.PredictPhraseRow("our full ")[0];
+    Check("long stored sentence displays suffix but inserts whole original", completion.Display == veryLong["our full ".Length..] &&
+        completion.InsertText == veryLong && veryLong.Length > 400, completion.ToString());
+    phraseStore.MarkGenerated("synthetic generated phrase");
+    phraseStore.RecordSentence("synthetic generated phrase", learnTokens: false);
+    Check("generated sentence is not recorded", Count("synthetic generated phrase") == 0, "");
+    const string firstTie = "A freshly typed blue sentence";
+    const string secondTie = "A freshly typed green sentence";
+    phraseStore.RecordSentence(firstTie, learnTokens: false);
+    Thread.Sleep(20);
+    phraseStore.RecordSentence(secondTie, learnTokens: false);
+    var tiesRecorded = SpinWait.SpinUntil(() => Count(firstTie) == 1 && Count(secondTie) == 1, TimeSpan.FromSeconds(10));
+    double LastUsed(string sentence)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT last_used FROM style_sentences WHERE sentence = $s";
+        cmd.Parameters.AddWithValue("$s", sentence);
+        return Convert.ToDouble(cmd.ExecuteScalar() ?? 0.0);
+    }
+    Check("recorded recency distinguishes same-second sentences",
+        tiesRecorded && LastUsed(secondTie) > LastUsed(firstTie), "");
+}
 Check("reply pipeline ranks three", engine.Predict("", "Them: ข้อความ\nTranslator: I need money for food\nMe: Ok", "", null)
     .SequenceEqual(new[] { "Do you have food now?", "What do you need?", "How much do you need?" }), "");
 foreach (var (hour, greeting) in new[] { (0, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (16, "Good afternoon"), (17, "Good evening"), (23, "Good evening") })

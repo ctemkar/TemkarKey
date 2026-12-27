@@ -3,5 +3,5 @@
 V=$(tr -d "[:space:]" < "$SRCROOT/../VERSION")
 P="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
 if [ -n "$V" ] && [ -f "$P" ]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" "$P" && echo "TemkarKey version from VERSION: $V"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" "$P" && echo "TemkarKeys version from VERSION: $V"
 fi
