@@ -49,14 +49,19 @@ for (sentence, count) in zip(synthetic, [7, 6, 5, 4, 3, 3, 1]) {
     for _ in 0..<count { rankedStore.recordSentence(sentence, learnTokens: false) }
 }
 rankedStore.flush()
-let expectedRank = [synthetic[0], synthetic[1], synthetic[2], synthetic[3], synthetic[5]]
+let expectedRank = [synthetic[1], synthetic[2], synthetic[3], synthetic[5], synthetic[4]] // 1.68: >6-word synthetic[0] excluded from empty-field top-5
 check("overall-frequency-and-recency", rankedStore.topPhraseSentences(allowPersonal: true) == expectedRank, "\(rankedStore.topPhraseSentences(allowPersonal: true))")
-check("secure-no-personal-phrases", rankedStore.topPhraseSentences(allowPersonal: false) == Array(PersonalHistoryStore.commonSentences.prefix(5)))
+check("secure-no-personal-phrases", rankedStore.topPhraseSentences(allowPersonal: false) == ["I will send it tomorrow", "Thank you very much", "Please wait a little", "I understand", "I am working on it"])
 let smallStore = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("phrase-fill-\(UUID().uuidString).sqlite"))
 smallStore.recordSentence("thank you very much!", learnTokens: false)
 smallStore.flush()
-check("common-fill-deduplicated", smallStore.topPhraseSentences(allowPersonal: true) == ["thank you very much!", "I will send it tomorrow", "Please wait a little", "I understand", "I will see what I can do"])
-check("long-sentence-not-truncated", rankedStore.topPhraseSentences(allowPersonal: true).first == synthetic[0] && synthetic[0].split(separator: " ").count > 6)
+check("common-fill-deduplicated", smallStore.topPhraseSentences(allowPersonal: true) == ["thank you very much!", "I will send it tomorrow", "Please wait a little", "I understand", "I am working on it"])
+check("long-sentence-only-when-typed", !rankedStore.topPhraseSentences(allowPersonal: true).contains(synthetic[0]) && PersonalHistoryStore.isQualityPhrase(synthetic[0], allowLong: true) && !PersonalHistoryStore.isQualityPhrase(synthetic[0]))
+let junkStore = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("phrase-junk-\(UUID().uuidString).sqlite"))
+for junk in ["Suvarnabhumi Airport, 999, หมู่ 1, Nong Prue", "You are diff", "Good I've", "This I"] { for _ in 0..<9 { junkStore.recordSentence(junk, learnTokens: false) } }
+junkStore.recordSentence("Thank you very much", learnTokens: false); junkStore.flush()
+check("junk-phrases-excluded-top5", junkStore.topPhraseSentences(allowPersonal: true) == ["Thank you very much", "I will send it tomorrow", "Please wait a little", "I understand", "I am working on it"], "\(junkStore.topPhraseSentences(allowPersonal: true))")
+check("junk-quality-gate", !PersonalHistoryStore.isQualityPhrase("You are diff") && !PersonalHistoryStore.isQualityPhrase("Good I've") && !PersonalHistoryStore.isQualityPhrase("This I") && !PersonalHistoryStore.isQualityPhrase("Suvarnabhumi Airport, 999, หมู่ 1, Nong Prue") && PersonalHistoryStore.isQualityPhrase("Thank you very much"))
 check("long-sentence-insertion", CandidateAcceptance.plan(selected: synthetic[0], sentence: "", wordPrefix: "", nextIsSpace: false).insert == synthetic[0] + " ")
 check("ranked-phrase-unmatched-insertion", CandidateAcceptance.phrasePlan(selected: synthetic[0], sentence: "I am waiting", nextIsSpace: false).insert == " " + synthetic[0] + " ")
 check("ranked-phrase-prefix-insertion", CandidateAcceptance.phrasePlan(selected: synthetic[0], sentence: "Blue lan", nextIsSpace: false).insert == "terns glow beside the quiet garden gate tonight ")

@@ -10,6 +10,7 @@
 		051461F58DFFFD2FB370C94B /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 2B20FE36FE98284D2958490E /* libsqlite3.tbd */; };
 		05FAD43924A4D7F3445B7F5A /* llama.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767934037149737F7BC3575F /* llama.xcframework */; };
 		0A42A7F3872710C75BF1C886 /* PredictorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB9F4595319AE2B220D239B /* PredictorEngine.swift */; };
+		AC1680000000000000000001 /* PredictorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB9F4595319AE2B220D239B /* PredictorEngine.swift */; };
 		0A72AD7C95CA2741A38560C6 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 31934F6FFA0D2534CC9B4D98 /* Accelerate.framework */; };
 		AC1650000000000000000002 /* CandidateAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1650000000000000000001 /* CandidateAcceptance.swift */; };
 		10A35164C084E7789C98B74A /* uncensored_words.zlib in Resources */ = {isa = PBXBuildFile; fileRef = B11AACFBE387ABD5475DA43F /* uncensored_words.zlib */; };
@@ -483,6 +484,7 @@ AA1111111111111111111303 /* Resources */ = {
 			files = (
 				BEFBEA264F614ACD341352F5 /* KeyboardViewController.swift in Sources */,
 				9291B15A334FFB493DF8BA28 /* PersonalHistoryStore.swift in Sources */,
+				AC1680000000000000000001 /* PredictorEngine.swift in Sources */, 
 				AC1650000000000000000002 /* CandidateAcceptance.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -1,5 +1,11 @@
 # TemkarKeys changelog
 
+## v1.68 - 2026-12-27
+- Fix empty-field phrase quality (Chetan iPhone screenshot): personal top-5 now requires complete sentence-like phrases (2-6 words, mostly ASCII letters); fragments ending in incomplete words (e.g. `diff`, `I've`, `I`), addresses/numbers and Thai-mixed long strings are excluded. Long phrases appear only when matching typed text. If no personal phrase qualifies, common sentences (<=6 words) fill the row.
+- iOS phrase row is compact horizontal scroll like Mac; persisted vertical phrase-list mode is ignored and its toggle no longer enables it.
+- Fix iOS Xcode build errors: declare `handledCurrentKeyTouch`; add `PredictorEngine.swift` (SentenceCapitalization) to the AIKeyboardExtension target in both `iOS/project.yml` and the checked-in Xcode project. CI macOS job now runs a full iOS simulator xcodebuild for the keyboard extension and app so missing-symbol/target-membership errors fail CI.
+- Synthetic junk-history tests added (address/Thai, `You are diff`, `Good I've`, `This I` excluded from top-5).
+
 ## v1.67 - 2026-12-27
 - Fix Mac phrase prompts not changing while typing (Chetan, v1.66): the Mac IMK ranked row used the static top-5 (`topPhraseSentences`) and stripped the current prefix, so typing `Thank` left the prompts unchanged. Phrase prompts now recompute from current typed text on every keystroke on Mac, iOS and Android: empty field = top-5 most-used overall; then phrases filter/update per keystroke matching typed text, including mid-sentence continuation and backspace.
 - Panel-level harness in CI: Mac drives actual AIKeyboardController + CandidatePanel rendered row through empty -> `Thank` -> mid-sentence -> backspace sequences. iOS/Android cannot run KeyboardViewController/InputMethodService in CI (no simulator/emulator/device test target), so substitutes drive the exact shared phrase-row logic plus source guards and are labelled as such; not device-tested. BASIC_TESTS 8a/8b/8c per platform.

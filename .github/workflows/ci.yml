@@ -37,6 +37,10 @@ jobs:
           ! grep -E 'DEVELOPMENT_TEAM = [A-Z0-9]{10};' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj
       - name: Core logic + autocorrect mock
         run: bash ./Tests/run_ci_macos.sh
+      - name: iOS simulator build (app + keyboard extension)
+        run: |
+          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardExtension -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+          if [ -d iOS/Deps/llama.xcframework ]; then xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build; else echo 'Skipping app target: iOS/Deps/llama.xcframework not in repo (run iOS/fetch_deps.sh locally)'; fi
   windows-core:
     name: Windows core harness
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos
