@@ -23,6 +23,7 @@ final class AIKeyboardController: IMKInputController {
     private var isServerActive: Bool = false
     /// The last autocorrect, so an immediate Backspace can undo it.
     private var lastAutocorrection: (original: String, corrected: String, separator: String)?
+    private var autoSpaceCaret: Int?
 
     override func activateServer(_ sender: Any!) {
         trustCheckedThisActivation = false
@@ -33,6 +34,7 @@ final class AIKeyboardController: IMKInputController {
         CandidatePanel.shared.hidePanel()
         rollingBuffer = ""
         rollingPreviousSentences = ""
+        autoSpaceCaret = nil
         selectedIndex = 0
         hasNavigatedCandidates = false
         predictionGeneration &+= 1
@@ -45,6 +47,7 @@ final class AIKeyboardController: IMKInputController {
         CandidatePanel.shared.hidePanel()
         rollingBuffer = ""
         rollingPreviousSentences = ""
+        autoSpaceCaret = nil
         selectedIndex = 0
         hasNavigatedCandidates = false
         predictionGeneration &+= 1
@@ -57,6 +60,7 @@ final class AIKeyboardController: IMKInputController {
             return false
         }
         if IsSecureEventInputEnabled() {
+            autoSpaceCaret = nil
             predictionGeneration &+= 1
             CandidatePanel.shared.hidePanel()
             currentCandidates = []
@@ -79,6 +83,8 @@ final class AIKeyboardController: IMKInputController {
         var chars = event.characters ?? ""
         let isBarVisible = CandidatePanel.shared.isVisiblePanel
         let mods = event.modifierFlags.intersection([.command, .control, .option])
+        let pendingSpaceCaret = autoSpaceCaret
+        autoSpaceCaret = nil
         Self.testKeyLog("key kc=\(keyCode) mods=\(mods.rawValue) vis=\(isBarVisible) n=\(currentCandidates.count) sel=\(selectedIndex)")
         let pendingUndo = lastAutocorrection
         lastAutocorrection = nil
@@ -290,16 +296,23 @@ final class AIKeyboardController: IMKInputController {
             insertedCapital = true
         }
 
+        // Punctuation after an accepted suggestion replaces only the space we added.
+        let contextBeforePunctuation = pendingSpaceCaret == nil ? nil : resolveParagraphContext(from: client)
+        var replacedAutoSpace = false
+        if mods.isEmpty, let expectedCaret = pendingSpaceCaret {
+            replacedAutoSpace = Self.replaceAutoSpace(client: client, expectedCaret: expectedCaret, typed: chars)
+        }
+
         // Punctuation after a word: autocorrect the word, then insert the mark ourselves.
         var punctuationCorrected = false
-        if keyCode != 51, chars.count == 1, ".,!?;:".contains(chars) {
+        if !replacedAutoSpace, keyCode != 51, chars.count == 1, ".,!?;:".contains(chars) {
             punctuationCorrected = applyAutocorrect(client: client, separator: chars)
         }
 
         // Backspace (51) or printable character: update predictions
-        let (prevSentences, rawExistingSentence) = resolveParagraphContext(from: client)
+        let (prevSentences, rawExistingSentence) = contextBeforePunctuation.flatMap { replacedAutoSpace ? $0 : nil } ?? resolveParagraphContext(from: client)
         let existingSentence = ((punctuationCorrected || insertedCapital) && rawExistingSentence.hasSuffix(chars))
-            ? String(rawExistingSentence.dropLast(chars.count)) : rawExistingSentence
+            ? String(rawExistingSentence.dropLast(chars.count)) : (replacedAutoSpace && rawExistingSentence.hasSuffix(" ") ? String(rawExistingSentence.dropLast()) : rawExistingSentence)
         let updatedSentence: String
         if keyCode == 51 {
             updatedSentence = String(existingSentence.dropLast())
@@ -333,10 +346,10 @@ final class AIKeyboardController: IMKInputController {
             hasNavigatedCandidates = false
         }
 
-        if showAppSuggestions(query: updatedSentence) { return insertedCapital }
+        if showAppSuggestions(query: updatedSentence) { return replacedAutoSpace || punctuationCorrected || insertedCapital }
         searchApps = false
         guard CandidatePanelDecision.shouldPredict(prefix: currentPrefix, sentence: updatedSentence) else {
-            return insertedCapital
+            return replacedAutoSpace || punctuationCorrected || insertedCapital
         }
 
         PredictorEngine.shared.predictSentences(
@@ -365,7 +378,23 @@ final class AIKeyboardController: IMKInputController {
         }
 
         // Let macOS insert the actual keystroke normally (unless autocorrect or the auto-capital already inserted it)
-        return punctuationCorrected || insertedCapital
+        return replacedAutoSpace || punctuationCorrected || insertedCapital
+    }
+
+    static func replaceAutoSpace(client: IMKTextInput, expectedCaret: Int, typed: String) -> Bool {
+        let sel = client.selectedRange()
+        guard sel.length == 0, sel.location == expectedCaret, sel.location != NSNotFound, sel.location > 0 else { return false }
+        let range = NSRange(location: sel.location - 1, length: 1)
+        let preceding = client.attributedSubstring(from: range)?.string
+        if let preceding, preceding != " " { return false }
+        let after = client.attributedSubstring(from: NSRange(location: sel.location, length: 1))?.string ?? ""
+        guard let replacement = CandidateAcceptance.punctuationReplacement(typed, hasAutoSpace: true, before: " ", after: after) else { return false }
+        if preceding == nil {
+            if let hook = blindReplaceHook { return hook(1, replacement) }
+            return postBackspaceAndType(backspaces: 1, text: replacement)
+        }
+        client.insertText(replacement, replacementRange: range)
+        return true
     }
 
     /// Autocorrect on commit, like the phone keyboards: replace the word just typed with a
@@ -776,6 +805,7 @@ final class AIKeyboardController: IMKInputController {
         guard let selected = candidateString?.string,
               let client = self.client() else { return }
 
+        autoSpaceCaret = nil
         predictionGeneration &+= 1
 
         // One space after an accepted word, never two. Decide it BEFORE inserting (the text field's
@@ -823,6 +853,10 @@ final class AIKeyboardController: IMKInputController {
         } else if !plan.insert.isEmpty {
             client.insertText(plan.insert, replacementRange: anywhere)
             rollingBuffer += plan.insert
+        }
+        if !selected.hasSuffix(" "), !nextIsSpaceBefore, plan.insert.hasSuffix(" "),
+           preSel.location != NSNotFound, preSel.length == 0, preSel.location >= plan.replaceUTF16 {
+            autoSpaceCaret = preSel.location - plan.replaceUTF16 + plan.insert.utf16.count
         }
 
         if !learningAllowed() {

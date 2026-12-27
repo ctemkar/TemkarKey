@@ -434,6 +434,17 @@ struct PhraseRowTests {
         check("accept-word-space", CandidateAcceptance.plan(selected: "hello", sentence: "hel", wordPrefix: "hel", nextIsSpace: false).insert == "lo ", "")
         check("accept-phrase-space", CandidateAcceptance.plan(selected: "thank you", sentence: "", wordPrefix: "", nextIsSpace: false).insert == "thank you ", "")
         check("accept-before-punctuation", CandidateAcceptance.plan(selected: "hello", sentence: "hel", wordPrefix: "hel", nextIsSpace: CandidateAcceptance.nextIsSeparator(",")).insert == "lo", "")
+        for mark in ["?", ".", ",", "!", ";", ":", "%", ")", "]"] {
+            let before = "word" + CandidateAcceptance.plan(selected: "word", sentence: "word", wordPrefix: "word", nextIsSpace: false).insert
+            let replacement = CandidateAcceptance.punctuationReplacement(mark, hasAutoSpace: true, before: before, after: "")
+            let result = String(before.dropLast()) + (replacement ?? mark)
+            let expected = "word" + mark + (["?", ".", "!"].contains(mark) ? " " : "")
+            check("accepted-space-punctuation-\(mark)", result == expected, result)
+            check("manual-space-kept-\(mark)", CandidateAcceptance.punctuationReplacement(mark, hasAutoSpace: false, before: before, after: "") == nil, "")
+        }
+        check("accepted-space-letter", CandidateAcceptance.punctuationReplacement("x", hasAutoSpace: true, before: "word ", after: "") == nil, "")
+        check("accepted-space-no-double-space", CandidateAcceptance.punctuationReplacement("?", hasAutoSpace: true, before: "word ", after: " next") == "?", "")
+        check("accepted-space-no-space-before-next-punctuation", CandidateAcceptance.punctuationReplacement("?", hasAutoSpace: true, before: "word ", after: ")") == "?", "")
         check("reply-where-no-coconut", !repWhere.joined(separator: " ").lowercased().contains("coconut"), "\(repWhere)")
         check("reply-translated-last-them", PersonalHistoryStore.latestIncomingMessage(context: "Them: Bạn ở đâu?\nTranslator: Where are you?\nMe: Hi") == "Where are you?", "")
         check("reply-translator-not-speaker", PersonalHistoryStore.latestIncomingMessage(context: "Translator: Where are you?\nMe: Hi") == nil, "")

@@ -3,6 +3,13 @@ import Foundation
 /// What accepting a candidate (Tab, click or number key) does to the text field. Pure, so it is unit-tested
 /// without a GUI: replace the typed word/typo, insert the rest, and add exactly one trailing space.
 enum CandidateAcceptance {
+    static func punctuationReplacement(_ typed: String, hasAutoSpace: Bool, before: String, after: String) -> String? {
+        guard hasAutoSpace, before.hasSuffix(" "), typed.count == 1, "?.,!;:%)]".contains(typed) else { return nil }
+        let nextIsSeparator = after.first.map { $0.isWhitespace || "?.,!;:%)]".contains($0) } ?? false
+        let trailing = ".!?".contains(typed) && !nextIsSeparator ? " " : ""
+        return typed + trailing
+    }
+
     static func nextIsSeparator(_ character: Character?) -> Bool {
         guard let character else { return false }
         return character.isWhitespace || ".,!?;:)]}".contains(character)

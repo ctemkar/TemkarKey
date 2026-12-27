@@ -219,6 +219,7 @@ class AIKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        autoSpaceBefore = null
         AppSuggester.refresh(applicationContext)
         val latest = loadKeyboardSize()
         if (latest != keyboardSize) {
@@ -257,6 +258,7 @@ class AIKeyboardService : InputMethodService() {
                 return true
             }
             if (keyCode == KeyEvent.KEYCODE_DEL) {
+                autoSpaceBefore = null
                 if (lastAutocorrection != null) {
                     performBackspace()
                     consumedHwKey = keyCode
@@ -268,12 +270,15 @@ class AIKeyboardService : InputMethodService() {
                 return false
             }
             val ch = event.unicodeChar.toChar()
-            if (event.unicodeChar != 0 && ch in ",.!?;:") {
+            if (event.unicodeChar != 0 && ch in "?.,!;:%)]") {
                 handleKeyTap(ch.toString())
                 consumedHwKey = keyCode
                 return true
             }
-            if (event.isPrintingKey) lastAutocorrection = null
+            if (event.isPrintingKey) {
+                lastAutocorrection = null
+                autoSpaceBefore = null
+            }
         }
         if (keyCode == KeyEvent.KEYCODE_TAB && event.repeatCount == 0) {
             // Tab takes the top word pill; a phrase only when it is his own recalled sentence or the only pill.
@@ -597,6 +602,7 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun performBackspace() {
+        autoSpaceBefore = null
         val ic = currentInputConnection ?: return
         lastAutocorrection?.let { ac ->
             lastAutocorrection = null
@@ -625,6 +631,8 @@ class AIKeyboardService : InputMethodService() {
         schedulePredictions()
     }
 
+    private var autoSpaceBefore: String? = null
+
     private fun handleKeyTap(rawKey: String) {
         val ic = currentInputConnection ?: return
         when (rawKey) {
@@ -646,6 +654,7 @@ class AIKeyboardService : InputMethodService() {
                 if (!isNumbersMode) updateAutoShift()   // v1.27 (parity with iOS v1.25): re-apply sentence-start shift on ABC
             }
             "space" -> {
+                autoSpaceBefore = null
                 ic.finishComposingText()
                 var corrected = applyAutocorrectIfNeeded(ic)
                 // 1.10: if brand casing still wrong after the normal AC pass (adb/composing edge cases), force it.
@@ -668,6 +677,7 @@ class AIKeyboardService : InputMethodService() {
                 schedulePredictions()
             }
             "return" -> {
+                autoSpaceBefore = null
                 if (isSearchField() && !isSecureField()) AppSuggester.recordTyped(this, ic.getTextBeforeCursor(60, 0)?.toString().orEmpty() + ic.getTextAfterCursor(60, 0)?.toString().orEmpty())
                 applyAutocorrectIfNeeded(ic)
                 lastAutocorrection = null
@@ -704,15 +714,23 @@ class AIKeyboardService : InputMethodService() {
                 lastCommittedWord = null
                 lastAutocorrection = null
                 val out = if (!isNumbersMode && isShifted && rawKey.length == 1) rawKey.uppercase() else rawKey
-                val punctuationFix = if (out.length == 1 && out[0] in ",.!?;:") applyAutocorrectIfNeeded(ic) else null
-                ic.commitText(out, 1)
+                val before = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                val replacement = PunctuationSpacing.replacement(
+                    out, autoSpaceBefore != null && autoSpaceBefore == before && ic.getSelectedText(0).isNullOrEmpty(),
+                    before, ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                )
+                autoSpaceBefore = null
+                val punctuationFix = if (replacement == null && out.length == 1 && out[0] in ",.!?;:") applyAutocorrectIfNeeded(ic) else null
+                if (replacement != null) ic.deleteSurroundingText(1, 0)
+                ic.commitText(replacement ?: out, 1)
                 lastAutocorrection = punctuationFix?.let { Autocorrection(it.first, it.second, out) }
                 if (isShifted && !capsLock) {
                     isShifted = false
                     rebuildKeyRows()
                 }
                 if (out in setOf(".", "!", "?")) {
-                    val raw = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                    val context = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+                    val raw = if (replacement != null && context.endsWith(" ")) context.dropLast(1) else context
                     val withoutLast = if (raw.endsWith(out)) raw.dropLast(out.length) else raw
                     val prevBreak = withoutLast.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'))
                     val completed = (if (prevBreak >= 0) withoutLast.substring(prevBreak + 1) else withoutLast).trim() + out
@@ -1267,6 +1285,7 @@ class AIKeyboardService : InputMethodService() {
     }
 
     private fun insertCandidate(selected: String, sentencePhrase: Boolean = false) {
+        autoSpaceBefore = null
         if (selected.startsWith("ⓘ")) return  // info pill (build stamp): inserts nothing
         lastAutocorrection = null
         if (searchApps) {
@@ -1306,6 +1325,7 @@ class AIKeyboardService : InputMethodService() {
         val nextIsWhitespace = after.firstOrNull()?.isWhitespace() == true
         if (!selected.endsWith(" ") && !nextIsWhitespace) {
             ic.commitText(" ", 1)
+            autoSpaceBefore = ic.getTextBeforeCursor(400, 0)?.toString()
         }
 
         if (isSecureField()) {

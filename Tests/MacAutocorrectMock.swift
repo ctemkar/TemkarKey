@@ -66,6 +66,34 @@ struct MockTest {
         run("TextEdit becasue", "I said becasue", "com.apple.TextEdit", expect: "I said because ")
         run("TextEdit sentence-start Becasue", "Becasue", "com.apple.TextEdit", expect: "Because ")
         run("TextEdit punctuation adn", "this adn", "com.apple.TextEdit", sep: ",", expect: "this and,")
+        var punctuationFailures = 0
+        for mark in ["?", ".", ",", "!", ";", ":", "%", ")", "]"] {
+            let c = MockClient(text: "word ", bundle: "com.apple.TextEdit")
+            let ok = AIKeyboardController.replaceAutoSpace(client: c, expectedCaret: 5, typed: mark)
+            let expected = "word" + mark + (["?", ".", "!"].contains(mark) ? " " : "")
+            let passed = ok && c.text == expected
+            if !passed { punctuationFailures += 1 }
+            print(passed ? "PASS" : "FAIL", "accepted space \(mark)", "->", c.text.debugDescription)
+        }
+        do {
+            let c = MockClient(text: "word ", bundle: "com.apple.TextEdit")
+            let unchanged = !AIKeyboardController.replaceAutoSpace(client: c, expectedCaret: 4, typed: "?") &&
+                !AIKeyboardController.replaceAutoSpace(client: c, expectedCaret: 5, typed: "x") && c.text == "word "
+            if !unchanged { punctuationFailures += 1 }
+            print(unchanged ? "PASS" : "FAIL", "changed caret and letter preserve space")
+        }
+        do {
+            let c = MockClient(text: "word ", bundle: "com.google.Chrome", mode: "chromium_blind")
+            AIKeyboardController.blindReplaceHook = { count, text in
+                c.text = String(c.text.dropLast(count)) + text
+                return true
+            }
+            let ok = AIKeyboardController.replaceAutoSpace(client: c, expectedCaret: 5, typed: "?") && c.text == "word? "
+            AIKeyboardController.blindReplaceHook = nil
+            if !ok { punctuationFailures += 1 }
+            print(ok ? "PASS" : "FAIL", "blind client punctuation", "->", c.text.debugDescription)
+        }
+        if punctuationFailures > 0 { exit(1) }
         run("TextEdit valid word quite", "it is quite", "com.apple.TextEdit", expect: nil)
         for (name, bundle) in [("Grok Bot Desktop", "com.anysphere.sand"), ("Chrome", "com.google.Chrome"), ("Safari", "com.apple.Safari"),
                                ("WhatsApp", "net.whatsapp.WhatsApp"), ("LINE", "jp.naver.line.mac"), ("Slack", "com.tinyspeck.slackmacgap"),

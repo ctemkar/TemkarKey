@@ -1,6 +1,7 @@
 # TemkarKey changelog
 
 ## v1.65 (202612271129) - 2026-12-27
+- Fix punctuation after an accepted suggestion on macOS, iOS and Android: remove the suggestion's automatic space before `?.,!;:%)]` and add a sentence-ending space after `?`, `.` or `!` when needed. Deliberately typed spaces are left alone.
 - Correct phrase ranking per Chetan: the top five are his most-used sentences overall, always first, ordered by on-device frequency with recency only breaking ties; common English sentences fill unused slots. Personal phrases are suppressed in secure fields, and long sentences remain intact.
 - Rename the app to TemkarKeys with new platform identifiers. On macOS, the installer migrates the old local history and preferences and installs `TemkarKeys.app`; keyboard and Accessibility setup must be repeated. The new iOS and Android identities cannot directly read the old apps' private data.
 
