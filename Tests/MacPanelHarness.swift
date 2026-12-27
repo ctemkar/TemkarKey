@@ -24,6 +24,9 @@ final class PanelMockClient: NSObject, IMKTextInput {
     func supportsUnicode() -> Bool { true }
     func overrideKeyboard(withKeyboardNamed name: String!) {}
     func selectMode(_ modeIdentifier: String!) {}
+    func firstRect(forCharacterRange range: NSRange, actualRange: UnsafeMutablePointer<NSRange>!) -> NSRect { NSRect(x: 0, y: 0, width: 1, height: 1) }
+    func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
+    func attributes(forCharacterIndex index: Int, lineHeightRectangle rect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! { [:] }
     func uniqueClientIdentifierString() -> String! { "panel-harness" }
 }
 
@@ -40,7 +43,7 @@ struct MacPanelHarness {
         guard let controller = AIKeyboardController(server: nil, delegate: nil, client: mock) else { print("FAIL Mac panel: controller init nil"); exit(1) }
         func rendered(sentence: String, prefix: String) -> [String] {
             let row = controller.rankedPhraseDisplaysForTesting(sentence: sentence, prefix: prefix)
-            CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: nil, client: mock, rankedPhrases: row) { _ in }
+            CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: 0, client: mock, rankedPhrases: row) { _ in }
             return CandidatePanel.shared.renderedPhraseCandidatesForTesting
         }
         // Synthetic keystroke sequence: empty -> type Thank -> mid-sentence -> backspace.
