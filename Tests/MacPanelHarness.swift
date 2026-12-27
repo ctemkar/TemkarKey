@@ -7,11 +7,12 @@ import InputMethodKit
 // sequences. Not a device test: no real IMK client/app receives these keystrokes.
 final class PanelMockClient: NSObject, IMKTextInput {
     var text = ""
+    var marked = ""
     func insertText(_ string: Any!, replacementRange: NSRange) { text += "\(string!)" }
-    func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) {}
-    func unmarkText() {}
+    func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) { marked = "\(string!)" }
+    func unmarkText() { marked = "" }
     func selectedRange() -> NSRange { NSRange(location: text.utf16.count, length: 0) }
-    func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    func markedRange() -> NSRange { marked.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: text.utf16.count, length: marked.utf16.count) }
     func attributedSubstring(from range: NSRange) -> NSAttributedString! { NSAttributedString(string: "") }
     func validAttributesForMarkedText() -> [Any]! { [] }
     func characterIndex(for point: NSPoint) -> Int { 0 }
@@ -21,6 +22,8 @@ final class PanelMockClient: NSObject, IMKTextInput {
     func bundleIdentifier() -> String! { "com.temkar.panel-harness" }
     func windowLevel() -> CGWindowLevel { 0 }
     func supportsUnicode() -> Bool { true }
+    func overrideKeyboard(withKeyboardNamed name: String!) {}
+    func selectMode(_ modeIdentifier: String!) {}
     func uniqueClientIdentifierString() -> String! { "panel-harness" }
 }
 
@@ -34,10 +37,10 @@ struct MacPanelHarness {
     static func main() {
         _ = NSApplication.shared
         let mock = PanelMockClient()
-        let controller = AIKeyboardController(server: nil, delegate: nil, client: mock)
+        guard let controller = AIKeyboardController(server: nil, delegate: nil, client: mock) else { print("FAIL Mac panel: controller init nil"); exit(1) }
         func rendered(sentence: String, prefix: String) -> [String] {
             let row = controller.rankedPhraseDisplaysForTesting(sentence: sentence, prefix: prefix)
-            CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, rankedPhrases: row, correction: nil, showEmojiButton: false, showTranslateButton: false, showProofreadButton: false, client: mock, replacementRange: NSRange(location: NSNotFound, length: 0))
+            CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: nil, client: mock, rankedPhrases: row) { _ in }
             return CandidatePanel.shared.renderedPhraseCandidatesForTesting
         }
         // Synthetic keystroke sequence: empty -> type Thank -> mid-sentence -> backspace.
