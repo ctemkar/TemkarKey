@@ -10,7 +10,8 @@
 		051461F58DFFFD2FB370C94B /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 2B20FE36FE98284D2958490E /* libsqlite3.tbd */; };
 		05FAD43924A4D7F3445B7F5A /* llama.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 767934037149737F7BC3575F /* llama.xcframework */; };
 		0A42A7F3872710C75BF1C886 /* PredictorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB9F4595319AE2B220D239B /* PredictorEngine.swift */; };
-		AC1680000000000000000001 /* PredictorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB9F4595319AE2B220D239B /* PredictorEngine.swift */; };
+		AC1690000000000000000002 /* SentenceCapitalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1690000000000000000001 /* SentenceCapitalization.swift */; };
+		AC1690000000000000000003 /* SentenceCapitalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1690000000000000000001 /* SentenceCapitalization.swift */; };
 		0A72AD7C95CA2741A38560C6 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 31934F6FFA0D2534CC9B4D98 /* Accelerate.framework */; };
 		AC1650000000000000000002 /* CandidateAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1650000000000000000001 /* CandidateAcceptance.swift */; };
 		10A35164C084E7789C98B74A /* uncensored_words.zlib in Resources */ = {isa = PBXBuildFile; fileRef = B11AACFBE387ABD5475DA43F /* uncensored_words.zlib */; };
@@ -99,6 +100,7 @@ AA1111111111111111111102 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBu
 		87438C698E2DEDAD40BB260C /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		913F74B090BAAE166D4155AA /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		9EB9F4595319AE2B220D239B /* PredictorEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PredictorEngine.swift; sourceTree = "<group>"; };
+		AC1690000000000000000001 /* SentenceCapitalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentenceCapitalization.swift; sourceTree = "<group>"; };
 		B11AACFBE387ABD5475DA43F /* uncensored_words.zlib */ = {isa = PBXFileReference; path = uncensored_words.zlib; sourceTree = "<group>"; };
 		B9644580B1003DAC76B0A837 /* AIKeyboardShareExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AIKeyboardShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF4342960ACC5DBE7D4D4E67 /* smollm2-135m-q4_k_m.gguf */ = {isa = PBXFileReference; path = "smollm2-135m-q4_k_m.gguf"; sourceTree = "<group>"; };
@@ -223,6 +225,7 @@ AA1111111111111111111101 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; 
 				0A732E0C3C1AD397A45484E9 /* PersonalHistoryStore.swift */,
 				AC1650000000000000000001 /* CandidateAcceptance.swift */,
 				9EB9F4595319AE2B220D239B /* PredictorEngine.swift */,
+				AC1690000000000000000001 /* SentenceCapitalization.swift */,
 			);
 			name = Sources;
 			path = ../Sources;
@@ -484,7 +487,7 @@ AA1111111111111111111303 /* Resources */ = {
 			files = (
 				BEFBEA264F614ACD341352F5 /* KeyboardViewController.swift in Sources */,
 				9291B15A334FFB493DF8BA28 /* PersonalHistoryStore.swift in Sources */,
-				AC1680000000000000000001 /* PredictorEngine.swift in Sources */, 
+				AC1690000000000000000003 /* SentenceCapitalization.swift in Sources */, 
 				AC1650000000000000000002 /* CandidateAcceptance.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -496,6 +499,7 @@ AA1111111111111111111303 /* Resources */ = {
 				A481838095FBBD881C6B8799 /* AIKeyboardiOSApp.swift in Sources */,
 				B73CB425163186A204AED102 /* PersonalHistoryStore.swift in Sources */,
 				0A42A7F3872710C75BF1C886 /* PredictorEngine.swift in Sources */,
+				AC1690000000000000000002 /* SentenceCapitalization.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -37,10 +37,24 @@ jobs:
           ! grep -E 'DEVELOPMENT_TEAM = [A-Z0-9]{10};' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj
       - name: Core logic + autocorrect mock
         run: bash ./Tests/run_ci_macos.sh
-      - name: iOS simulator build (app + keyboard extension)
+      - name: iOS simulator build (extension always; app when Deps present) + extension link check
         run: |
-          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardExtension -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
-          if [ -d iOS/Deps/llama.xcframework ]; then xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build; else echo 'Skipping app target: iOS/Deps/llama.xcframework not in repo (run iOS/fetch_deps.sh locally)'; fi
+          # v1.69: extension must never link llama. PredictorEngine.swift is
+          # app-only; SentenceCapitalization.swift is the pure helper it uses.
+          test "$(grep -c -- '- path: ../Sources/PredictorEngine.swift' iOS/project.yml)" = 1
+          test "$(grep -c -- '- path: ../Sources/SentenceCapitalization.swift' iOS/project.yml)" = 2
+          test "$(grep -c 'PredictorEngine.swift in Sources' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj)" = 2
+          test "$(grep -c 'SentenceCapitalization.swift in Sources' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj)" = 4
+          derived="$(mktemp -d)"
+          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardExtension -sdk iphonesimulator CONFIGURATION_BUILD_DIR="$derived" CODE_SIGNING_ALLOWED=NO build
+          appex="$(find "$derived" -name 'AIKeyboardExtension.appex' -type d | head -n 1)"
+          test -n "$appex"
+          bin="$appex/AIKeyboardExtension"
+          test -f "$bin"
+          if nm -u "$bin" | grep -E '_llama_|llama_' ; then echo 'FAIL: llama symbols linked into keyboard extension' >&2; exit 1; fi
+          if otool -L "$bin" | grep -Ei 'llama|UIUtilities' ; then echo 'FAIL: llama/UIUtilities linked into keyboard extension' >&2; exit 1; fi
+          echo "Extension link check OK (no llama/UIUtilities): $bin"
+          if [ -d iOS/Deps/llama.xcframework ]; then xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build; else echo 'App-without-Deps path: extension built + link-checked above without llama; skipping app target (app legitimately links iOS/Deps/llama.xcframework, run iOS/fetch_deps.sh locally)'; fi
   windows-core:
     name: Windows core harness
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos

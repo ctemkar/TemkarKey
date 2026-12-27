@@ -23,6 +23,7 @@ targets:
       - path: AIKeyboardiOS
       - path: ../Sources/PersonalHistoryStore.swift
       - path: ../Sources/PredictorEngine.swift
+      - path: ../Sources/SentenceCapitalization.swift
       - path: ../Deps/smollm2-135m-q4_k_m.gguf
         buildPhase: resources
       - path: AIKeyboardiOS/PrivacyInfo.xcprivacy
@@ -71,7 +72,8 @@ targets:
         buildPhase: resources
       - path: ../Sources/PersonalHistoryStore.swift
     - path: ../Sources/CandidateAcceptance.swift
-      - path: ../Sources/PredictorEngine.swift
+      # v1.69: pure helper only; PredictorEngine pulls llama into extension
+      - path: ../Sources/SentenceCapitalization.swift
     dependencies:
       - sdk: libsqlite3.tbd
     entitlements:
