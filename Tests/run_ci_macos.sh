@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "=== Core logic (PredictorEngine + PersonalHistoryStore + phrase row) ==="
 swiftc -O -target arm64-apple-macosx14.0 \
-  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
+  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift \
   Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/phrase_row.swift \
   -o "$TMP/phrase_row"
 cp Sources/Resources/en_words_freq.txt "$TMP/"
@@ -19,16 +19,16 @@ cp Sources/Resources/uncensored_words.zlib "$TMP/" 2>/dev/null || true
 cp Tests/shared_vectors.json "$TMP/"
 (cd "$TMP" && ./phrase_row)
 cp Tests/verb_frames.swift "$TMP/main.swift"
-swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift "$TMP/main.swift" -o "$TMP/verb_frames"
+swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift "$TMP/main.swift" -o "$TMP/verb_frames"
 (cd "$TMP" && ./verb_frames)
 echo "=== BASIC REGRESSION SUITE ==="
-swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/basic_regression.swift -o "$TMP/basic_regression"
+swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/basic_regression.swift -o "$TMP/basic_regression"
 HOME="$TMP" "$TMP/basic_regression"
 echo "core logic OK"
 
 echo "=== Mac autocorrect mock ==="
 swiftc -O -target arm64-apple-macosx14.0 \
-  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
+  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift \
   Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/CloudAISettings.swift Sources/AIKeyboardController.swift Sources/CandidatePanel.swift Sources/CaretGeometry.swift Tests/MacAutocorrectMock.swift \
   -o "$TMP/mock"
 cp Sources/Resources/en_words_freq.txt "$TMP/" 2>/dev/null || true
@@ -37,13 +37,13 @@ echo "autocorrect mock OK"
 
 echo "=== Mac panel harness (actual IMK controller + CandidatePanel) ==="
 swiftc -O -target arm64-apple-macosx14.0 \
-  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
+  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift \
   Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/CloudAISettings.swift \
   Sources/CandidatePanel.swift Sources/CaretGeometry.swift Sources/AIKeyboardController.swift Tests/MacPanelHarness.swift \
   -o "$TMP/mac_panel_harness"
 (cd "$TMP" && HOME="$TMP" CFFIXED_USER_HOME="$TMP" ./mac_panel_harness)
 echo "=== iOS panel harness (SUBSTITUTE: shared candidate-bar logic + source guard; no simulator/device in CI) ==="
-swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/iOSPanelHarness.swift -o "$TMP/ios_panel_harness"
+swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/iOSPanelHarness.swift -o "$TMP/ios_panel_harness"
 HOME="$TMP" "$TMP/ios_panel_harness"
 echo "=== iOS Swift syntax (parse only) ==="
 swiftc -parse Sources/AppDelegate.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift

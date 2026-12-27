@@ -132,7 +132,7 @@ if swiftc -sdk "$SDK_PATH" -target arm64-apple-macos13.0 \
   ${LLAMA_FLAGS[@]+"${LLAMA_FLAGS[@]}"} \
   "$ROOT/Sources/PersonalHistoryStore.swift" \
   "$ROOT/Sources/WindowContextReader.swift" \
-  "$ROOT/Sources/PredictorEngine.swift" \
+  "$ROOT/Sources/PredictorEngine.swift" "$ROOT/Sources/SentenceCapitalization.swift" \
   "$TMP_SWIFT" -o "$TMP_BIN"; then
   export AIKEYBOARD_RESOURCES_DIR="$ROOT/Sources/Resources"
   while IFS='|' read -r status name detail; do
@@ -208,7 +208,7 @@ if command -v swiftc >/dev/null 2>&1; then
   MOCK_BIN="$(mktemp -d)/mocktest"
   if swiftc -O -parse-as-library -framework Cocoa -framework InputMethodKit -lsqlite3 \
       "$ROOT/Sources/PersonalHistoryStore.swift" "$ROOT/Sources/WindowContextReader.swift" \
-      "$ROOT/Sources/PredictorEngine.swift" "$ROOT/Sources/CandidateAcceptance.swift" "$ROOT/Sources/CloudAISettings.swift" "$ROOT/Sources/CaretGeometry.swift" \
+      "$ROOT/Sources/PredictorEngine.swift" "$ROOT/Sources/SentenceCapitalization.swift" "$ROOT/Sources/CandidateAcceptance.swift" "$ROOT/Sources/CloudAISettings.swift" "$ROOT/Sources/CaretGeometry.swift" \
       "$ROOT/Sources/CandidatePanel.swift" "$ROOT/Sources/AIKeyboardController.swift" \
       "$ROOT/Tests/MacAutocorrectMock.swift" -o "$MOCK_BIN" >/dev/null 2>&1; then
     MOCK_OUT="$("$MOCK_BIN" 2>&1)"

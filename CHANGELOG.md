@@ -1,5 +1,8 @@
 # TemkarKeys changelog
 
+## v1.69 - 2026-12-28
+- Urgent iOS device-build fix: v1.68 added `PredictorEngine.swift` to AIKeyboardExtension for `SentenceCapitalization`, which pulled llama into the extension (undefined `_llama_*` symbols, `UIUtilities` framework not found). Extracted `SentenceCapitalization` into standalone `Sources/SentenceCapitalization.swift` (pure, no llama/FoundationModels deps); extension now compiles that file only, `PredictorEngine.swift` removed from extension target in both `iOS/project.yml` and checked-in `project.pbxproj` (app/macOS compile lists updated). CI macOS xcodebuilds the iOS simulator extension unconditionally (incl. app-without-Deps path) and link-checks the built `.appex` (`nm`/`otool`: no llama/UIUtilities) plus target-membership guards. Not device-tested.
+
 ## v1.68 - 2026-12-27
 - Fix empty-field phrase quality (Chetan iPhone screenshot): personal top-5 now requires complete sentence-like phrases (2-6 words, mostly ASCII letters); fragments ending in incomplete words (e.g. `diff`, `I've`, `I`), addresses/numbers and Thai-mixed long strings are excluded. Long phrases appear only when matching typed text. If no personal phrase qualifies, common sentences (<=6 words) fill the row.
 - iOS phrase row is compact horizontal scroll like Mac; persisted vertical phrase-list mode is ignored and its toggle no longer enables it.

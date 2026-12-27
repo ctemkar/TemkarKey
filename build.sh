@@ -48,7 +48,7 @@ swiftc \
   "$SRC_DIR/CloudAISettings.swift" \
   "$SRC_DIR/PersonalHistoryStore.swift" \
   "$SRC_DIR/WindowContextReader.swift" \
-  "$SRC_DIR/PredictorEngine.swift" \
+  "$SRC_DIR/PredictorEngine.swift" "$SRC_DIR/SentenceCapitalization.swift" \
   "$SRC_DIR/CaretGeometry.swift" \
   "$SRC_DIR/CandidatePanel.swift" \
   "$SRC_DIR/CandidateAcceptance.swift" \
