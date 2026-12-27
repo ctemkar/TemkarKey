@@ -1,0 +1,17 @@
+# Basic regression suite
+
+Must pass every version (CI: `Tests/run_ci_macos.sh` runs `Tests/basic_regression.swift`; Android unit tests mirror capitalization). Each item is an exact typed sequence -> expected first-few assertion. Synthetic data only.
+
+| # | Typed sequence / context | Expected |
+|---|---|---|
+| 1 | Empty field, type `why` / greeting `hello` | `Why` / `Hello` (also after `. ? !` + space and newline; not after `Dr.`/`e.g.`, URLs/emails, secure fields, or explicit lowercase/backspace correction; standalone `i` -> `I`; selected suggestion at start display/insert capitalized) |
+| 2 | Context "tell me when it is done", type `D` | `Done` first |
+| 3 | `You ` / `You are ` / `You are di` / `dif` / `diff` | `are` first (no `were` first-few); `going`/`welcome` first-few (no `need`/`d`); `difficult` + `different` in first 3 |
+| 4 | `I am waiting for people ` | `to` / phrase `to pay me` in first few |
+| 5 | `word ?` punctuation gap | no space before `?`; next sentence capitalized |
+| 6 | Select word/phrase suggestion | trailing space after selection |
+| 7 | `one ___` / `two ___` | singular `person`, plural `people` agreement |
+| 8 | Empty field phrase row; then type `Thank`; mid-sentence `I will send it` | Empty = most-used overall top 5 first (clarified 2026-12-27, supersedes v1.65 always-first); typing filters/reorders to matching completions per keystroke (personal frequency first among matches, common fill); mid-sentence continuation updates; all 5 reachable/scrollable, visibly scrollable, smaller text |
+| 9 | Reply context "Are you coming tomorrow?" (synthetic) | obvious reply first / non-empty first-few |
+| 10 | Secure field | auto-capitalization and personal phrases suppressed |
+| 11 | Hold letter/backspace key | no key-repeat runaway; repeat cancelled on release |

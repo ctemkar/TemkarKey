@@ -99,7 +99,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
         }
 
-        var phraseFontSize: CGFloat { max(16, rawPhraseFontSize * 0.75) } // ~25% smaller, 16pt floor
+        var phraseFontSize: CGFloat { max(13, rawPhraseFontSize * 0.65) } // ~25% smaller, 16pt floor
     var rawPhraseFontSize: CGFloat {
             switch self {
             case .standard: return 26
@@ -442,7 +442,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 : UIColor(red: 0.82, green: 0.84, blue: 0.87, alpha: 1)
         }
 
-        candidateScrollView.showsHorizontalScrollIndicator = false
+        candidateScrollView.showsHorizontalScrollIndicator = true
         candidateScrollView.alwaysBounceHorizontal = true
         candidateScrollView.contentInsetAdjustmentBehavior = .never
         candidateScrollView.clipsToBounds = true
@@ -460,7 +460,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         #endif
 
-        phraseScrollView.showsHorizontalScrollIndicator = false
+        phraseScrollView.showsHorizontalScrollIndicator = true
         phraseScrollView.alwaysBounceHorizontal = true
         phraseScrollView.contentInsetAdjustmentBehavior = .never
         phraseScrollView.clipsToBounds = true
@@ -469,6 +469,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         phraseStack.axis = .horizontal
         phraseStack.distribution = .fill
+        phraseScrollView.showsHorizontalScrollIndicator = true
+        phraseScrollView.indicatorStyle = .white
+        phraseScrollView.canCancelContentTouches = true
         phraseStack.alignment = .fill
         phraseStack.spacing = 6
         phraseStack.translatesAutoresizingMaskIntoConstraints = false
@@ -610,7 +613,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             ]
             for group in emojiGroups {
                 let scroll = UIScrollView()
-                scroll.showsHorizontalScrollIndicator = false
+                scroll.showsHorizontalScrollIndicator = true
                 scroll.alwaysBounceHorizontal = true
                 let stack = UIStackView()
                 stack.axis = .horizontal
@@ -841,6 +844,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     @objc private func keyTouchDown(_ sender: UIButton) {
+        handledCurrentKeyTouch = false
         sender.alpha = 0.65
         if sender.accessibilityIdentifier == "⌫" {
             isBackspaceHeld = true
@@ -900,6 +904,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     @objc private func keyTapped(_ sender: UIButton) {
+        stopBackspaceRepeat()
+        if handledCurrentKeyTouch { return }
+        handledCurrentKeyTouch = true
         guard let key = sender.accessibilityIdentifier else { return }
 
         switch key {
@@ -1125,7 +1132,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }.value
             if Task.isCancelled { return }
             let contextText = sqliteResults.6
-            let keepCapital = prefix.first?.isUppercase == true || (prefix.isEmpty && (self?.isShifted == true))
+            let keepCapital = prefix.first?.isUppercase == true || (prefix.isEmpty && (self?.isShifted == true)) || (prefix.isEmpty && SentenceCapitalization.shouldCapitalize(context: sentence, requireSeparator: false))
             func matchCase(_ word: String) -> String {
                 let lower = word.lowercased()
                 // A word he typed before keeps his exact casing (Maple, WhatsApp, +84900, emails).
@@ -1136,7 +1143,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 if lower == "i" || lower.hasPrefix("i'") {
                     return "I" + lower.dropFirst()
                 }
-                if keepCapital, let first = lower.first {
+                if SentenceCapitalization.isURLOrEmail(lower) { return lower }
+        if keepCapital, let first = lower.first {
                     return first.uppercased() + lower.dropFirst()
                 }
                 return lower
@@ -1351,7 +1359,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                     hour: Calendar.current.component(.hour, from: Date()),
                     hasContext: hasConversation || !afterInput.isEmpty,
                     secure: me.textDocumentProxy.isSecureTextEntry == true) : []
-                me.updateCandidateBar(words: starters.isEmpty ? uniqueWords : starters, phrases: starters.isEmpty ? shownPhrases : [])
+                me.updateCandidateBar(words: starters.isEmpty ? uniqueWords : starters, phrases: Array(shownPhrases.prefix(5)))
             }
 
             #if canImport(FoundationModels)
@@ -1808,7 +1816,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         for (idx, btn) in phrasePillButtons.enumerated() {
             let phrase = idx < currentPhrases.count ? currentPhrases[idx] : ""
             let textWidth = (phrase as NSString).size(withAttributes: [.font: phraseFont]).width
-            let itemWidth = max(56, ceil(textWidth) + 28)
+            let itemWidth = min(max(56, ceil(textWidth) + 18), max(120, phraseScrollView.bounds.width * 0.42))
             btn.frame = CGRect(x: x, y: 0, width: itemWidth, height: height)
             if let label = btn.subviews.first(where: { $0 is UILabel }) as? UILabel {
                 label.frame = btn.bounds.insetBy(dx: 6, dy: 0)
@@ -1822,6 +1830,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             }
         }
         phraseScrollView.contentSize = CGSize(width: max(0, x), height: height)
+        phraseScrollView.showsHorizontalScrollIndicator = x > phraseScrollView.bounds.width
+        if x > phraseScrollView.bounds.width { phraseScrollView.flashScrollIndicators() }
     }
 
     private func layoutCandidateButtons() {

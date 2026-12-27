@@ -6,7 +6,7 @@ $A install -r $HOME/.gemini/tasks/c_9edc15adfaf1f9ec/workspace/AIKeyboard/Androi
 $A shell am force-stop $P; sleep 1
 $A shell "run-as $P sh -c 'rm -f databases/history.db* shared_prefs/aikeyboard_autocorrect.xml; mkdir -p files; touch files/test_suggest_log'"
 field() { $A shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; $A shell cat /sdcard/u.xml | tr '>' '\n' | grep 'EditText' | grep 'focused="true"' | grep -o ' text="[^"]*"' | head -1 | sed 's/^ text=//'; }
-sug() { sleep 1.5; $A logcat -d -s 'TemkarKey:*' | grep SUGGEST | tail -1 | sed 's/.*SUGGEST //'; }
+sug() { sleep 1.5; $A logcat -d -s 'TemkarKeys:*' | grep SUGGEST | tail -1 | sed 's/.*SUGGEST //'; }
 clear() { $A shell input tap 540 1767; sleep 0.4; $A shell input keyevent KEYCODE_MOVE_END; $A shell input keyevent $(for i in $(seq 1 70); do printf 'KEYCODE_DEL '; done); sleep 0.5; }
 start() { $A shell am start -n $P/.MainActivity >/dev/null; sleep 2; $A shell ime set $P/.AIKeyboardService >/dev/null; sleep 1; $A shell input swipe 540 1500 540 500 300; sleep 1; $A shell input swipe 540 1300 540 300 300; sleep 1; $A shell input tap 540 1767; sleep 1; }   # 2nd swipe: page scrolls less when the keyboard is already up
 case1() { clear; $A logcat -c; $A shell "input text \"$1\""; echo "CASE[$1] {$(sug)}" >> $OUT; }
@@ -30,7 +30,7 @@ clear
 echo "--- r8 ---" >> $OUT
 $A shell am force-stop $P; sleep 1; start
 $A shell am start -n $P/.MainActivity >/dev/null; sleep 2; $A shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
-echo "APPVERSION $($A shell cat /sdcard/u.xml | grep -o 'text="TemkarKey v1\.[0-9]*"' | head -1)" >> $OUT
+echo "APPVERSION $($A shell cat /sdcard/u.xml | grep -o 'text="TemkarKeys v1\.[0-9]*"' | head -1)" >> $OUT
 start
 clear; $A logcat -c; $A shell input tap 540 1767; echo "CASE[empty2] {$(sug)}" >> $OUT
 case1 "to%sdo%sit%squi"

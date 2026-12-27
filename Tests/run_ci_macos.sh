@@ -21,6 +21,9 @@ cp Tests/shared_vectors.json "$TMP/"
 cp Tests/verb_frames.swift "$TMP/main.swift"
 swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift "$TMP/main.swift" -o "$TMP/verb_frames"
 (cd "$TMP" && ./verb_frames)
+echo "=== BASIC REGRESSION SUITE ==="
+swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/basic_regression.swift -o "$TMP/basic_regression"
+HOME="$TMP" "$TMP/basic_regression"
 echo "core logic OK"
 
 echo "=== Mac autocorrect mock ==="

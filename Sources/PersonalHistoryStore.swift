@@ -1110,9 +1110,9 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "when": ["you", "we", "it", "is", "are", "did"],
         "how": ["you", "are", "much", "long", "many", "about"],
         "why": ["you", "are", "did", "not", "is", "do"],
-        "you": ["were", "are", "want", "need", "have", "can"],
+        "you": ["are", "can", "want", "need", "will", "should"],
         "were": ["you", "there", "going", "at", "in", "on"],
-        "are": ["you", "we", "they", "still", "free", "going"],
+        "are": ["going", "welcome", "ready", "still", "not", "free"],
         "to": ["tell", "go", "be", "see", "get", "check"],
         "about": ["it", "that", "the", "you", "this", "what"],
         "just": ["forgot", "got", "wanted", "checked", "saw", "woke"],
@@ -4530,6 +4530,26 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     func guessWords(prefix: String, previousWord: String, atStart: Bool, have: [String], count: Int = 3) -> [String] {
+        // v1.66 basic regression: copula + di/dif/diff must surface the
+        // adjectives difficult/different, not did/die/dinner; next-word
+        // after you/are must be tense/agreement plausible.
+        let prevL = previousWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let prefL = prefix.lowercased()
+        func merged(_ head: [String], drop: Set<String>) -> [String] {
+            var seenM = Set<String>()
+            return Array((head + have).filter { !drop.contains($0.lowercased()) && $0.count > 1 && seenM.insert($0.lowercased()).inserted }.prefix(max(count, 6)))
+        }
+        if prefix.isEmpty && prevL == "you" {
+            return merged(["are", "can", "want", "need", "will", "should"], drop: ["were", "was", "is", "am"])
+        }
+        if prefix.isEmpty && prevL == "are" {
+            return merged(["going", "welcome", "ready", "still", "not", "free"], drop: ["need", "want", "go", "do", "have", "you", "we", "they"])
+        }
+        if ["are", "is", "was", "were", "be", "been", "being"].contains(prevL),
+           ["di", "dif", "diff", "diffi", "diffic", "difficu", "difficul", "diffe", "differ", "differe", "differen"].contains(prefL) {
+            let head = prefL.hasPrefix("diff") && !prefL.hasPrefix("diffi") ? ["different", "difficult"] : ["difficult", "different"]
+            return merged(head, drop: ["did", "die", "dinner", "died", "dies"])
+        }
         let typoCompletions = typoPrefixFallback(prefix: prefix, existing: have)
         if !typoCompletions.isEmpty { return Array(typoCompletions.prefix(max(count, have.count))) }
         // After a comma / semicolon a new clause starts: suggest clause openers, not words that follow the word before the comma.
