@@ -32,7 +32,7 @@ private final class NativeBarButton: UIButton {
 }
 
 final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDelegate {
-    private var currentCandidates: [String] = []
+    private var currentCandidates: [String] = []; private var handledCurrentKeyTouch = false
     private var currentPhrases: [String] = []
     private var currentRankedSentences: [String] = []
     private var lastSentenceContext: String = ""
@@ -120,7 +120,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private let phraseListButton = UIButton(type: .custom)
     private let pasteContextButton = UIButton(type: .custom)
     private let sizeButton = UIButton(type: .custom)
-    private var isPhraseListMode: Bool = UserDefaults.standard.bool(forKey: "AIKeyboardPhraseListMode")
+    private var isPhraseListMode: Bool = false // 1.68: compact horizontal phrase row only, like Mac
     // v1.17 native look: hairline separators between plain-text suggestions.
     private let rowDivider = UIView()
     private var phraseSeparators: [UIView] = []
@@ -389,7 +389,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     @objc private func togglePhraseListMode() {
-        isPhraseListMode.toggle()
+        isPhraseListMode = false
         UserDefaults.standard.set(isPhraseListMode, forKey: "AIKeyboardPhraseListMode")
         updatePhraseListButtonIcon()
         updateCandidateBar(words: currentCandidates, phrases: currentPhrases)

@@ -70,7 +70,8 @@ targets:
       - path: AIKeyboardExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../Sources/PersonalHistoryStore.swift
-      - path: ../Sources/CandidateAcceptance.swift
+    - path: ../Sources/CandidateAcceptance.swift
+      - path: ../Sources/PredictorEngine.swift
     dependencies:
       - sdk: libsqlite3.tbd
     entitlements:

@@ -1297,6 +1297,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     // LLM reranking, where configured, only reorders candidates asynchronously).
     static let commonSentences: [String] = ["I will send it tomorrow","Thank you very much","Please wait a little","I understand","I will see what I can do","I am waiting for people to pay me","I am working on it","I am good, thanks","Please let me know","I will call you later","See you tomorrow","Good morning","How are you?","I am sorry","No problem","I will check and let you know","Please send me the details","I need some more time","I am on my way","Talk to you later"]
 
+    static func isQualityPhrase(_ phrase: String, allowLong: Bool = false) -> Bool { let text = phrase.trimmingCharacters(in: .whitespacesAndNewlines); let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init); guard words.count >= 2, allowLong || words.count <= 6 else { return false }; guard !text.contains(where: { $0.isNumber || ",;:/#@\\|_<>[]{}".contains($0) }) else { return false }; let letters = text.filter { $0.isLetter }; let nonSpace = text.filter { !$0.isWhitespace }; guard !letters.isEmpty, !nonSpace.isEmpty else { return false }; guard Double(letters.filter { $0.isASCII }.count) / Double(letters.count) >= 0.9 else { return false }; guard Double(letters.count) / Double(nonSpace.count) >= 0.85 else { return false }; guard let lastRaw = words.last else { return false }; let last = lastRaw.trimmingCharacters(in: CharacterSet(charactersIn: ".!?\"'")).lowercased(); let incomplete: Set<String> = ["i", "i've", "i'm", "i'll", "i'd", "diff", "a", "an", "the", "to", "of", "and", "or", "but", "if", "because", "with", "for", "in", "on", "at", "is", "are", "was", "were", "be", "been", "have", "has", "had", "will", "would", "can", "could", "should", "my", "your", "his", "her", "our", "their"]; guard last.count >= 2, !incomplete.contains(last) else { return false }; return words.allSatisfy { $0.filter { $0.isLetter }.count >= 1 } }
     func topPhraseSentences(allowPersonal: Bool, limit: Int = 5) -> [String] {
         guard limit > 0 else { return [] }
         let personal: [String] = allowPersonal ? queue.sync {
@@ -1318,7 +1319,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }.map { $0.sentence }
         } : []
         var seen = Set<String>()
-        return Array((personal + Self.commonSentences).filter {
+        return Array((personal.filter { Self.isQualityPhrase($0) } + Self.commonSentences.filter { $0.split(whereSeparator: { $0.isWhitespace }).count <= 6 }).filter {
             let key = $0.lowercased().components(separatedBy: CharacterSet.punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines)).filter { !$0.isEmpty }.joined(separator: " ")
             return !key.isEmpty && seen.insert(key).inserted
         }.prefix(limit))
@@ -1332,11 +1333,11 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let current = sentence.rangeOfCharacter(from: boundaries, options: .backwards).map { String(sentence[$0.upperBound...]) } ?? sentence
         let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { return topPhraseSentences(allowPersonal: allowPersonal, limit: limit) }
-        var result = sentenceMatches(startingWith: typed, limit: 50)
+        var result = sentenceMatches(startingWith: typed, limit: 50).filter { Self.isQualityPhrase($0, allowLong: true) }
         let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         if !word.isEmpty, word.lowercased() != typed.lowercased() {
             for candidate in sentenceMatches(startingWith: word, limit: 50) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
-                result.append(candidate)
+                if Self.isQualityPhrase(candidate, allowLong: true) { result.append(candidate) }
                 if result.count >= 100 { break }
             }
         }
