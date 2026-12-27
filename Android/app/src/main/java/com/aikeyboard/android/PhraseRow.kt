@@ -7,7 +7,7 @@ object PhraseRow {
     data class Insertion(val deleteBefore: Int, val leadingSpace: Boolean, val alreadyPresent: Boolean)
     data class Entry(val full: String, val display: String, val isReply: Boolean)
 
-    fun candidates(personal: List<PersonalSentence>, common: List<String>, secure: Boolean): List<String> {
+    fun candidates(personal: List<PersonalSentence>, common: List<String>, secure: Boolean, limit: Int = 5): List<String> {
         val ranked = if (secure) emptyList() else personal.filter { it.count > 0 }
             .sortedWith(compareByDescending<PersonalSentence> { it.count }.thenByDescending { it.lastUsed })
             .map { it.sentence }
@@ -16,7 +16,19 @@ object PhraseRow {
             val key = sentence.lowercase(Locale.ROOT).replace(Regex("[\\p{P}\\p{S}]"), "")
                 .trim().replace(Regex("\\s+"), " ")
             key.isNotEmpty() && seen.add(key)
-        }.take(5)
+        }.take(limit)
+    }
+
+    /** 1.67: phrase-prompt row from CURRENT typed text per keystroke. Empty -> top-5;
+     * otherwise phrases matching typed sentence, plus mid-sentence current-word matches. */
+    fun promptCandidates(personal: List<PersonalSentence>, common: List<String>, secure: Boolean, sentence: String, prefix: String): List<String> {
+        val pool = candidates(personal, common, secure, limit = 50)
+        val typed = sentence.substringAfterLast('.').substringAfterLast('!').substringAfterLast('?').trim()
+        if (typed.isEmpty()) return pool.take(5)
+        val word = prefix.trim()
+        val exact = pool.filter { it.startsWith(typed, ignoreCase = true) }
+        val continuation = if (word.isEmpty() || word.equals(typed, true)) emptyList() else pool.filter { it.startsWith(word, ignoreCase = true) }
+        return (exact + continuation).distinctBy { it.lowercase(Locale.ROOT) }.take(5)
     }
 
     fun insertion(sentence: String, typed: String): Insertion {
