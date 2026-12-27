@@ -83,7 +83,12 @@ if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
   exit 1
 fi
-open "$DEST_APP" 2>/dev/null || true
+# Both registration and fast paths restart the installed input method.
+# Its first-use launch opens the foreground permission setup when needed.
+if ! open "$DEST_APP"; then
+  echo "ERROR: could not launch $DEST_APP." >&2
+  exit 1
+fi
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   if pgrep -f "TemkarKeys.app/Contents/MacOS/AIKeyboard" >/dev/null; then break; fi
   sleep 1

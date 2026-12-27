@@ -3,7 +3,7 @@ name: CI
 # (see docs/CI_RUNNER.md). It only runs for pushes to main, manual
 # dispatch (write access only), and pull requests whose head branch
 # is in this repo. Fork PRs never run on the self-hosted runner:
-# the macOS job is skipped for them. Android/Windows stay on
+# the macOS job is skipped for them. iOS/Android/Windows run on
 # GitHub-hosted runners.
 on:
   push:
@@ -39,6 +39,11 @@ jobs:
         run: bash ./Tests/run_ci_macos.sh
       - name: Build macOS input method
         run: bash ./build.sh
+  ios:
+    name: iOS simulator build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Fetch iOS build dependencies
         run: bash iOS/fetch_deps.sh
       - name: iOS simulator builds and extension link check
