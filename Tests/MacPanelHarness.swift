@@ -26,7 +26,6 @@ final class PanelMockClient: NSObject, IMKTextInput {
     func selectMode(_ modeIdentifier: String!) {}
     func firstRect(forCharacterRange range: NSRange, actualRange: UnsafeMutablePointer<NSRange>!) -> NSRect { NSRect(x: 0, y: 0, width: 1, height: 1) }
     func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
-    func attributes(forCharacterIndex index: Int, lineHeightRectangle rect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! { [:] }
     func uniqueClientIdentifierString() -> String! { "panel-harness" }
 }
 
