@@ -39,8 +39,8 @@ jobs:
         run: bash ./Tests/run_ci_macos.sh
       - name: iOS simulator build (app + keyboard extension)
         run: |
-          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardExtension -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/temkarkeys-ios-derived CODE_SIGNING_ALLOWED=NO build
-          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/temkarkeys-ios-derived CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardExtension -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
   windows-core:
     name: Windows core harness
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos
