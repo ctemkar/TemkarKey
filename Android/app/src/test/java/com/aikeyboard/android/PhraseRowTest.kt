@@ -48,6 +48,30 @@ class PhraseRowTest {
         assertFalse(PhraseRow.insertion(full, "I am waiting for people to pay me more").alreadyPresent)
     }
 
+    /** 1.67 IME panel harness (substitute stated plainly): CI runs JVM unit tests only,
+     * no emulator/device, so InputMethodService cannot run here. This drives the exact
+     * PhraseRow.promptCandidates logic AIKeyboardService calls per update, simulating
+     * keystrokes and asserting the rendered row entries change. Not device-tested. */
+    @Test
+    fun panelHarnessKeystrokeSequencesChangePhraseRow() {
+        val common = listOf("Good morning", "Please wait", "I understand", "Thank you very much", "Thank you for your help", "Thanks a lot", "See you tomorrow")
+        fun row(sentence: String, prefix: String) = PhraseRow.promptCandidates(emptyList(), common, false, sentence, prefix)
+        val empty = row("", "")
+        assertEquals(5, empty.size)
+        var previous = empty
+        for (typed in listOf("T", "Th", "Tha", "Than", "Thank")) {
+            val r = row(typed, typed)
+            assertTrue("typing $typed: $r", r.isNotEmpty() && r.all { it.startsWith(typed, true) })
+            previous = r
+        }
+        assertTrue(previous != empty)
+        val mid = row("Hi Thank", "Thank")
+        assertTrue(mid.isNotEmpty() && mid.all { it.contains("thank", true) })
+        val back = row("Than", "Than")
+        assertTrue(back.all { it.startsWith("Than", true) })
+        assertEquals(empty, row("", ""))
+    }
+
     @Test
     fun sevenSentencesStayRankedBeforeLocalAndLateRepliesInEveryContext() {
         val personal = listOf(

@@ -846,7 +846,7 @@ final class AIKeyboardController: IMKInputController {
 
         let completionContext = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
             ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        let rankedSentence = PersonalHistoryStore.shared.topPhraseSentences(allowPersonal: !IsSecureEventInputEnabled()).first {
+        let rankedSentence = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: !IsSecureEventInputEnabled()).first {
             PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext) == selected
         }
         let plan = rankedSentence.map {
@@ -888,11 +888,18 @@ final class AIKeyboardController: IMKInputController {
         CandidatePanel.shared.hidePanel()
     }
 
+    /// 1.67 panel harness: drive the actual Mac IMK phrase row with synthetic keystroke state.
+    func rankedPhraseDisplaysForTesting(sentence: String, prefix: String) -> [String] {
+        lastSentenceContext = sentence
+        lastWordPrefix = prefix
+        return rankedPhraseDisplays()
+    }
+
     private func rankedPhraseDisplays() -> [String] {
         guard !IsSecureEventInputEnabled() else { return [] }
         let context = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
             ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        return PersonalHistoryStore.shared.topPhraseSentences(allowPersonal: true).map {
+        return PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true).map {
             PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
         }
     }
@@ -1080,3 +1087,20 @@ extension AIKeyboardController {
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() } else { try? data.write(to: url) }
     }
 }
+
+extension AIKeyboardController {
+    // Static entry point for the Mac panel harness: IMKInputController init rejects mock clients (no real IMK client in CI), so the harness cannot instantiate a controller. This is the same computation rankedPhraseDisplays() performs per keystroke.
+    static func rankedPhraseDisplaysStaticForTesting(sentence: String, prefix: String) -> [String] {
+        guard !IsSecureEventInputEnabled() else { return [] }
+        let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence
+        return PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
+    }
+}
+
+
+
+
+
+
+
+

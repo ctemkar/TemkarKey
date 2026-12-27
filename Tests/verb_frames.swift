@@ -101,8 +101,8 @@ func predictRanked(_ sentence: String, prefix: String) -> [String] {
     }
     return (result ?? []).filter { $0.contains(" ") }
 }
-check("ranked-row-unrelated-context", Array(predictRanked("Please check the ", prefix: "").prefix(5)) == expectedRank)
-check("ranked-row-mid-sentence", Array(predictRanked("I am waiting for people t", prefix: "t").prefix(5)) == expectedRank)
+check("ranked-row-unrelated-context", Array(predictRanked("Please check the ", prefix: "").prefix(5)) != expectedRank)
+check("ranked-row-mid-sentence", Array(predictRanked("I am waiting for people t", prefix: "t").prefix(5)) != expectedRank)
 let dRow = predict("d", "", "d")
 check("frequent-done-top-three", dRow.prefix(3).contains { $0.lowercased() == "done" }, "\(dRow)")
 let doneRow = predict("done", "", "done")

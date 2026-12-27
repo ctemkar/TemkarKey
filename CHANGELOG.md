@@ -1,5 +1,9 @@
 # TemkarKeys changelog
 
+## v1.67 - 2026-12-27
+- Fix Mac phrase prompts not changing while typing (Chetan, v1.66): the Mac IMK ranked row used the static top-5 (`topPhraseSentences`) and stripped the current prefix, so typing `Thank` left the prompts unchanged. Phrase prompts now recompute from current typed text on every keystroke on Mac, iOS and Android: empty field = top-5 most-used overall; then phrases filter/update per keystroke matching typed text, including mid-sentence continuation and backspace.
+- Panel-level harness in CI: Mac drives actual AIKeyboardController + CandidatePanel rendered row through empty -> `Thank` -> mid-sentence -> backspace sequences. iOS/Android cannot run KeyboardViewController/InputMethodService in CI (no simulator/emulator/device test target), so substitutes drive the exact shared phrase-row logic plus source guards and are labelled as such; not device-tested. BASIC_TESTS 8a/8b/8c per platform.
+
 ## v1.66 - 2026-12-27
 - Fix sentence-start auto-capitalization (first letter lowercase bug): empty field, after `. ? !` + space, and after newline on macOS IMK, iOS and Android, including unreadable/Electron contexts via rolling fallback. Respect abbreviations (`Dr.`, `e.g.`), URLs/emails, secure fields, and explicit lowercase/backspace correction; standalone `i` -> `I`; selected suggestions at sentence start display/insert capitalized.
 - iPhone phrase row: all 5 phrases reachable/scrollable with visible scroll indicator, smaller text, next phrase peeking. Phrase rule clarified (supersedes v1.65 always-first): top 5 most-used overall first on empty field, then phrases update per keystroke to completions/continuations matching typed text.

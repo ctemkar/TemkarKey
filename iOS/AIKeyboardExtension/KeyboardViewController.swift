@@ -1556,7 +1556,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         currentRankedSentences = []
         if !secure && !searchApps && !isAction {
-            currentRankedSentences = sharedStore.topPhraseSentences(allowPersonal: true)
+            currentRankedSentences = sharedStore.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true)
             let ranked = currentRankedSentences.map {
                 PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext)
             }

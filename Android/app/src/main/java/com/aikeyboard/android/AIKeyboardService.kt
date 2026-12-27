@@ -1142,7 +1142,7 @@ class AIKeyboardService : InputMethodService() {
             words = listOf("I", "The", "You", "It", "We", "Can")
         }
         val entries = if (!searchApps && !isSecureField()) {
-            PhraseRow.entries(store.phraseRowSentences(), if (replyMode) phrases else emptyList(), lastSentenceContext)
+            PhraseRow.entries(store.phraseRowSentences(lastSentenceContext, typedPrefix), if (replyMode) phrases else emptyList(), lastSentenceContext)
         } else emptyList()
         phrases = entries.map { it.full }
         if (allWordCandidates != words) expandedWordMore = false

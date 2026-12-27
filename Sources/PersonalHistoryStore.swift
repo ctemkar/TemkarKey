@@ -956,7 +956,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             for item in orderedCandidates {
                 if seen.insert(item.lowercased()).inserted {
                     result.append(item)
-                    if result.count >= limit { break }
+                    if result.count >= 100 { break }
                 }
             }
             return result
@@ -1322,6 +1322,25 @@ final class PersonalHistoryStore: @unchecked Sendable {
             let key = $0.lowercased().components(separatedBy: CharacterSet.punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines)).filter { !$0.isEmpty }.joined(separator: " ")
             return !key.isEmpty && seen.insert(key).inserted
         }.prefix(limit))
+    }
+
+        /// 1.67: phrase-prompt row, recomputed from CURRENT typed text on every keystroke
+    /// (never cached at activate/empty). Empty -> top-5 most-used; otherwise phrases
+    /// matching the typed sentence, plus mid-sentence phrases matching the current word.
+    func phrasePromptSentences(sentence: String, prefix: String, allowPersonal: Bool, limit: Int = 5) -> [String] {
+        let boundaries = CharacterSet(charactersIn: ".!?\n")
+        let current = sentence.rangeOfCharacter(from: boundaries, options: .backwards).map { String(sentence[$0.upperBound...]) } ?? sentence
+        let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return topPhraseSentences(allowPersonal: allowPersonal, limit: limit) }
+        var result = sentenceMatches(startingWith: typed, limit: 50)
+        let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !word.isEmpty, word.lowercased() != typed.lowercased() {
+            for candidate in sentenceMatches(startingWith: word, limit: 50) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
+                result.append(candidate)
+                if result.count >= 100 { break }
+            }
+        }
+        return Array(result.filter { $0.lowercased().hasPrefix(typed.lowercased()) || (!word.isEmpty && $0.lowercased().hasPrefix(word.lowercased())) }.prefix(limit)) // matching only: never fill with unrelated top phrases
     }
 
     static func rankedPhraseDisplay(_ phrase: String, context: String) -> String {

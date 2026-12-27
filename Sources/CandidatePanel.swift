@@ -24,6 +24,9 @@ final class CandidatePanel: NSPanel {
     private var lastLineSel: Int = -1
     private var stuckLineRect: NSRect?
 
+    /// 1.67 panel harness: phrase row as rendered (phraseIndices over candidates).
+    var renderedPhraseCandidatesForTesting: [String] { phraseIndices.sorted().compactMap { candidates.indices.contains($0) ? candidates[$0] : nil } }
+
     var isVisiblePanel: Bool { isVisible }
 
     private init() {
