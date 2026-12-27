@@ -22,7 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        if CommandLine.arguments.contains("--permission-setup") {
+        let installCheck = CommandLine.arguments.contains("--permission-setup-if-untrusted")
+        if CommandLine.arguments.contains("--permission-setup") || installCheck {
+            if installCheck && AXIsProcessTrusted() { return }
             delegate.setupOnly = true
             app.setActivationPolicy(.regular)
             DispatchQueue.main.async {
