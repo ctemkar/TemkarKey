@@ -23,7 +23,7 @@ concurrency:
 jobs:
   macos-core:
     name: macOS core logic (self-hosted; skipped for fork PRs)
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKey'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKeys'
     runs-on: [self-hosted, macOS, ARM64]
     steps:
       - uses: actions/checkout@v4
