@@ -1,4 +1,5 @@
 import Foundation
+@main struct BasicRegression { static func main() {
 // BASIC REGRESSION SUITE (docs/BASIC_TESTS.md) — must pass every version.
 var failures = 0
 func check(_ name: String, _ cond: Bool, _ detail: @autoclosure () -> String = "") {
@@ -73,3 +74,4 @@ check("reply obvious-first non-empty", !replies.isEmpty, "\(replies)")
 // 10 secure already above; summary
 print(failures == 0 ? "BASIC REGRESSION: ALL PASS" : "BASIC REGRESSION: \(failures) FAILURES")
 if failures > 0 { exit(1) }
+} }
