@@ -1,12 +1,12 @@
-# TemkarKey
+# TemkarKeys
 
 A cross-platform predictive keyboard: next-word and phrase prediction from
-your own typing history, typo correction, grammar guards, and reply-phrase (phrase suggestions up to 6 words, generated replies up to 10 words, shown in smaller candidate text)
-suggestions from context. Learning happens on-device in a personal history
+your own typing history, typo correction, grammar guards, and reply suggestions
+from context. Personal sentences are shown in full, even beyond six words.
+Learning happens on-device in a personal history
 store. Typed text and single-word completions you tap teach personal history;
 accepted multi-word generated phrases are never learned as if you typed them —
-they only record a separate, capped acceptance signal that boosts that phrase
-in similar context.
+they only record a separate, capped acceptance signal.
 
 Current version is in [`VERSION`](VERSION); history is in
 [`CHANGELOG.md`](CHANGELOG.md).
@@ -29,14 +29,19 @@ expectations. When you change a rule on one platform, check the others.
 ### macOS
 
 ```sh
-./build.sh     # compiles Sources/*.swift into AIKeyboard.app (ad-hoc signed)
+./build.sh     # compiles Sources/*.swift into TemkarKeys.app (ad-hoc signed)
 ./install.sh   # installs into ~/Library/Input Methods and registers it
 ```
 
-Then enable TemkarKey in System Settings -> Keyboard -> Input Sources and
-grant Accessibility permission when asked. If the menu bar shows **TemkarKey ⚠**,
+The installer copies the previous local history and preferences when the new
+locations do not exist, replaces the old input-method bundle, and creates a
+`~/Applications/TemkarKeys.app` link. The renamed app is a new input source:
+select it again and grant Accessibility access again.
+
+Then enable TemkarKeys in System Settings -> Keyboard -> Input Sources and
+grant Accessibility permission when asked. If the menu bar shows **TemkarKeys ⚠**,
 open its menu and select **Grant Accessibility Access…** to prompt macOS and open System Settings.
-Enable TemkarKey/AIKeyboard under **Privacy & Security > Accessibility**;
+Enable TemkarKeys under **Privacy & Security > Accessibility**;
 check the permission again after reinstalling. The warning clears when access
 is granted. Typing remains available without it, but window context for replies
 is unavailable. Restart or re-select the input method if needed. Note: `install.sh` force-kills
@@ -52,6 +57,8 @@ cd Android
 
 `compileSdk`/`targetSdk` 37, `minSdk` 26, JDK 17. Android permissions: exactly one uses-permission, INTERNET, for optional Cloud AI replies (keyboard works offline; no runtime permission is requested); accessibility/notification-listener are user-enabled bound services, not uses-permissions. No RECORD_AUDIO, READ_CONTACTS, POST_NOTIFICATIONS, or VIBRATE. The visible version is
 read from `../VERSION`.
+The renamed Android and iOS apps install under new identities; their previous
+private history, settings, and cloud keys are not automatically transferred.
 
 ### iOS
 
@@ -68,7 +75,7 @@ blank in `iOS/project.yml` (and therefore in the generated
 `AIKeyboardiOS.xcodeproj`), and signing style is Automatic. The shared
 entitlements file (`iOS/AIKeyboard.entitlements`, used by the app, keyboard
 and share extension) declares its keychain access group as
-`$(AppIdentifierPrefix)com.local.inputmethod.AIKeyboardiOS`.
+`$(AppIdentifierPrefix)com.local.inputmethod.TemkarKeysiOS`.
 `$(AppIdentifierPrefix)` expands at signing time to the signing team's
 prefix (including the trailing dot), so the entitlement always matches the
 provisioning profile Xcode creates. Never hardcode a team ID — or a
@@ -85,12 +92,12 @@ To build for a device:
    select your own team. Xcode then registers the App IDs, App Group and
    Keychain Sharing capability and generates matching profiles.
 3. If Xcode reports that a bundle ID or the App Group
-   (`group.com.local.inputmethod.AIKeyboardiOS`) is unavailable because it is
+   (`group.com.local.inputmethod.TemkarKeysiOS`) is unavailable because it is
    registered to another team, switch to your own reverse-DNS prefix:
-   change `bundleIdPrefix` in `iOS/project.yml`, the App Group in
-   `iOS/AIKeyboard.entitlements`, and every `group.com.local...` suite-name
-   string in the Swift sources (search the repo) consistently, then
-   regenerate the project.
+   change the explicit `PRODUCT_BUNDLE_IDENTIFIER` values in `iOS/project.yml`,
+   the App Group and keychain group in `iOS/AIKeyboard.entitlements`, the
+   keychain group in the host and keyboard Info settings, and every App Group
+   reference in Swift consistently, then regenerate the project.
 4. Regenerating with XcodeGen (`xcodegen generate` in `iOS/`) resets
    `DEVELOPMENT_TEAM` to blank from `project.yml`, so re-select your team
    afterwards (or set it locally in `project.yml`). Either way, do not
@@ -116,9 +123,9 @@ Core library and test harness only; see `Windows/README.md`.
 
 Reply suggestions label voices as `Them:`, `Translator:`, and `Me:`. Translator-bot lines (for example `EN:` or `Translation:`) are used only to understand the other person; they never become your style or personal history. Replies follow the language and terse style of your `Me:` lines, may be short acknowledgements like "Ok", and must not invent commitments, prices, or amounts.
 
-- **Mac:** the window-context reader reads visible chat text (both sides) plus your own recent typed/sent messages. The menu bar shows `TemkarKey` and adds a check mark when window context is captured.
-- **Android:** incoming notifications and accessibility screen text are `Them:`; messages you type and send with TemkarKey are remembered per app in memory and included as `Me:` lines. The clipboard button captures copied context. The camera button (accessibility service enabled, Android 11+) saves a screenshot on-device only; Android OCR is not in the codebase yet, so screen-text context remains the usable source until OCR is added. Re-enable the accessibility service after updating so the screenshot capability takes effect.
-- **iPhone:** an iOS keyboard cannot screenshot the host app. Screenshot the chat, tap Share, choose TemkarKey, then return to the chat; the share extension reads the screenshot on-device and keeps context for 5 minutes. Or copy chat text and tap **Use copied context** in the keyboard; dismissing does nothing and copied text is never auto-learned. Your typed draft and history are the `Me:` source.
+- **Mac:** the window-context reader reads visible chat text (both sides) plus your own recent typed/sent messages. The menu bar shows `TemkarKeys` and adds a check mark when window context is captured.
+- **Android:** incoming notifications and accessibility screen text are `Them:`; messages you type and send with TemkarKeys are remembered per app in memory and included as `Me:` lines. The clipboard button captures copied context. The camera button (accessibility service enabled, Android 11+) saves a screenshot on-device only; Android OCR is not in the codebase yet, so screen-text context remains the usable source until OCR is added. Re-enable the accessibility service after updating so the screenshot capability takes effect.
+- **iPhone:** an iOS keyboard cannot screenshot the host app. Screenshot the chat, tap Share, choose TemkarKeys, then return to the chat; the share extension reads the screenshot on-device and keeps context for 5 minutes. Or copy chat text and tap **Use copied context** in the keyboard; dismissing does nothing and copied text is never auto-learned. Your typed draft and history are the `Me:` source.
 
 ## Tests
 
@@ -145,7 +152,7 @@ On-device prediction is the default on every platform; nothing leaves the device
 | Groq | https://api.groq.com/openai/v1/chat/completions | openai/gpt-oss-120b | ~100 requests/day |
 | OpenRouter | https://openrouter.ai/api/v1/chat/completions | pick a :free model | ~50 requests/day |
 
-On macOS, open the TemkarKey menu-bar menu and choose **Settings**. On iPhone or Android, open the TemkarKey app and use **Cloud AI setup**. Each flow provides the Gemini endpoint/model, a link to Google AI Studio for a free key, explicit consent, and a connection test. iOS reads the clipboard only after you tap **Paste key**. Cloud sending stays off unless both the enable toggle and consent are saved. The optional onboarding card can be skipped and is not shown again after dismissal.
+On macOS, open the TemkarKeys menu-bar menu and choose **Settings**. On iPhone or Android, open the TemkarKeys app and use **Cloud AI setup**. Each flow provides the Gemini endpoint/model, a link to Google AI Studio for a free key, explicit consent, and a connection test. iOS reads the clipboard only after you tap **Paste key**. Cloud sending stays off unless both the enable toggle and consent are saved. The optional onboarding card can be skipped and is not shown again after dismissal.
 
 API keys are stored in macOS/iOS Keychain (shared with the iOS keyboard through its Keychain access group) and encrypted with Android Keystore-backed AES-GCM. If secure storage is unavailable, the key is not saved and cloud AI stays off. When upgrading from an earlier version that stored a key in ordinary preferences, re-enter the key in the setup screen and save it again; old preference keys are not automatically imported.
 

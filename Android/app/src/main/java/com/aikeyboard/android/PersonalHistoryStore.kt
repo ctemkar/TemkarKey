@@ -81,6 +81,24 @@ class PersonalHistoryStore private constructor(context: Context) :
     }
 
     companion object {
+        private val starterSentences = listOf(
+            "I am heading to the office now.",
+            "On my way there soon.",
+            "Let me know when you are free.",
+            "Let me know if you need anything else.",
+            "Thanks, sounds good to me!",
+            "I'll check and get back to you.",
+            "I'm on it, give me a few minutes.",
+            "Can you share the latest status?",
+            "What is the current status?",
+            "Everything looks good on my end.",
+            "I'll take a look right now.",
+            "Sounds like a good plan.",
+            "Sorry for the delay, checking now.",
+            "Could you send me the details?",
+            "Thank you for the update!"
+        )
+
         @Volatile
         private var instance: PersonalHistoryStore? = null
 
@@ -656,23 +674,6 @@ class PersonalHistoryStore private constructor(context: Context) :
                 "i'll" to "be", "be" to "there", "can" to "you", "could" to "you",
                 "at" to "the", "in" to "the", "with" to "you", "right" to "now"
             )
-            val starterSentences = listOf(
-                "I am heading to the office now.",
-                "On my way there soon.",
-                "Let me know when you are free.",
-                "Let me know if you need anything else.",
-                "Thanks, sounds good to me!",
-                "I'll check and get back to you.",
-                "I'm on it, give me a few minutes.",
-                "Can you share the latest status?",
-                "What is the current status?",
-                "Everything looks good on my end.",
-                "I'll take a look right now.",
-                "Sounds like a good plan.",
-                "Sorry for the delay, checking now.",
-                "Could you send me the details?",
-                "Thank you for the update!"
-            )
             db.beginTransaction()
             try {
                 for ((prev, word) in starterBigrams) {
@@ -980,6 +981,18 @@ class PersonalHistoryStore private constructor(context: Context) :
         readableDatabase.rawQuery("SELECT 1 FROM style_sentences WHERE lower(sentence) = lower(?) LIMIT 1;", arrayOf(s))
             .use { it.moveToFirst() }
 
+    fun phraseRowSentences(): List<String> {
+        val personal = mutableListOf<PhraseRow.PersonalSentence>()
+        readableDatabase.rawQuery("SELECT sentence, count, last_used FROM style_sentences ORDER BY id ASC", null).use { c ->
+            while (c.moveToNext()) {
+                val sentence = c.getString(0)
+                val count = c.getInt(1) - if (sentence in starterSentences) 1 else 0
+                personal.add(PhraseRow.PersonalSentence(sentence, count, c.getDouble(2)))
+            }
+        }
+        return PhraseRow.candidates(personal, commonSentences, secure = false)
+    }
+
     fun recordSentence(sentence: String, learnTokens: Boolean = true) {
         invalidateOwnSentenceCache()
         val clean = sentence.trim()
@@ -997,14 +1010,8 @@ class PersonalHistoryStore private constructor(context: Context) :
             var p = ""
             for (t in clean.split(Regex("\\s+"))) { recordToken(t, p); p = t }
         }
-        // Long sentences are usually prompts or notes, not reusable reply phrases.
         val wordsInSentence = clean.split(Regex("\\s+")).size
         if (wordsInSentence < 2) return
-        // Long sentences also leave short phrases (clauses, 6-word windows) behind.
-        if (wordsInSentence > 12) {
-            for (chunk in phraseChunks(clean)) recordSentence(chunk, learnTokens = false)
-            if (wordsInSentence > 40 || clean.length > 400) return
-        }
         val now = System.currentTimeMillis() / 1000.0
         writableDatabase.execSQL(
             """
@@ -2541,18 +2548,6 @@ class PersonalHistoryStore private constructor(context: Context) :
         return out
     }
 
-    private fun phraseChunks(sentence: String): List<String> {
-        val out = ArrayList<String>()
-        for (clause in sentence.split(Regex("[,;:.!?]+")).map { it.trim() }) {
-            val w = clause.split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (w.size < 2) continue
-            if (w.size <= 6) { out.add(w.joinToString(" ")); continue }
-            var i = 0
-            while (i < w.size - 1) { out.add(w.subList(i, minOf(i + 6, w.size)).joinToString(" ")); i += 3 }
-        }
-        return out.distinct().take(12)
-    }
-
     fun shouldEchoTypedWord(word: String): Boolean {
         val lower = word.trim().lowercase()
         if (lower.isEmpty() || !isKnownWord(lower)) return false
@@ -3466,7 +3461,7 @@ class PersonalHistoryStore private constructor(context: Context) :
 val BRAND_CASING: Map<String, String> = run {
     val forms = listOf("iPhone", "iPhones", "iPad", "iPads", "iOS", "macOS", "iPadOS", "watchOS", "tvOS", "visionOS", "iCloud", "iMessage",
         "iTunes", "iMac", "AirPods", "AirDrop", "AirPlay", "FaceTime", "MacBook", "MacBooks", "WhatsApp", "YouTube",
-        "GitHub", "GitLab", "LinkedIn", "PayPal", "ChatGPT", "OpenAI", "TemkarKey", "TikTok", "eBay", "JavaScript",
+        "GitHub", "GitLab", "LinkedIn", "PayPal", "ChatGPT", "OpenAI", "TemkarKeys", "TikTok", "eBay", "JavaScript",
         "TypeScript", "PowerPoint", "OneDrive", "SharePoint", "WordPress", "DeepSeek", "TrueMoney", "WeChat",
         "PlayStation", "SoundCloud", "Wi-Fi")
     val m = HashMap<String, String>()

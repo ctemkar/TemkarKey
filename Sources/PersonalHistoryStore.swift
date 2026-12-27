@@ -26,7 +26,7 @@ struct StoreLogger {
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 private let storeLogger = StoreLogger(
-    subsystem: Bundle.main.bundleIdentifier ?? "com.local.AIKeyboard",
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.TemkarKeys",
     category: "SQLite"
 )
 
@@ -43,7 +43,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            let dir = appSupport.appendingPathComponent("AIKeyboard", isDirectory: true)
+            let dir = appSupport.appendingPathComponent("TemkarKeys", isDirectory: true)
             // While the Mac end-to-end test runs (flag file present), use a throwaway DB so test text is never
             // learned into his real history.
             let sandbox = FileManager.default.fileExists(atPath: dir.appendingPathComponent("e2e_sandbox.on").path)
@@ -67,7 +67,12 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     kSecMatchLimit as String: kSecMatchLimitOne
                 ]
                 #if os(iOS)
-                query[kSecAttrAccessGroup as String] = "YOURTEAMID.com.local.inputmethod.AIKeyboardiOS"
+                guard let group = Bundle.main.object(forInfoDictionaryKey: "TemkarKeysKeychainAccessGroup") as? String,
+                      !group.isEmpty, !group.contains("$(") else {
+                    storeLogger.error("Missing keychain access group in bundle configuration.")
+                    return nil
+                }
+                query[kSecAttrAccessGroup as String] = group
                 #endif
                 var result: CFTypeRef?
                 guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
@@ -87,7 +92,12 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     kSecAttrAccount as String: account
                 ]
                 #if os(iOS)
-                query[kSecAttrAccessGroup as String] = "YOURTEAMID.com.local.inputmethod.AIKeyboardiOS"
+                guard let group = Bundle.main.object(forInfoDictionaryKey: "TemkarKeysKeychainAccessGroup") as? String,
+                      !group.isEmpty, !group.contains("$(") else {
+                    storeLogger.error("Missing keychain access group in bundle configuration.")
+                    return Int32(errSecParam)
+                }
+                query[kSecAttrAccessGroup as String] = group
                 #endif
                 let data = Data(key.utf8)
                 let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
@@ -112,7 +122,12 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     kSecAttrAccount as String: account
                 ]
                 #if os(iOS)
-                query[kSecAttrAccessGroup as String] = "YOURTEAMID.com.local.inputmethod.AIKeyboardiOS"
+                guard let group = Bundle.main.object(forInfoDictionaryKey: "TemkarKeysKeychainAccessGroup") as? String,
+                      !group.isEmpty, !group.contains("$(") else {
+                    storeLogger.error("Missing keychain access group in bundle configuration.")
+                    return Int32(errSecParam)
+                }
+                query[kSecAttrAccessGroup as String] = group
                 #endif
                 let status = SecItemDelete(query as CFDictionary)
                 return Int32(status == errSecItemNotFound ? errSecSuccess : status)
@@ -260,6 +275,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             "Thank you for the update!"
         ]
         Self.starterSentenceSet = Set(starterSentences.map { $0.lowercased() })
+        Self.seededSentenceSet = Set(starterSentences)
         let sentSQL = "INSERT OR IGNORE INTO style_sentences (sentence, count, last_used) VALUES (?, 1, ?);"
         var sStmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sentSQL, -1, &sStmt, nil) == SQLITE_OK {
@@ -447,12 +463,6 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }
         let wordCount = clean.split(separator: " ").count
         guard wordCount >= 2 else { return }
-        // Round 7c: remember everything, but a long sentence is stored as short phrases (clauses and
-        // 6-word windows), so n-grams and phrases from inside it are learned without keeping the whole thing.
-        if wordCount > 12 {
-            for chunk in Self.phraseChunks(clean) { recordSentence(chunk, learnTokens: false) }
-            if wordCount > 40 || clean.count > 400 { return }
-        }
         let now = Date().timeIntervalSince1970
 
         queue.async { [weak self] in
@@ -1286,6 +1296,43 @@ final class PersonalHistoryStore: @unchecked Sendable {
     // Built-in common English sentences, most frequent first (offline fallback;
     // LLM reranking, where configured, only reorders candidates asynchronously).
     static let commonSentences: [String] = ["I will send it tomorrow","Thank you very much","Please wait a little","I understand","I will see what I can do","I am waiting for people to pay me","I am working on it","I am good, thanks","Please let me know","I will call you later","See you tomorrow","Good morning","How are you?","I am sorry","No problem","I will check and let you know","Please send me the details","I need some more time","I am on my way","Talk to you later"]
+
+    func topPhraseSentences(allowPersonal: Bool, limit: Int = 5) -> [String] {
+        guard limit > 0 else { return [] }
+        let personal: [String] = allowPersonal ? queue.sync {
+            guard let db else { return [] }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT sentence, count, last_used FROM style_sentences;", -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            var rows: [(sentence: String, count: Int, lastUsed: Double)] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let text = sqlite3_column_text(stmt, 0) else { continue }
+                let sentence = String(cString: text)
+                let count = Int(sqlite3_column_int(stmt, 1)) - (Self.seededSentenceSet.contains(sentence) ? 1 : 0)
+                if count > 0 { rows.append((sentence, count, sqlite3_column_double(stmt, 2))) }
+            }
+            return rows.sorted {
+                if $0.count != $1.count { return $0.count > $1.count }
+                if $0.lastUsed != $1.lastUsed { return $0.lastUsed > $1.lastUsed }
+                return $0.sentence.localizedStandardCompare($1.sentence) == .orderedAscending
+            }.map { $0.sentence }
+        } : []
+        var seen = Set<String>()
+        return Array((personal + Self.commonSentences).filter {
+            let key = $0.lowercased().components(separatedBy: CharacterSet.punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines)).filter { !$0.isEmpty }.joined(separator: " ")
+            return !key.isEmpty && seen.insert(key).inserted
+        }.prefix(limit))
+    }
+
+    static func rankedPhraseDisplay(_ phrase: String, context: String) -> String {
+        let boundaries = CharacterSet(charactersIn: ".!?\n")
+        let current = context.rangeOfCharacter(from: boundaries, options: .backwards)
+            .map { String(context[$0.upperBound...]) } ?? context
+        let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, phrase.lowercased().hasPrefix(typed.lowercased()),
+              let completion = completionPhrase(phrase, context: current) else { return phrase }
+        return completion
+    }
     static func commonSentenceContinuations(typed: String) -> [String] {
         let t = typed.trimmingCharacters(in: .whitespaces).lowercased()
         guard !t.isEmpty else { return Array(commonSentences.prefix(5)) }
@@ -2580,7 +2627,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     nonisolated static let brandCasing: [String: String] = {
         let forms = ["iPhone", "iPhones", "iPad", "iPads", "iOS", "macOS", "iPadOS", "watchOS", "tvOS", "visionOS", "iCloud", "iMessage",
                      "iTunes", "iMac", "AirPods", "AirDrop", "AirPlay", "FaceTime", "MacBook", "MacBooks", "WhatsApp", "YouTube",
-                     "GitHub", "GitLab", "LinkedIn", "PayPal", "ChatGPT", "OpenAI", "TemkarKey", "TikTok", "eBay", "JavaScript",
+                     "GitHub", "GitLab", "LinkedIn", "PayPal", "ChatGPT", "OpenAI", "TemkarKeys", "TikTok", "eBay", "JavaScript",
                      "TypeScript", "PowerPoint", "OneDrive", "SharePoint", "WordPress", "DeepSeek", "TrueMoney", "WeChat",
                      "PlayStation", "AirBnb", "SoundCloud", "Wi-Fi", "macBook"]
         var m: [String: String] = [:]
@@ -5560,7 +5607,7 @@ final class AppSuggester: @unchecked Sendable {
     #endif
 
     private var picksKey: String {
-        let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/e2e_sandbox.on"
+        let flag = NSHomeDirectory() + "/Library/Application Support/TemkarKeys/e2e_sandbox.on"
         return FileManager.default.fileExists(atPath: flag) ? "TemkarKeyAppPicks.e2e" : "TemkarKeyAppPicks"
     }
     private func loadPicks() -> [String: Int] { (UserDefaults.standard.dictionary(forKey: picksKey) as? [String: Int]) ?? [:] }
@@ -6135,6 +6182,7 @@ extension PersonalHistoryStore {
     }
 
     nonisolated(unsafe) static var starterSentenceSet: Set<String> = []   // written once at DB open
+    nonisolated(unsafe) static var seededSentenceSet: Set<String> = []
 
     static let sentenceOpeners = ["I", "The", "It", "This", "That", "We", "You", "They", "There", "What", "When", "How", "Why", "Where", "Can", "Could", "Would", "Will", "Do", "Did", "Is", "Are", "Was", "If", "In", "On", "At", "As", "After", "Also", "And", "But", "By", "So", "For", "From", "Just", "Let", "Maybe", "My", "No", "Not", "Now", "Ok", "Please", "Sorry", "Thanks", "Then", "Yes", "Hi", "Hello", "Hey", "Because", "Before", "Since", "Well", "Sure", "All", "Any", "Anyway", "Actually", "Again", "Instead", "Based", "Besides", "Basically"]
     func refineWordRow(_ words: [String], prefix: String, sentence: String) -> [String] {
@@ -6211,7 +6259,7 @@ final class RemoteLLM: @unchecked Sendable {
     private let log = StoreLogger(subsystem: "com.aikeyboard", category: "llm")
 
     private func setting(_ key: String, env: String) -> String? {
-        if let v = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")?.string(forKey: key), !v.isEmpty { return v }; if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
+        if let v = UserDefaults(suiteName: "group.com.local.inputmethod.TemkarKeysiOS")?.string(forKey: key), !v.isEmpty { return v }; if let v = UserDefaults.standard.string(forKey: key), !v.isEmpty { return v }
         if let v = ProcessInfo.processInfo.environment[env], !v.isEmpty { return v }
         return nil
     }
@@ -6223,7 +6271,7 @@ final class RemoteLLM: @unchecked Sendable {
     var endpoint: URL? { setting("TemkarKeyLLMEndpoint", env: "TEMKARKEY_LLM_ENDPOINT").flatMap(URL.init(string:)) }
     var isEnabled: Bool {
         guard let endpoint, !Self.inSecureField else { return false }
-        let suite = UserDefaults(suiteName: "group.com.local.inputmethod.AIKeyboardiOS")
+        let suite = UserDefaults(suiteName: "group.com.local.inputmethod.TemkarKeysiOS")
         let optedIn = suite?.bool(forKey: "TemkarKeyLLMEnabled") == true
             || UserDefaults.standard.bool(forKey: "TemkarKeyLLMEnabled")
             || ProcessInfo.processInfo.environment["TEMKARKEY_LLM_ENABLED"] == "1"

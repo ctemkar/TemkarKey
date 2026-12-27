@@ -151,32 +151,13 @@ public sealed partial class PersonalHistoryStore : IDisposable
             }
         }
 
-        var starterSentences = new[]
-        {
-            "I am heading to the office now.",
-            "On my way there soon.",
-            "Let me know when you are free.",
-            "Let me know if you need anything else.",
-            "Thanks, sounds good to me!",
-            "I'll check and get back to you.",
-            "I'm on it, give me a few minutes.",
-            "Can you share the latest status?",
-            "What is the current status?",
-            "Everything looks good on my end.",
-            "I'll take a look right now.",
-            "Sounds like a good plan.",
-            "Sorry for the delay, checking now.",
-            "Could you send me the details?",
-            "Thank you for the update!"
-        };
-
         using (var sStmt = _connection.CreateCommand())
         {
             sStmt.Transaction = tx;
             sStmt.CommandText = "INSERT OR IGNORE INTO style_sentences (sentence, count, last_used) VALUES ($s, 1, $now);";
             var pSent = sStmt.CreateParameter(); pSent.ParameterName = "$s"; sStmt.Parameters.Add(pSent);
             var pNow = sStmt.CreateParameter(); pNow.ParameterName = "$now"; pNow.Value = now; sStmt.Parameters.Add(pNow);
-            foreach (var s in starterSentences)
+            foreach (var s in SeedSentences())
             {
                 pSent.Value = s;
                 sStmt.ExecuteNonQuery();
@@ -283,13 +264,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
             var p = "";
             foreach (var t in clean.Split(' ', StringSplitOptions.RemoveEmptyEntries)) { RecordToken(t, p); p = t; }
         }
-        // Long sentences also leave short phrases behind; the whole sentence is kept verbatim up to 40 words.
-        if (n > 12)
-        {
-            foreach (var chunk in PhraseChunks(clean)) RecordSentence(chunk, learnTokens: false);
-            if (n > 40 || clean.Length > 400) return;
-        }
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
         Task.Run(() =>
         {
@@ -301,7 +276,7 @@ public sealed partial class PersonalHistoryStore : IDisposable
                     VALUES ($s, 1, $now)
                     ON CONFLICT(sentence) DO UPDATE SET
                         count = count + 1,
-                        last_used = excluded.last_used;
+                        last_used = MAX(last_used, excluded.last_used);
                     """;
                 cmd.Parameters.AddWithValue("$s", clean);
                 cmd.Parameters.AddWithValue("$now", now);

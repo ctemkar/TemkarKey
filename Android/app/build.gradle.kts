@@ -12,7 +12,7 @@ android {
     useLibrary("android.test.base")
 
     defaultConfig {
-        applicationId = "com.aikeyboard.android"
+        applicationId = "com.temkarkeys.android"
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"

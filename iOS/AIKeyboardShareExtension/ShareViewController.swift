@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class ShareViewController: UIViewController {
     private let statusLabel = UILabel()
     private let previewLabel = UILabel()
-    private let appGroupID = "group.com.local.inputmethod.AIKeyboardiOS"
+    private let appGroupID = "group.com.local.inputmethod.TemkarKeysiOS"
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -24,7 +24,7 @@ final class ShareViewController: UIViewController {
         view.addSubview(card)
 
         let titleLabel = UILabel()
-        titleLabel.text = "TemkarKey Screenshot OCR"
+        titleLabel.text = "TemkarKeys Screenshot OCR"
         titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLabel.textAlignment = .center
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -153,7 +153,7 @@ final class ShareViewController: UIViewController {
             return
         }
         do {
-            let dir = groupURL.appendingPathComponent("Library/Application Support/AIKeyboard", isDirectory: true)
+            let dir = groupURL.appendingPathComponent("Library/Application Support/TemkarKeys", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try trimmed.write(to: dir.appendingPathComponent("context.txt"), atomically: true, encoding: .utf8)
         } catch {

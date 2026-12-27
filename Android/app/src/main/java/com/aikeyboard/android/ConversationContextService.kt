@@ -11,11 +11,11 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Optional, off by default: the user turns it on in Settings > Accessibility > TemkarKey context.
- * While TemkarKey is typing in an app, it reads the visible messages on screen (the other person's
+ * Optional, off by default: the user turns it on in Settings > Accessibility > TemkarKeys context.
+ * While TemkarKeys is typing in an app, it reads the visible messages on screen (the other person's
  * text) so phrase suggestions can answer them. Nothing is stored on disk or sent anywhere: the text
  * lives in memory for two minutes, only for the app in front. Password fields, the field being
- * typed in, and TemkarKey's own windows are skipped.
+ * typed in, and TemkarKeys's own windows are skipped.
  */
 class ConversationContextService : AccessibilityService() {
     private var lastScan = 0L

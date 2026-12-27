@@ -29,6 +29,16 @@ enum CandidateAcceptance {
         }
         return Plan(replaceUTF16: 0, insert: selected + tail)
     }
+
+    static func phrasePlan(selected: String, sentence: String, nextIsSpace: Bool) -> Plan {
+        let tail = (!selected.hasSuffix(" ") && !nextIsSpace) ? " " : ""
+        if !sentence.isEmpty, let range = selected.range(of: sentence, options: [.caseInsensitive, .anchored]) {
+            let suffix = String(selected[range.upperBound...])
+            return Plan(replaceUTF16: 0, insert: suffix.isEmpty ? "" : suffix + tail)
+        }
+        let separator = !sentence.isEmpty && sentence.last?.isWhitespace != true ? " " : ""
+        return Plan(replaceUTF16: 0, insert: separator + selected + tail)
+    }
 }
 
 

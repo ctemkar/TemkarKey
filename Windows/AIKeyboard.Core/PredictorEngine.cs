@@ -1,5 +1,9 @@
 namespace AIKeyboard.Core;
 
+/// <param name="Display">A completion for a matching typed prefix, otherwise the complete sentence.</param>
+/// <param name="InsertText">The complete sentence to insert.</param>
+public sealed record PhraseRowItem(string Display, string InsertText);
+
 public sealed class PredictorEngine
 {
     public static PredictorEngine Shared { get; } = new();
@@ -63,6 +67,18 @@ public sealed class PredictorEngine
         if (hasContext || secure) return [];
         var greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
         return [greeting, "Hello", "Hi", "How are you?", "Hey"];
+    }
+
+    /// <summary>Independent PHRASE row; it does not affect word predictions or replies.</summary>
+    public List<PhraseRowItem> PredictPhraseRow(string sentence, bool secure = false)
+    {
+        if (secure) return [];
+        return _store.PhraseRowSentences().Select(s =>
+        {
+            var suffix = sentence.Length > 0 && s.StartsWith(sentence, StringComparison.OrdinalIgnoreCase)
+                ? s[sentence.Length..].TrimStart() : "";
+            return new PhraseRowItem(suffix.Length > 0 ? suffix : s, s);
+        }).ToList();
     }
 
     public List<string> Predict(string sentence, string previousContext, string prefix, string? previousWord, bool secure = false)

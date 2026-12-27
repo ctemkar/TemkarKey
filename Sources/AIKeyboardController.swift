@@ -4,7 +4,7 @@ import Carbon
 import OSLog
 
 private let imkLogger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.AIKeyboard",
+    subsystem: Bundle.main.bundleIdentifier ?? "com.local.inputmethod.TemkarKeys",
     category: "Controller"
 )
 
@@ -101,7 +101,7 @@ final class AIKeyboardController: IMKInputController {
         }
         // Test hook: while the e2e dump flag is on, /tmp/aikeyboard_pick holds a 0-based index to accept on Tab.
         if keyCode == 48, isBarVisible, !currentCandidates.isEmpty,
-           FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"),
+           FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/Application Support/TemkarKeys/candidate_dump.on"),
            let raw = try? String(contentsOfFile: "/tmp/aikeyboard_pick", encoding: .utf8),
            let pick = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
            pick >= 0, pick < currentCandidates.count {
@@ -214,7 +214,7 @@ final class AIKeyboardController: IMKInputController {
                     if suggestions.isEmpty {
                         CandidatePanel.shared.hidePanel()
                     } else {
-                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
+                        CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays()) { [weak self] idx in
                             guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                             self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                         }
@@ -268,7 +268,7 @@ final class AIKeyboardController: IMKInputController {
                             let initSel = self.initialTabIndex(for: suggestions)
                             self.selectedIndex = initSel
                             self.hasNavigatedCandidates = false
-                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
+                            CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays()) { [weak self] idx in
                                 guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                                 self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                             }
@@ -356,7 +356,7 @@ final class AIKeyboardController: IMKInputController {
                 if !CandidatePanelDecision.shouldShow(candidates: suggestions, prefix: currentPrefix) {
                     CandidatePanel.shared.hidePanel()
                 } else {
-                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client()) { [weak self] idx in
+                    CandidatePanel.shared.show(candidates: suggestions, selectedIndex: initSel, client: self.client(), rankedPhrases: self.rankedPhraseDisplays()) { [weak self] idx in
                         guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
                         self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
                     }
@@ -804,7 +804,14 @@ final class AIKeyboardController: IMKInputController {
         }
         let anywhere = NSRange(location: NSNotFound, length: NSNotFound)
 
-        let plan = CandidateAcceptance.plan(selected: selected, sentence: lastSentenceContext, wordPrefix: lastWordPrefix, nextIsSpace: nextIsSpaceBefore)
+        let completionContext = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
+            ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
+        let rankedSentence = PersonalHistoryStore.shared.topPhraseSentences(allowPersonal: !IsSecureEventInputEnabled()).first {
+            PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext) == selected
+        }
+        let plan = rankedSentence.map {
+            CandidateAcceptance.phrasePlan(selected: $0, sentence: lastSentenceContext, nextIsSpace: nextIsSpaceBefore)
+        } ?? CandidateAcceptance.plan(selected: selected, sentence: lastSentenceContext, wordPrefix: lastWordPrefix, nextIsSpace: nextIsSpaceBefore)
         if plan.replaceUTF16 > 0, preSel.location != NSNotFound, preSel.location >= plan.replaceUTF16 {
             let replaceRange = NSRange(location: preSel.location - plan.replaceUTF16, length: plan.replaceUTF16)
             client.insertText(plan.insert, replacementRange: replaceRange)
@@ -820,8 +827,8 @@ final class AIKeyboardController: IMKInputController {
 
         if !learningAllowed() {
             // Nothing learned in coding/AI apps.
-        } else if selected.contains(" ") {
-            PersonalHistoryStore.shared.markGenerated(selected, context: lastSentenceContext)  // not his typed words: never learned as his sentence
+        } else if rankedSentence != nil || selected.contains(" ") {
+            PersonalHistoryStore.shared.markGenerated(rankedSentence ?? selected, context: lastSentenceContext)  // not his typed words: never learned as his sentence
         } else {
             let (prevWord, _) = extractWordContext(from: lastSentenceContext)
             // 1.8: accepting the literal typed fragment does not learn it as a word.
@@ -835,6 +842,15 @@ final class AIKeyboardController: IMKInputController {
         selectedIndex = 0
         hasNavigatedCandidates = false
         CandidatePanel.shared.hidePanel()
+    }
+
+    private func rankedPhraseDisplays() -> [String] {
+        guard !IsSecureEventInputEnabled() else { return [] }
+        let context = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
+            ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
+        return PersonalHistoryStore.shared.topPhraseSentences(allowPersonal: true).map {
+            PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
+        }
     }
 
     private func highlightSelectedCandidate(in candidatesWindow: IMKCandidates?) {
@@ -939,7 +955,7 @@ final class AIKeyboardController: IMKInputController {
 
     /// End-to-end test hook: only while the tester flag file exists, log key handling (key codes, never characters).
     static func testKeyLog(_ line: String) {
-        let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"
+        let flag = NSHomeDirectory() + "/Library/Application Support/TemkarKeys/candidate_dump.on"
         guard FileManager.default.fileExists(atPath: flag) else { return }
         let url = URL(fileURLWithPath: "/tmp/aikeyboard_keys.log")
         let data = (line + "\n").data(using: .utf8)!
@@ -959,7 +975,7 @@ final class AIKeyboardController: IMKInputController {
     }
 
     override func menu() -> NSMenu! {
-        let menu = NSMenu(title: "AIKeyboard")
+        let menu = NSMenu(title: "TemkarKeys")
         let personaRoot = NSMenuItem(title: "Persona: \(PersonalHistoryStore.activePersona.label)", action: nil, keyEquivalent: "")
         let sub = NSMenu(title: "Persona")
         for p in PersonalHistoryStore.UserPersona.allCases {
@@ -980,7 +996,7 @@ final class AIKeyboardController: IMKInputController {
         menu.addItem(settings)
         menu.addItem(NSMenuItem.separator())
         let stamp = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
-        let versionItem = NSMenuItem(title: "TemkarKey v\(stamp)", action: nil, keyEquivalent: "")
+        let versionItem = NSMenuItem(title: "TemkarKeys v\(stamp)", action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)
         return menu
@@ -1002,15 +1018,15 @@ final class AIKeyboardController: IMKInputController {
 extension AIKeyboardController {
     /// Support diagnostic, always on (no typed text is recorded): version,
     /// candidate count and whether surrounding context was captured.
-    /// Readable at ~/Library/Application Support/AIKeyboard/panel-diagnostic.log
-    /// and in the unified log (subsystem com.local.inputmethod.AIKeyboard).
+    /// Readable at ~/Library/Application Support/TemkarKeys/panel-diagnostic.log
+    /// and in the unified log (subsystem com.local.inputmethod.TemkarKeys).
     static func panelDiagnosticLog(finalRow: [String], context: String, prefix: String, atStart: Bool) {
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
         let status = WindowContextReader.shared.captureStatus
         let scoredContext = [context, status.context].filter { !$0.isEmpty }.joined(separator: "\n")
         let f = PersonalHistoryStore.panelDiagnosticFields(finalRow: finalRow, context: scoredContext, prefix: prefix, atStart: atStart); let line = CandidatePanelDecision.diagnosticLine(version: version, candidateCount: finalRow.count, contextCaptured: status.captured, prefixCount: prefix.count, topCandidate: f.topCandidate, pinned: f.pinned, contextScore: f.contextScore) + " windowCapture=\(status.reason)"
         imkLogger.info("\(line, privacy: .public)")
-        let dir = NSHomeDirectory() + "/Library/Application Support/AIKeyboard"
+        let dir = NSHomeDirectory() + "/Library/Application Support/TemkarKeys"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let url = URL(fileURLWithPath: dir + "/panel-diagnostic.log")
         if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 65536 {

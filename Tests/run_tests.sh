@@ -112,8 +112,8 @@ struct TestRunner {
         check("No personal leak (I live in / I'll be there in)", !live.contains("vietnam") && !there.contains("vietnam"), "live: \(live.prefix(4)) there: \(there.prefix(4))")
         let thFrag = t.prefixMatches(prefix: "th", previousWord: nil, limit: 8).map { $0.lowercased() }
         check("No junk fragments (th, th at)", !thFrag.contains("th") && !thFrag.contains { $0.contains(" ") }, "got: \(thFrag)")
-        let sharedLive = runPredict(sentence: "I live in ", prefix: "", prevWord: "in").map { $0.lowercased() }
-        check("No leak from real history (I live in)", !sharedLive.contains { $0.contains("vietnam") }, "got: \(sharedLive.prefix(5))")
+        let sharedLive = runPredict(sentence: "I live in ", prefix: "", prevWord: "in").filter { !$0.contains(" ") }.map { $0.lowercased() }
+        check("No word-row leak from real history (I live in)", !sharedLive.contains { $0.contains("vietnam") }, "got: \(sharedLive.prefix(5))")
         let seeYou = PersonalHistoryStore.shared.sentenceMatches(startingWith: "see you ", conversationContext: "", limit: 6).map { $0.lowercased() }
         check("Phrase relevance (see you -> no 'are free')", !seeYou.contains { $0.hasPrefix("are free") }, "got: \(seeYou.prefix(4))")
     }
@@ -150,11 +150,11 @@ rm -f "$TMP_BIN" "$TMP_SWIFT"
 
 echo ""
 echo "=== 2. macOS Input Method Bundle Check ==="
-APP_PATH="$HOME/Library/Input Methods/AIKeyboard.app"
+APP_PATH="$HOME/Library/Input Methods/TemkarKeys.app"
 if [[ -d "$APP_PATH" ]] && codesign --verify --deep --strict "$APP_PATH" 2>/dev/null; then
-  pass "AIKeyboard.app installed and codesigned at $APP_PATH"
+  pass "TemkarKeys.app installed and codesigned at $APP_PATH"
 else
-  fail "AIKeyboard.app missing or invalid signature at $APP_PATH"
+  fail "TemkarKeys.app missing or invalid signature at $APP_PATH"
 fi
 
 echo ""

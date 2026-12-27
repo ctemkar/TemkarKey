@@ -325,7 +325,7 @@ enum AccessibilityGrant {
 
     static func appendDiagnostic(_ fields: String) {
         let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/TemkarKey", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/TemkarKeys", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("panel-diagnostic.log")
         let line = "\(ISO8601DateFormatter().string(from: Date())) \(fields)\n"
@@ -353,7 +353,7 @@ final class AccessibilityGrantCoordinator {
     var isTrusted: Bool { AXIsProcessTrusted() }
     // Only the installed input-method bundle may prompt/show the banner;
     // test/mock processes (no bundle id) must never trigger TCC or UI.
-    var isRealAppBundle: Bool { Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" }
+    var isRealAppBundle: Bool { Bundle.main.bundleIdentifier == "com.local.inputmethod.TemkarKeys" }
 
     var shouldShowBanner: Bool {
         lock.lock(); defer { lock.unlock() }

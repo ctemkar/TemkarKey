@@ -10,6 +10,7 @@ final class CandidatePanel: NSPanel {
     private let outerStack = NSStackView()
     private var pillViews: [CandidatePillView] = []
     private var candidates: [String] = []
+    private var phraseIndices: Set<Int> = []
     private var selectedIndex: Int = 0
     private var onSelect: ((Int) -> Void)?
     private var expandedMore = false
@@ -91,6 +92,7 @@ final class CandidatePanel: NSPanel {
         candidates: [String],
         selectedIndex: Int,
         client: IMKTextInput?,
+        rankedPhrases: [String] = [],
         onSelect: @escaping (Int) -> Void
     ) {
         guard !candidates.isEmpty else {
@@ -98,8 +100,16 @@ final class CandidatePanel: NSPanel {
             return
         }
         self.candidates = Array(candidates.prefix(12))
+        if !rankedPhrases.isEmpty, self.candidates.count >= rankedPhrases.count,
+           let start = (0...(self.candidates.count - rankedPhrases.count)).first(where: {
+               Array(self.candidates[$0..<($0 + rankedPhrases.count)]) == rankedPhrases
+           }) {
+            phraseIndices = Set(start..<(start + rankedPhrases.count))
+        } else {
+            phraseIndices = []
+        }
         // End-to-end test hook: only while the tester flag file exists (dummy data), mirror the visible pills.
-        let flag = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidate_dump.on"
+        let flag = NSHomeDirectory() + "/Library/Application Support/TemkarKeys/candidate_dump.on"
         if FileManager.default.fileExists(atPath: flag) {
             let stamp = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
             let json: [String: Any] = ["build": stamp, "ver": ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"), "pills": self.candidates, "t": Date().timeIntervalSince1970]
@@ -107,7 +117,7 @@ final class CandidatePanel: NSPanel {
                 // Write to both the classic /tmp path and Application Support (some launches cannot write /tmp).
                 var okTmp = true
                 do { try d.write(to: URL(fileURLWithPath: "/tmp/aikeyboard_candidates.json"), options: .atomic) } catch { okTmp = false }
-                let alt = NSHomeDirectory() + "/Library/Application Support/AIKeyboard/candidates_e2e.json"
+                let alt = NSHomeDirectory() + "/Library/Application Support/TemkarKeys/candidates_e2e.json"
                 do { try d.write(to: URL(fileURLWithPath: alt), options: .atomic) } catch {
                     if !okTmp { AIKeyboardController.testKeyLog("dump write failed: " + error.localizedDescription) }
                 }
@@ -172,15 +182,15 @@ final class CandidatePanel: NSPanel {
             outerStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        if (Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" && AccessibilityGrantCoordinator.shared.shouldShowBanner) { outerStack.addArrangedSubview(accessibilityBannerRow()) }
+        if (Bundle.main.bundleIdentifier == "com.local.inputmethod.TemkarKeys" && AccessibilityGrantCoordinator.shared.shouldShowBanner) { outerStack.addArrangedSubview(accessibilityBannerRow()) }
         pillViews = []
 
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let maxContentWidth = min(visible.width - 48, 720)
 
         let indexed = candidates.enumerated().map { ($0.offset, $0.element) }
-        let wordGroup = indexed.filter { !$0.1.contains(" ") }
-        let sentenceGroup = indexed.filter { $0.1.contains(" ") }
+        let wordGroup = indexed.filter { !$0.1.contains(" ") && !phraseIndices.contains($0.0) }
+        let sentenceGroup = indexed.filter { $0.1.contains(" ") || phraseIndices.contains($0.0) }
 
         var rows: [[CandidatePillView]] = []
         var rowWidths: [CGFloat] = []
@@ -269,7 +279,7 @@ final class CandidatePanel: NSPanel {
 
         let contentW = rowWidths.max() ?? 200
         let panelWidth = contentW + 16
-        let bannerH: CGFloat = (Bundle.main.bundleIdentifier == "com.local.inputmethod.AIKeyboard" && AccessibilityGrantCoordinator.shared.shouldShowBanner) ? 42 : 0
+        let bannerH: CGFloat = (Bundle.main.bundleIdentifier == "com.local.inputmethod.TemkarKeys" && AccessibilityGrantCoordinator.shared.shouldShowBanner) ? 42 : 0
         let totalRowsH = rowHeights.reduce(0, +) + bannerH
         let panelHeight = totalRowsH + CGFloat(max(rows.count - 1, 0)) * 6 + 12
         return (panelWidth, panelHeight)
@@ -408,9 +418,9 @@ final class CandidatePanel: NSPanel {
     }
 
     /// Geometry-only debug log (no typed text), enabled by creating
-    /// ~/Library/Application Support/AIKeyboard/caret_debug.on
+    /// ~/Library/Application Support/TemkarKeys/caret_debug.on
     private static func debugLog(_ line: String) {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/AIKeyboard")
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/TemkarKeys")
         guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("caret_debug.on").path) else { return }
         let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         let entry = "\(ISO8601DateFormatter().string(from: Date())) app=\(app) \(line)\n"

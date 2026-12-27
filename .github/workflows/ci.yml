@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shell script syntax
-        run: bash -n build.sh install.sh Tests/run_tests.sh Tests/run_ci_macos.sh
+        run: bash -n build.sh install.sh install_bundle.sh Tests/install_migration.sh Tests/run_tests.sh Tests/run_ci_macos.sh
       - name: Guard public iOS signing config (no hardcoded team)
         run: |
           grep -q '$(AppIdentifierPrefix)' iOS/AIKeyboard.entitlements
