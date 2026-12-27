@@ -121,7 +121,7 @@ class PhraseRowTest {
         assertEquals("Alpha common 60", all.last())
         assertEquals(all.take(8), PhraseRow.promptCandidates(personal, common, false, "Alpha", "Alpha", 8))
         assertTrue(PhraseRow.promptCandidates(personal, common, false, "", "", 0).isEmpty())
-        assertEquals(common.take(60), PhraseRow.promptCandidates(personal, common, true, "", "", Int.MAX_VALUE))
+        assertEquals(common, PhraseRow.promptCandidates(personal, common, true, "", "", Int.MAX_VALUE))
     }
 
     @Test
