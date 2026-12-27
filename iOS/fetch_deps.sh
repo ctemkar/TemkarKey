@@ -12,6 +12,7 @@
 #
 # Usage:
 #   bash iOS/fetch_deps.sh           # fetch anything missing, then verify
+#   bash iOS/fetch_deps.sh --ios-only # build only iOS device + simulator slices
 #   bash iOS/fetch_deps.sh --check   # verify only, download nothing
 #   FORCE=1 bash iOS/fetch_deps.sh   # re-fetch even if present
 #
@@ -40,7 +41,9 @@ MODEL_SHA256="${MODEL_SHA256:-2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a6
 LLAMA_XCFRAMEWORK_SHA256="${LLAMA_XCFRAMEWORK_SHA256:-}"
 LLAMA_CPP_REF="${LLAMA_CPP_REF:-3f463db4e79139350ce5ab235de63bcc4bb5efdd}"
 CHECK_ONLY=0
+IOS_ONLY=0
 [ "${1:-}" = "--check" ] && CHECK_ONLY=1
+[ "${1:-}" = "--ios-only" ] && IOS_ONLY=1
 
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then
@@ -117,7 +120,11 @@ if [ ! -f "$XCFRAMEWORK/Info.plist" ] || [ "${FORCE:-0}" = 1 ]; then
       exit 1
     fi
     echo "llama.cpp commit OK: $LLAMA_CPP_REF"
-    (cd "$TMP/llama.cpp" && ./build-xcframework.sh)
+    if [ "$IOS_ONLY" = 1 ]; then
+      (cd "$TMP/llama.cpp" && ./build-xcframework.sh ios-sim ios-device)
+    else
+      (cd "$TMP/llama.cpp" && ./build-xcframework.sh)
+    fi
     rm -rf "$XCFRAMEWORK"
     cp -R "$TMP/llama.cpp/build-apple/llama.xcframework" "$XCFRAMEWORK"
     rm -rf "$TMP"

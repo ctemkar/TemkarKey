@@ -1,5 +1,10 @@
 # TemkarKeys changelog
 
+## v1.70 - 2026-12-28
+- Add dismissible guided keyboard and permission setup on macOS, iOS and Android. A separate foreground macOS setup instance of the same executable requests Accessibility access once and offers a retry; input-source and trust status refresh while the window is open.
+- iOS opens the supported app Settings page and explains the keyboard path without claiming that current keyboard or Full Access status can be detected. Android shows live keyboard selection and optional accessibility and notification-listener access on resume.
+- The macOS setup prompt and device Settings flows require manual verification on their respective platforms; CI does not exercise system permission dialogs.
+
 ## v1.69 - 2026-12-28
 - Urgent iOS device-build fix: v1.68 added `PredictorEngine.swift` to AIKeyboardExtension for `SentenceCapitalization`, which pulled llama into the extension (undefined `_llama_*` symbols, `UIUtilities` framework not found). Extracted `SentenceCapitalization` into standalone `Sources/SentenceCapitalization.swift` (pure, no llama/FoundationModels deps); extension now compiles that file only, `PredictorEngine.swift` removed from extension target in both `iOS/project.yml` and checked-in `project.pbxproj` (app/macOS compile lists updated). CI macOS xcodebuilds the iOS simulator extension unconditionally (incl. app-without-Deps path) and link-checks the built `.appex` (`nm`/`otool`: no llama/UIUtilities) plus target-membership guards. Not device-tested.
 

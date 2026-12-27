@@ -72,7 +72,7 @@ if [[ ! -f "$HOME/Library/Application Support/TemkarKeys/context.txt" ]]; then
 fi
 
 echo "Updated $DEST_APP (fast sync complete)."
-echo "For context-aware replies, enable TemkarKeys in System Settings > Privacy & Security > Accessibility. Choose Grant Accessibility Access… from the TemkarKeys menu if needed."
+echo "For context-aware replies, follow the TemkarKeys permission setup window."
 
 
 # Restart the input method and verify the NEW version is the one running.
@@ -83,7 +83,19 @@ if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
   exit 1
 fi
-open "$DEST_APP" 2>/dev/null || true
+# First use opens setup from the input-method process. On later installs,
+# launch a separate check so an untrusted returning user sees setup as well.
+SETUP_ALREADY_SHOWN="$(defaults read com.local.inputmethod.TemkarKeys permissionOnboardingShown 2>/dev/null || echo 0)"
+if ! open "$DEST_APP"; then
+  echo "ERROR: could not launch $DEST_APP." >&2
+  exit 1
+fi
+if [[ "$SETUP_ALREADY_SHOWN" == "1" ]]; then
+  if ! open -n "$DEST_APP" --args --permission-setup-if-untrusted; then
+    echo "ERROR: could not check TemkarKeys Accessibility setup." >&2
+    exit 1
+  fi
+fi
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   if pgrep -f "TemkarKeys.app/Contents/MacOS/AIKeyboard" >/dev/null; then break; fi
   sleep 1
@@ -96,16 +108,4 @@ else
   exit 1
 fi
 
-# v1.64: a background input-method process cannot reliably surface the
-# Accessibility prompt, so open the pane for the user and print exact steps.
-echo ""
-echo "ACTION REQUIRED - grant Accessibility so TemkarKeys can read chat context for replies:"
-echo "  1. System Settings > Privacy & Security > Accessibility is opening now."
-echo "  2. Find TemkarKeys in the list and turn its toggle ON."
-echo "     If it is not listed, click + and add: $DEST_APP"
-echo "  3. If asked, enter your Mac password to allow the change."
-echo "  4. Click in a text field, select TemkarKeys, and type one letter."
-echo "  5. Verify: tail -5 ~/Library/Application\ Support/TemkarKeys/panel-diagnostic.log"
-echo "     Look for accessibilityTrust ... trustedAfter=true (or windowCapture ok)."
-echo "  Typing works without this grant; only reply context is blind until granted."
-open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
+echo "Typing works without Accessibility; reply context requires the grant."

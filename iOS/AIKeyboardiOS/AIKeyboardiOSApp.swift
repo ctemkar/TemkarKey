@@ -16,6 +16,8 @@ struct ContentView: View {
     private var keyboardSize: String = "standard"
     @AppStorage("cloudAIOnboardingDismissed")
     private var cloudAIOnboardingDismissed = false
+    @AppStorage("permissionOnboardingDismissed")
+    private var permissionOnboardingDismissed = false
 
     @State private var contextNotes: String = ""
     @State private var searchText: String = ""
@@ -32,11 +34,36 @@ struct ContentView: View {
     @State private var cloudKeySaved = false
     @State private var cloudStatus = ""
     @State private var modelStatus = "Loading local model…"
+    @State private var settingsError = false
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
+                if !permissionOnboardingDismissed {
+                    Section("Set up TemkarKeys") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("1. Add the keyboard").font(.headline)
+                            Text("Settings > General > Keyboard > Keyboards > Add New Keyboard > TemkarKeys")
+                            Text("iOS does not let this app confirm whether the keyboard is enabled.").font(.footnote).foregroundStyle(.secondary)
+                            Button("Open Settings", action: openPermissionSettings)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("2. Allow Full Access (optional)").font(.headline)
+                            Text("In Settings > General > Keyboard > Keyboards, tap TemkarKeys > Allow Full Access. This enables shared context and cloud settings.")
+                            Text("This app cannot check the current Full Access setting. Check it in Settings or when using the keyboard.").font(.footnote).foregroundStyle(.secondary)
+                            Button("Open Settings", action: openPermissionSettings)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        Text("3. Done: try typing with TemkarKeys after setup.")
+                        if settingsError {
+                            Text("Could not open Settings. Open it manually using the paths above.")
+                                .foregroundStyle(.red)
+                        }
+                        Button("Close setup") { permissionOnboardingDismissed = true }
+                    }
+                }
                 if !cloudAIOnboardingDismissed {
                     Section("Optional Cloud AI") {
                         Text("Bring your own free API key for optional reply suggestions. This stays off until you configure it. When enabled with your consent, conversation text and your draft are sent to the chosen provider.")
@@ -131,12 +158,7 @@ struct ContentView: View {
                 Section("About") {
                     Text("TemkarKeys v\((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev")")
                         .accessibilityIdentifier("buildStamp")
-                }
-
-                Section("Enable Keyboard on iPhone") {
-                    Text("1. Open **Settings → General → Keyboard → Keyboards → Add New Keyboard…**")
-                    Text("2. Select **TemkarKeys**.")
-                    Text("3. Tap **TemkarKeys → Allow Full Access** (optional, enables shared context and cloud settings).")
+                    Button("Permission setup") { permissionOnboardingDismissed = false }
                 }
 
                 Section("Test Local Model + Personal History") {
@@ -214,6 +236,16 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func openPermissionSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else {
+            settingsError = true
+            return
+        }
+        UIApplication.shared.open(url) { success in
+            settingsError = !success
         }
     }
 

@@ -3,7 +3,7 @@ name: CI
 # (see docs/CI_RUNNER.md). It only runs for pushes to main, manual
 # dispatch (write access only), and pull requests whose head branch
 # is in this repo. Fork PRs never run on the self-hosted runner:
-# the macOS job is skipped for them. Android/Windows stay on
+# the macOS job is skipped for them. iOS/Android/Windows run on
 # GitHub-hosted runners.
 on:
   push:
@@ -37,7 +37,16 @@ jobs:
           ! grep -E 'DEVELOPMENT_TEAM = [A-Z0-9]{10};' iOS/AIKeyboardiOS.xcodeproj/project.pbxproj
       - name: Core logic + autocorrect mock
         run: bash ./Tests/run_ci_macos.sh
-      - name: iOS simulator build (extension always; app when Deps present) + extension link check
+      - name: Build macOS input method
+        run: bash ./build.sh
+  ios:
+    name: iOS simulator build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch iOS build dependencies
+        run: bash iOS/fetch_deps.sh --ios-only
+      - name: iOS simulator builds and extension link check
         run: |
           # v1.69: extension must never link llama. PredictorEngine.swift is
           # app-only; SentenceCapitalization.swift is the pure helper it uses.
@@ -54,7 +63,7 @@ jobs:
           if nm -u "$bin" | grep -E '_llama_|llama_' ; then echo 'FAIL: llama symbols linked into keyboard extension' >&2; exit 1; fi
           if otool -L "$bin" | grep -Ei 'llama|UIUtilities' ; then echo 'FAIL: llama/UIUtilities linked into keyboard extension' >&2; exit 1; fi
           echo "Extension link check OK (no llama/UIUtilities): $bin"
-          if [ -d iOS/Deps/llama.xcframework ]; then xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build; else echo 'App-without-Deps path: extension built + link-checked above without llama; skipping app target (app legitimately links iOS/Deps/llama.xcframework, run iOS/fetch_deps.sh locally)'; fi
+          xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
   windows-core:
     name: Windows core harness
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos

@@ -4,11 +4,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.ComponentName
+import android.content.ActivityNotFoundException
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.Bundle
 import android.net.Uri
 import android.provider.Settings
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.view.accessibility.AccessibilityManager
 import android.text.InputType; import android.widget.Button; import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -18,12 +22,19 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.addTextChangedListener
+import androidx.core.app.NotificationManagerCompat
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var store: PersonalHistoryStore
     private lateinit var recentText: TextView
+    private lateinit var setupCard: LinearLayout
+    private lateinit var imeStatus: TextView
+    private lateinit var accessibilityStatus: TextView
+    private lateinit var notificationStatus: TextView
+    private lateinit var doneStatus: TextView
+    private lateinit var setupPrefs: SharedPreferences
     private val cloudReplyClient = CloudReplyClient()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,12 +61,23 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 24)
         })
 
-        // Setup buttons for emulator testing
+        setupPrefs = prefs
+        setupCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 16, 16, 16)
+        }
+        val openSetup = Button(this).apply {
+            text = "Permission setup"
+            setOnClickListener { setupCard.visibility = View.VISIBLE }
+        }
+        root.addView(openSetup)
+        root.addView(setupCard)
+        setupCard.addView(TextView(this).apply { text = "Set up TemkarKeys"; textSize = 20f })
+        imeStatus = TextView(this)
+        setupCard.addView(imeStatus)
         val settingsBtn = Button(this).apply {
             text = "1. Enable TemkarKeys in Settings"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-            }
+            setOnClickListener { openSetupScreen(PermissionSetup.INPUT_SETTINGS) }
         }
         val pickerBtn = Button(this).apply {
             text = "2. Switch to TemkarKeys"
@@ -65,15 +87,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val contextBtn = Button(this).apply {
-            text = "3. Optional: read on-screen messages for better replies"
-            setOnClickListener {
-                // Opens Accessibility settings; the user turns on "TemkarKeys conversation context".
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            text = "3. Open Accessibility settings (optional)"
+            setOnClickListener { openSetupScreen(PermissionSetup.ACCESSIBILITY_SETTINGS) }
         }
-        root.addView(settingsBtn)
-        root.addView(pickerBtn)
-        root.addView(contextBtn)
+        setupCard.addView(settingsBtn)
+        setupCard.addView(pickerBtn)
+        accessibilityStatus = TextView(this)
+        setupCard.addView(accessibilityStatus)
+        setupCard.addView(contextBtn)
 
         // Optional: incoming message notifications as reply context.
         val ctxPrefs = getSharedPreferences("aikeyboard_context", Context.MODE_PRIVATE)
@@ -92,12 +113,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val notifBtn = Button(this).apply {
-            text = "Grant Notification access"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            text = "Open Notification access (optional)"
+            setOnClickListener { openSetupScreen(PermissionSetup.NOTIFICATION_LISTENER_SETTINGS) }
         }
-        root.addView(notifInfo)
+        setupCard.addView(notifInfo)
+        notificationStatus = TextView(this)
+        setupCard.addView(notificationStatus)
+        setupCard.addView(notifBtn)
+        doneStatus = TextView(this)
+        setupCard.addView(doneStatus)
+        setupCard.addView(Button(this).apply {
+            text = "Close setup"
+            setOnClickListener {
+                prefs.edit().putBoolean("permission_setup_dismissed", true).apply()
+                setupCard.visibility = View.GONE
+            }
+        })
+        if (prefs.getBoolean("permission_setup_dismissed", false)) setupCard.visibility = View.GONE
         root.addView(notifSwitch)
-        root.addView(notifBtn)
         addCloudSetup(root, prefs) { target ->
             target.post { rootScroll?.smoothScrollTo(0, target.top) }
         }
@@ -210,12 +243,45 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshPermissionSetup()
         val snippets = store.recentStyleSnippets(limit = 8)
         recentText.text = if (snippets.isEmpty()) {
             "No sentences recorded yet."
         } else {
             snippets.joinToString("\n• ", prefix = "• ")
         }
+
+    }
+
+    private fun openSetupScreen(action: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (_: ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "Settings screen unavailable. Open Settings manually.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun refreshPermissionSetup() {
+        val component = ComponentName(this, AIKeyboardService::class.java)
+        val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        val enabled = manager.enabledInputMethodList.any { ComponentName.unflattenFromString(it.id) == component }
+        val selected = ComponentName.unflattenFromString(
+            Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+        ) == component
+        val accessibilityManager = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val accessibility = accessibilityManager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .any { ComponentName.unflattenFromString(it.id) == ComponentName(this, ConversationContextService::class.java) }
+        val notifications = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
+        imeStatus.text = if (enabled && selected) "✓ Keyboard enabled and selected" else if (enabled) "Keyboard enabled; select TemkarKeys" else "Keyboard not enabled"
+        accessibilityStatus.text = if (accessibility) "✓ Accessibility enabled" else "Accessibility off (optional for context)"
+        notificationStatus.text = if (notifications) "✓ Notification access enabled" else "Notification access off (optional for context)"
+        val done = PermissionSetup.allDone(PermissionSetup.fromBoolean(enabled), PermissionSetup.fromBoolean(selected))
+        doneStatus.text = if (done) "✓ Done: keyboard ready" else "Done when the keyboard is enabled and selected"
+        doneStatus.setTextColor(if (done) android.graphics.Color.rgb(0, 120, 0) else android.graphics.Color.DKGRAY)
+        if (done && !setupPrefs.getBoolean("permission_setup_seen", false)) {
+            setupCard.visibility = View.GONE
+        }
+        setupPrefs.edit().putBoolean("permission_setup_seen", true).apply()
     }
 
     private fun addCloudSetup(root: LinearLayout, prefs: SharedPreferences, scrollToSetup: (View) -> Unit) {
