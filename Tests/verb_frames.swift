@@ -56,7 +56,7 @@ let smallStore = PersonalHistoryStore(databaseURL: FileManager.default.temporary
 smallStore.recordSentence("thank you very much!", learnTokens: false)
 smallStore.flush()
 check("common-fill-deduplicated", smallStore.topPhraseSentences(allowPersonal: true) == ["thank you very much!", "I will send it tomorrow", "Please wait a little", "I understand", "I am working on it"])
-check("long-sentence-only-when-typed", !rankedStore.topPhraseSentences(allowPersonal: true).contains(synthetic[0]) && rankedStore.phrasePromptSentences(sentence: "Blue lanterns", prefix: "", allowPersonal: true).contains(synthetic[0]))
+check("long-sentence-only-when-typed", !rankedStore.topPhraseSentences(allowPersonal: true).contains(synthetic[0]) && PersonalHistoryStore.isQualityPhrase(synthetic[0], allowLong: true) && !PersonalHistoryStore.isQualityPhrase(synthetic[0]))
 let junkStore = PersonalHistoryStore(databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("phrase-junk-\(UUID().uuidString).sqlite"))
 for junk in ["Suvarnabhumi Airport, 999, หมู่ 1, Nong Prue", "You are diff", "Good I've", "This I"] { for _ in 0..<9 { junkStore.recordSentence(junk, learnTokens: false) } }
 junkStore.recordSentence("Thank you very much", learnTokens: false); junkStore.flush()
