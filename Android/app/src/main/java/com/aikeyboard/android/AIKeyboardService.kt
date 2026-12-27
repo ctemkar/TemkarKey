@@ -27,6 +27,8 @@ import android.widget.TextView
 import java.io.File
 
 class AIKeyboardService : InputMethodService() {
+    private var rollingBuffer = ""
+    private var suppressNextAutoCapital = false
 
     private enum class KeyboardSize(
         val prefValue: String,
@@ -891,7 +893,7 @@ class AIKeyboardService : InputMethodService() {
                 val starters = greetingStarters(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
                     hasIncomingConversation, isSecureField())
                 if (starters.isNotEmpty()) {
-                    updateCandidateBar(starters, emptyList())
+                    updateCandidateBar(starters, store.sentenceMatches("", conversationContext = fullContext, limit = 5))
                     return@Runnable
                 }
             }
@@ -1382,11 +1384,10 @@ class AIKeyboardService : InputMethodService() {
 
     /** Same rules as the stock keyboard: the field's own cap flags (sentences / words / characters) decide. */
     private fun shouldAutoCapitalize(): Boolean {
-        if (capsLock) return true
-        val ic = currentInputConnection ?: return false
-        val info = currentInputEditorInfo ?: return false
-        if (info.inputType and InputType.TYPE_MASK_FLAGS == 0) return false
-        return ic.getCursorCapsMode(info.inputType) != 0
+        if (isSecureField()) return false
+        val ctx = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString()
+        return SentenceCapitalization.shouldCapitalize(ctx, fallbackContext = rollingBuffer, userSuppressed = suppressNextAutoCapital)
+
     }
 
     private fun updateAutoShift() {

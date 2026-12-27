@@ -16,6 +16,8 @@ final class AIKeyboardController: IMKInputController {
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
     private var rollingBuffer: String = ""
+    var suppressNextAutoCapital = false
+    var lastLetterWasAutoCapitalized = false
     private var rollingPreviousSentences: String = ""
     private var selectedIndex: Int = 0
     private var hasNavigatedCandidates: Bool = false
@@ -33,6 +35,9 @@ final class AIKeyboardController: IMKInputController {
         isServerActive = true
         CandidatePanel.shared.hidePanel()
         rollingBuffer = ""
+        lastWordPrefix = ""
+        suppressNextAutoCapital = false
+        lastLetterWasAutoCapitalized = false
         rollingPreviousSentences = ""
         autoSpaceCaret = nil
         selectedIndex = 0
@@ -289,11 +294,13 @@ final class AIKeyboardController: IMKInputController {
         var insertedCapital = false
         if mods.isEmpty, keyCode != 51, chars.count == 1, let f = chars.first, f.isLetter, f.isLowercase,
            UserDefaults.standard.object(forKey: "AIKeyboardAutoCapitalize") as? Bool ?? true,
-           !IsSecureEventInputEnabled(), !AppSuggester.isSearchBundle(client.bundleIdentifier()), (lastWordPrefix.isEmpty && Self.atSentenceStart(client)) {
+           !IsSecureEventInputEnabled(), !AppSuggester.isSearchBundle(client.bundleIdentifier()), (lastWordPrefix.isEmpty && atSentenceStart(client)) {
             let up = chars.uppercased()
             client.insertText(up, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
             chars = up
             insertedCapital = true
+            lastLetterWasAutoCapitalized = true
+            suppressNextAutoCapital = false
         }
 
         // Punctuation after an accepted suggestion replaces only the space we added.
@@ -315,11 +322,14 @@ final class AIKeyboardController: IMKInputController {
             ? String(rawExistingSentence.dropLast(chars.count)) : (replacedAutoSpace && rawExistingSentence.hasSuffix(" ") ? String(rawExistingSentence.dropLast()) : rawExistingSentence)
         let updatedSentence: String
         if keyCode == 51 {
+            if lastLetterWasAutoCapitalized && lastWordPrefix.count == 1 { suppressNextAutoCapital = true }
+            lastLetterWasAutoCapitalized = false
             updatedSentence = String(existingSentence.dropLast())
             rollingBuffer = updatedSentence
         } else if chars.count == 1,
                   let scalar = chars.unicodeScalars.first,
                   !CharacterSet.controlCharacters.contains(scalar) {
+            if chars.first?.isLetter == true && !insertedCapital { suppressNextAutoCapital = false; lastLetterWasAutoCapitalized = false }
             updatedSentence = existingSentence + chars
             if ".!?".contains(chars) {
                 if learningAllowed() { PersonalHistoryStore.shared.recordSentence(updatedSentence) }
@@ -443,16 +453,16 @@ final class AIKeyboardController: IMKInputController {
 
     /// The paragraph containing the caret (text before and after it, up to 600 characters each way).
     /// True at the start of a field, after a newline, or after ". " "! " "? " (no selection).
-    static func atSentenceStart(_ client: IMKTextInput) -> Bool {
+    func atSentenceStart(_ client: IMKTextInput) -> Bool {
         let sel = client.selectedRange()
-        guard sel.location != NSNotFound, sel.location < 10_000_000, sel.length == 0 else { return false }
+        if sel.location != NSNotFound && sel.length > 0 { return false }
         if sel.location == 0 { return true }
-        let n = min(sel.location, 6)
-        guard let s = client.attributedSubstring(from: NSRange(location: sel.location - n, length: n))?.string, !s.isEmpty else { return false }
-        if s.last == "\n" { return true }
-        let trimmed = s.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
-        guard trimmed.count < s.count, let last = trimmed.last else { return false }   // needs a space after the mark
-        return ".!?".contains(last)
+        var context: String? = nil
+        if sel.location != NSNotFound {
+            let len = min(64, sel.location)
+            context = client.attributedSubstring(from: NSRange(location: sel.location - len, length: len))?.string
+        }
+        return SentenceCapitalization.shouldCapitalize(context: context, fallbackContext: rollingBuffer, userSuppressed: suppressNextAutoCapital)
     }
 
     static func paragraphAroundCaret(_ client: IMKTextInput) -> String? {

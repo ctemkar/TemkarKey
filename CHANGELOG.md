@@ -1,4 +1,12 @@
-# TemkarKey changelog
+# TemkarKeys changelog
+
+## v1.66 - 2026-12-27
+- Fix sentence-start auto-capitalization (first letter lowercase bug): empty field, after `. ? !` + space, and after newline on macOS IMK, iOS and Android, including unreadable/Electron contexts via rolling fallback. Respect abbreviations (`Dr.`, `e.g.`), URLs/emails, secure fields, and explicit lowercase/backspace correction; standalone `i` -> `I`; selected suggestions at sentence start display/insert capitalized.
+- iPhone phrase row: all 5 phrases reachable/scrollable with visible scroll indicator, smaller text, next phrase peeking. Phrase rule clarified (supersedes v1.65 always-first): top 5 most-used overall first on empty field, then phrases update per keystroke to completions/continuations matching typed text.
+- Word row: `You` -> `are` first; `You are` -> `going`/`welcome` first-few; `You are di/dif/diff` -> `difficult` + `different` in first few.
+- Key repeat: cancel backspace repeat and duplicate key handling on release so holding a key does not run away.
+- Add BASIC REGRESSION SUITE (`docs/BASIC_TESTS.md` + `Tests/basic_regression.swift`) to CI; must pass every version.
+- Fix leftover R8 fixture identity in `Tests/r8/r8_android.sh` and `Tests/r8/android_check.py` (TemkarKey -> TemkarKeys).
 
 ## v1.65 (202612271129) - 2026-12-27
 - Fix punctuation after an accepted suggestion on macOS, iOS and Android: remove the suggestion's automatic space before `?.,!;:%)]` and add a sentence-ending space after `?`, `.` or `!` when needed. Deliberately typed spaces are left alone.
