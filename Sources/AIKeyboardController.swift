@@ -846,7 +846,7 @@ final class AIKeyboardController: IMKInputController {
 
         let completionContext = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
             ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        let rankedSentence = PersonalHistoryStore.shared.topPhraseSentences(allowPersonal: !IsSecureEventInputEnabled()).first {
+        let rankedSentence = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: !IsSecureEventInputEnabled()).first {
             PersonalHistoryStore.rankedPhraseDisplay($0, context: completionContext) == selected
         }
         let plan = rankedSentence.map {
@@ -888,11 +888,18 @@ final class AIKeyboardController: IMKInputController {
         CandidatePanel.shared.hidePanel()
     }
 
+    /// 1.67 panel harness: drive the actual Mac IMK phrase row with synthetic keystroke state.
+    func rankedPhraseDisplaysForTesting(sentence: String, prefix: String) -> [String] {
+        lastSentenceContext = sentence
+        lastWordPrefix = prefix
+        return rankedPhraseDisplays()
+    }
+
     private func rankedPhraseDisplays() -> [String] {
         guard !IsSecureEventInputEnabled() else { return [] }
         let context = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
             ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        return PersonalHistoryStore.shared.topPhraseSentences(allowPersonal: true).map {
+        return PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true).map {
             PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
         }
     }
