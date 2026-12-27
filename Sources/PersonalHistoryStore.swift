@@ -1324,6 +1324,25 @@ final class PersonalHistoryStore: @unchecked Sendable {
         }.prefix(limit))
     }
 
+        /// 1.67: phrase-prompt row, recomputed from CURRENT typed text on every keystroke
+    /// (never cached at activate/empty). Empty -> top-5 most-used; otherwise phrases
+    /// matching the typed sentence, plus mid-sentence phrases matching the current word.
+    func phrasePromptSentences(sentence: String, prefix: String, allowPersonal: Bool, limit: Int = 5) -> [String] {
+        let boundaries = CharacterSet(charactersIn: ".!?\n")
+        let current = sentence.rangeOfCharacter(from: boundaries, options: .backwards).map { String(sentence[$0.upperBound...]) } ?? sentence
+        let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return topPhraseSentences(allowPersonal: allowPersonal, limit: limit) }
+        var result = sentenceMatches(startingWith: typed, limit: limit)
+        let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result.count < limit, !word.isEmpty, word.lowercased() != typed.lowercased() {
+            for candidate in sentenceMatches(startingWith: word, limit: limit) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
+                result.append(candidate)
+                if result.count >= limit { break }
+            }
+        }
+        return Array(result.prefix(limit))
+    }
+
     static func rankedPhraseDisplay(_ phrase: String, context: String) -> String {
         let boundaries = CharacterSet(charactersIn: ".!?\n")
         let current = context.rangeOfCharacter(from: boundaries, options: .backwards)
