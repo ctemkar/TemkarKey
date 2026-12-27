@@ -35,6 +35,16 @@ cp Sources/Resources/en_words_freq.txt "$TMP/" 2>/dev/null || true
 (cd "$TMP" && HOME="$TMP" CFFIXED_USER_HOME="$TMP" ./mock) | tail -5
 echo "autocorrect mock OK"
 
+echo "=== Mac panel harness (actual IMK controller + CandidatePanel) ==="
+swiftc -O -target arm64-apple-macosx14.0 \
+  Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
+  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/CloudAISettings.swift Sources/AIProviderClient.swift \
+  Sources/CandidatePanel.swift Sources/CaretGeometry.swift Sources/AIKeyboardController.swift Tests/MacPanelHarness.swift \
+  -o "$TMP/mac_panel_harness"
+(cd "$TMP" && HOME="$TMP" CFFIXED_USER_HOME="$TMP" ./mac_panel_harness)
+echo "=== iOS panel harness (SUBSTITUTE: shared candidate-bar logic + source guard; no simulator/device in CI) ==="
+swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/iOSPanelHarness.swift -o "$TMP/ios_panel_harness"
+HOME="$TMP" "$TMP/ios_panel_harness"
 echo "=== iOS Swift syntax (parse only) ==="
 swiftc -parse Sources/AppDelegate.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift
 echo "iOS syntax OK"
