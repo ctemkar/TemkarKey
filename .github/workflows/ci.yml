@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch iOS build dependencies
-        run: bash iOS/fetch_deps.sh
+        run: bash iOS/fetch_deps.sh --ios-only
       - name: iOS simulator builds and extension link check
         run: |
           # v1.69: extension must never link llama. PredictorEngine.swift is
