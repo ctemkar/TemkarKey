@@ -4,7 +4,7 @@ import InputMethodKit
 
 // 1.67 panel-level harness (Mac): drives the ACTUAL AIKeyboardController phrase-row
 // computation and the ACTUAL CandidatePanel rendering state with synthetic keystroke
-// sequences. Not a device test: no real IMK client/app receives these keystrokes.
+// sequences. Not a device test: no real IMK client/app receives these keystrokes, and IMKInputController init rejects mock clients, so the controller computation is driven via its static entry point (same code path as the instance method).
 final class PanelMockClient: NSObject, IMKTextInput {
     var text = ""
     var marked = ""
@@ -40,9 +40,9 @@ struct MacPanelHarness {
     static func main() {
         _ = NSApplication.shared
         let mock = PanelMockClient()
-        guard let controller = AIKeyboardController(server: nil, delegate: nil, client: mock) else { print("FAIL Mac panel: controller init nil"); exit(1) }
+        // IMKInputController init rejects mock clients (no real IMK client in CI); static controller entry used below.
         func rendered(sentence: String, prefix: String) -> [String] {
-            let row = controller.rankedPhraseDisplaysForTesting(sentence: sentence, prefix: prefix)
+            let row = AIKeyboardController.rankedPhraseDisplaysStaticForTesting(sentence: sentence, prefix: prefix)
             CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: 0, client: mock, rankedPhrases: row) { _ in }
             return CandidatePanel.shared.renderedPhraseCandidatesForTesting
         }
