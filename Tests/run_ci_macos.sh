@@ -38,7 +38,7 @@ echo "autocorrect mock OK"
 echo "=== Mac panel harness (actual IMK controller + CandidatePanel) ==="
 swiftc -O -target arm64-apple-macosx14.0 \
   Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift \
-  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/CloudAISettings.swift Sources/AIProviderClient.swift \
+  Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Sources/CloudAISettings.swift \
   Sources/CandidatePanel.swift Sources/CaretGeometry.swift Sources/AIKeyboardController.swift Tests/MacPanelHarness.swift \
   -o "$TMP/mac_panel_harness"
 (cd "$TMP" && HOME="$TMP" CFFIXED_USER_HOME="$TMP" ./mac_panel_harness)
