@@ -22,9 +22,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos-core:
-        name: mac core logic hosted
+    name: mac core logic hosted
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKeys'
-        runs-on: macos-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Shell script syntax
