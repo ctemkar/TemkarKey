@@ -2,6 +2,12 @@
 
 Must pass every version (CI: `Tests/run_ci_macos.sh` runs `Tests/basic_regression.swift`; Android unit tests mirror capitalization). Each item is an exact typed sequence -> expected first-few assertion. Synthetic data only.
 
+## Guided permission setup (manual, synthetic data)
+
+- **macOS:** On a fresh install, confirm the setup window opens and macOS immediately asks for Accessibility permission. Turn on TemkarKeys in the resulting system screen without adding it manually; the Accessibility tick and, once the input source is enabled, Done turn green without relaunching. Close and reopen Permission Setup from the menu, revoke access, and use the ask-again button; check the Settings fallback. Confirm an already-trusted returning user is not prompted again and typing still works. Verify this on a real Mac: CI cannot validate TCC prompts.
+- **iOS:** Launch the containing app and use each Open Settings button; follow the displayed General > Keyboard path, add TemkarKeys, and optionally enable Full Access. Return to the app and confirm it does not claim an unverifiable live status. Dismiss and reopen setup under About, then type synthetic text.
+- **Android:** On first launch use the keyboard enable and selection buttons; return and check the keyboard and Done ticks update. Open the optional Accessibility and Notification access screens, enable and revoke each in turn, and confirm the corresponding status updates on return. Dismiss and reopen setup, and type synthetic text; a returning user with the keyboard selected should not be blocked.
+
 | # | Typed sequence / context | Expected |
 |---|---|---|
 | 1 | Empty field, type `why` / greeting `hello` | `Why` / `Hello` (also after `. ? !` + space and newline; not after `Dr.`/`e.g.`, URLs/emails, secure fields, or explicit lowercase/backspace correction; standalone `i` -> `I`; selected suggestion at start display/insert capitalized) |

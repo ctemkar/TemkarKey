@@ -11,7 +11,6 @@ private let imkLogger = Logger(
 @objc(AIKeyboardController)
 @MainActor
 final class AIKeyboardController: IMKInputController {
-    private var trustCheckedThisActivation = false
     private var currentCandidates: [String] = []
     private var lastSentenceContext: String = ""
     private var lastWordPrefix: String = ""
@@ -28,8 +27,6 @@ final class AIKeyboardController: IMKInputController {
     private var autoSpaceCaret: Int?
 
     override func activateServer(_ sender: Any!) {
-        trustCheckedThisActivation = false
-        AccessibilityGrantCoordinator.shared.requestTrustIfNeeded(trigger: .activateServer)
         super.activateServer(sender)
         AppSuggester.shared.refreshInstalledApps()
         isServerActive = true
@@ -60,7 +57,6 @@ final class AIKeyboardController: IMKInputController {
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        if !trustCheckedThisActivation { trustCheckedThisActivation = true; AccessibilityGrantCoordinator.shared.requestTrustIfNeeded(trigger: .firstKeystroke) }
         guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else {
             return false
         }

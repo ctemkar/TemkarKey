@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 bash Tests/install_migration.sh
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+swiftc Sources/PermissionStep.swift Tests/permission_steps.swift -o "$TMP/permission_steps"
+"$TMP/permission_steps"
 
 echo "=== Core logic (PredictorEngine + PersonalHistoryStore + phrase row) ==="
 swiftc -O -target arm64-apple-macosx14.0 \
@@ -46,6 +48,6 @@ echo "=== iOS panel harness (SUBSTITUTE: shared candidate-bar logic + source gua
 swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/iOSPanelHarness.swift -o "$TMP/ios_panel_harness"
 HOME="$TMP" "$TMP/ios_panel_harness"
 echo "=== iOS Swift syntax (parse only) ==="
-swiftc -parse Sources/AppDelegate.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift
+swiftc -parse Sources/AppDelegate.swift Sources/PermissionOnboarding.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift
 echo "iOS syntax OK"
 echo "CI MACOS SECTIONS DONE"

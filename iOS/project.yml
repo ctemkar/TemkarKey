@@ -14,7 +14,7 @@ settings:
     # "iOS signing (local)" for the full setup, incl. XcodeGen regeneration.
     DEVELOPMENT_TEAM: ""
     CURRENT_PROJECT_VERSION: "202612271129"
-    MARKETING_VERSION: "1.65"
+    MARKETING_VERSION: "1.70"
 targets:
   AIKeyboardiOS:
     type: application
@@ -71,7 +71,7 @@ targets:
       - path: AIKeyboardExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: ../Sources/PersonalHistoryStore.swift
-    - path: ../Sources/CandidateAcceptance.swift
+      - path: ../Sources/CandidateAcceptance.swift
       # v1.69: pure helper only; PredictorEngine pulls llama into extension
       - path: ../Sources/SentenceCapitalization.swift
     dependencies:

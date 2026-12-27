@@ -45,6 +45,8 @@ swiftc \
   -lsqlite3 \
   ${LLAMA_FLAGS[@]+"${LLAMA_FLAGS[@]}"} \
   "$SRC_DIR/AppDelegate.swift" \
+  "$SRC_DIR/PermissionOnboarding.swift" \
+  "$SRC_DIR/PermissionStep.swift" \
   "$SRC_DIR/CloudAISettings.swift" \
   "$SRC_DIR/PersonalHistoryStore.swift" \
   "$SRC_DIR/WindowContextReader.swift" \

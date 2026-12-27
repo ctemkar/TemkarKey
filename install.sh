@@ -72,7 +72,7 @@ if [[ ! -f "$HOME/Library/Application Support/TemkarKeys/context.txt" ]]; then
 fi
 
 echo "Updated $DEST_APP (fast sync complete)."
-echo "For context-aware replies, enable TemkarKeys in System Settings > Privacy & Security > Accessibility. Choose Grant Accessibility Access… from the TemkarKeys menu if needed."
+echo "For context-aware replies, follow the TemkarKeys permission setup window."
 
 
 # Restart the input method and verify the NEW version is the one running.
@@ -96,16 +96,4 @@ else
   exit 1
 fi
 
-# v1.64: a background input-method process cannot reliably surface the
-# Accessibility prompt, so open the pane for the user and print exact steps.
-echo ""
-echo "ACTION REQUIRED - grant Accessibility so TemkarKeys can read chat context for replies:"
-echo "  1. System Settings > Privacy & Security > Accessibility is opening now."
-echo "  2. Find TemkarKeys in the list and turn its toggle ON."
-echo "     If it is not listed, click + and add: $DEST_APP"
-echo "  3. If asked, enter your Mac password to allow the change."
-echo "  4. Click in a text field, select TemkarKeys, and type one letter."
-echo "  5. Verify: tail -5 ~/Library/Application\ Support/TemkarKeys/panel-diagnostic.log"
-echo "     Look for accessibilityTrust ... trustedAfter=true (or windowCapture ok)."
-echo "  Typing works without this grant; only reply context is blind until granted."
-open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" 2>/dev/null || true
+echo "Typing works without Accessibility; reply context requires the grant."

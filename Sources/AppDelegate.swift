@@ -15,12 +15,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var statusItem: NSStatusItem?
     @MainActor static var cloudStatusMenuItem: NSMenuItem?
     @MainActor static var accessibilityMenuItem: NSMenuItem?
+    private var setupOnly = false
 
     @MainActor
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
+        if CommandLine.arguments.contains("--permission-setup") {
+            delegate.setupOnly = true
+            app.setActivationPolicy(.regular)
+            DispatchQueue.main.async {
+                PermissionOnboardingWindow.show()
+                DispatchQueue.main.async {
+                    PermissionOnboardingWindow.requestInitialTrustIfNeeded()
+                }
+            }
+            app.run()
+            return
+        }
 
         let bundleID = Bundle.main.bundleIdentifier ?? "com.local.inputmethod.TemkarKeys"
         let connectionName = (Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String)
@@ -52,6 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accessibilityMenuItem = NSMenuItem(title: "Grant Accessibility Access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
         accessibilityMenuItem?.target = delegate
         if let accessibilityMenuItem { menu.addItem(accessibilityMenuItem) }
+        let setup = NSMenuItem(title: "Permission Setup…", action: #selector(openPermissionSetup), keyEquivalent: "")
+        setup.target = delegate
+        menu.addItem(setup)
         cloudStatusMenuItem = NSMenuItem(title: CloudAISettingsWindow.menuStatus, action: nil, keyEquivalent: "")
         cloudStatusMenuItem?.isEnabled = false
         if let cloudStatusMenuItem { menu.addItem(cloudStatusMenuItem) }
@@ -60,16 +76,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.target = delegate
         menu.addItem(settings)
         statusItem?.menu = menu
-        // v1.64: no trust prompt here. This runs before NSApplication.run()
-        // in an LSBackgroundOnly process with no user gesture, so macOS
-        // suppressed it (v1.63 device failure). Trust is requested from
-        // activateServer/first keystroke and from the panel banner click.
+        // The separate foreground setup instance requests trust after its window appears.
         refreshStatus()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in
                 refreshStatus()
+                PermissionOnboardingWindow.refreshIfVisible()
             }
         }
+        DispatchQueue.main.async { PermissionOnboardingWindow.launchOnFirstUseIfNeeded() }
         app.run()
     }
 
@@ -100,6 +115,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     @objc private func openCloudAISettings() {
         CloudAISettingsWindow.show()
+    }
+
+    @MainActor
+    @objc private func openPermissionSetup() {
+        PermissionOnboardingWindow.launchSetup()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        setupOnly
     }
 
     private static func resolveModelPath() -> String? {
