@@ -636,7 +636,14 @@ struct PhraseRowTests {
     acc.flush()
     let ranked = acc.relevantPhrases(["good enough now", "sure yet"], sentence: "aren't ", hasTrailingSpace: true, prefix: "", previousWord: "aren't", topWords: ["good", "sure"], hasConversation: false, limit: 2)
     check("acceptance-boosts-ranking", ranked.first == "sure yet", "\(ranked)")
-    try? FileManager.default.removeItem(at: accTmp)
+    // v1.74 synthetic: typed "My what" must never offer whatever/whatso or "What is..." phrases.
+        let myWhatWords = store.numberAgreeHis(["what", "whatever", "whatso"], context: "My what", prefix: "what")
+        check("v174-my-what-words", myWhatWords.first == "WhatsApp" && !myWhatWords.contains(where: { ["what", "whatever", "whatso"].contains($0.lowercased()) }), "\(myWhatWords)")
+        let myWhatGuess = store.guessWords(prefix: "what", previousWord: "my", count: 6)
+        check("v174-my-what-guess", myWhatGuess.contains("WhatsApp") && !myWhatGuess.contains(where: { ["what", "whatever", "whatso"].contains($0.lowercased()) }), "\(myWhatGuess)")
+        let myWhatPhrases = store.relevantPhrases(["Whatever happens, we will handle it.", "What is the current status?", "My WhatsApp number is", "what is"], sentence: "My what", hasTrailingSpace: false, prefix: "what", previousWord: "my", topWords: myWhatWords)
+        check("v174-my-what-phrases", !myWhatPhrases.contains(where: { $0.lowercased().hasPrefix("whatever") || $0.lowercased().hasPrefix("what is") }), "\(myWhatPhrases)")
+        try? FileManager.default.removeItem(at: accTmp)
     
     }
 

@@ -90,7 +90,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             "I'll check and get back to you.",
             "I'm on it, give me a few minutes.",
             "Can you share the latest status?",
-            "What is the current status?",
+            "What is the current status?",            "My WhatsApp number is",
             "Everything looks good on my end.",
             "I'll take a look right now.",
             "Sounds like a good plan.",
@@ -1696,6 +1696,17 @@ class PersonalHistoryStore private constructor(context: Context) :
 
     /** 1.4 (parity with Swift 1.3): singular vs plural from the nearest determiner ("every 5 minutes", "these choices", "a sentence"). */
     fun numberAgree(words: List<String>, context: String, prefix: String): List<String> {
+        // v1.74: after a possessive ("My what") only nouns follow, never whatever/whatso.
+        val ctxTokens = context.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }.toMutableList()
+        if (ctxTokens.lastOrNull() == prefix.lowercase()) ctxTokens.removeAt(ctxTokens.lastIndex)
+        if (ctxTokens.lastOrNull() in setOf("my", "your", "his", "her", "our", "their", "its")) {
+            val banned = setOf("what", "whatever", "whatsoever", "whatso", "when", "where", "why", "who", "which", "while", "is", "are", "was", "were", "the", "a", "an")
+            val lp = prefix.lowercase()
+            val nouns = listOf("WhatsApp", "name", "number", "phone", "email", "address", "wife", "husband", "friend", "family", "home", "work", "office", "car", "brother", "sister", "mother", "father")
+            val out = nouns.filter { lp.isEmpty() || it.lowercase().startsWith(lp) }.toMutableList()
+            for (w in words) if (w.lowercase() !in banned && out.none { it.equals(w, true) }) out.add(w)
+            return out
+        }
         return GrammarNumberAgreement.correctCandidates(words, context, prefix, ::isKnownWord)
     }
 

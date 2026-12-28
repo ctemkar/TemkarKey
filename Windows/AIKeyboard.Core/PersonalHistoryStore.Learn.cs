@@ -526,7 +526,7 @@ public sealed partial class PersonalHistoryStore
             if (midWord)
             {
                 if (tokens.Count < 2 || !first.StartsWith(typed) || first == typed) continue;
-                if (!agree.Contains(first) && (TypoCorrector.Shared.Rank(first) ?? int.MaxValue) >= 3000) continue;
+                if (!agree.Contains(first) && (!string.IsNullOrEmpty(prev) || (TypoCorrector.Shared.Rank(first) ?? int.MaxValue) >= 3000)) continue;
             }
             else if (!atStart)
             {
