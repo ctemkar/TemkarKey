@@ -266,7 +266,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             "I'll check and get back to you.",
             "I'm on it, give me a few minutes.",
             "Can you share the latest status?",
-            "What is the current status?",
+            "What is the current status?",           
             "Everything looks good on my end.",
             "I'll take a look right now.",
             "Sounds like a good plan.",
@@ -1336,7 +1336,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let candidateLimit = max(50, limit)
         var result = sentenceMatches(startingWith: typed, limit: candidateLimit).filter { Self.isQualityPhrase($0, allowLong: true) }
         let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !word.isEmpty, word.lowercased() != typed.lowercased() {
+        if !word.isEmpty, !["my", "your", "his", "her", "our", "their", "its", "the", "a", "an", "this", "that", "these", "those"].contains(typed.lowercased().split(whereSeparator: { !$0.isLetter }).dropLast().last.map(String.init) ?? ""), word.lowercased() != typed.lowercased() {
             for candidate in sentenceMatches(startingWith: word, limit: candidateLimit) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
                 if Self.isQualityPhrase(candidate, allowLong: true) { result.append(candidate) }
                 if result.count >= max(100, limit) { break }
@@ -2242,7 +2242,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             guard let first = tokens.first, tokens.count <= maxWords, seen.insert(phrase.lowercased()).inserted else { continue }
             if midWord {
                 guard tokens.count >= 2, first.hasPrefix(typed), first != typed else { continue }
-                guard agree.contains(first) || (TypoCorrector.shared.rank(of: first) ?? Int.max) < 3000 else { continue }
+                guard agree.contains(first) || (!["my", "your", "his", "her", "our", "their", "its", "the", "a", "an", "this", "that", "these", "those"].contains(prev) && (TypoCorrector.shared.rank(of: first) ?? Int.max) < 3000) else { continue }
             } else if !atStart {
                 guard tokens.count >= 2 else { continue }
                 guard agree.contains(first) || isStrongBigram(prev, first) else { continue }
@@ -2481,7 +2481,19 @@ final class PersonalHistoryStore: @unchecked Sendable {
     /// 1.3: singular vs plural from the nearest determiner ("the full sentence", "every 5 minutes", "these choices").
     /// 1.5: no determiner -> the form he types more often (2x), e.g. "the sentence suggestion".
     func numberAgreeHis(_ words: [String], context: String, prefix: String) -> [String] {
-        Self.numberAgree(words, context: context, prefix: prefix, byUse: { a, b in
+        // v1.74: final guard - after a possessive ("My what") drop question/function
+        // words refilled by prefix-only steps; offer nouns (WhatsApp/name/number).
+        var ctxTokens = context.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        if ctxTokens.last == prefix.lowercased() { ctxTokens.removeLast() }
+        if let prev = ctxTokens.last, ["my", "your", "his", "her", "our", "their", "its"].contains(prev) {
+            let banned: Set<String> = ["what", "whatever", "whatsoever", "whatso", "when", "where", "why", "who", "which", "while", "is", "are", "was", "were", "the", "a", "an"]
+            let lp = prefix.lowercased()
+            let nouns = ["WhatsApp", "name", "number", "phone", "email", "address", "wife", "husband", "friend", "family", "home", "work", "office", "car", "brother", "sister", "mother", "father"]
+            var out = nouns.filter { lp.isEmpty || $0.lowercased().hasPrefix(lp) }
+            for w in words where !banned.contains(w.lowercased()) && !out.contains(where: { $0.lowercased() == w.lowercased() }) { out.append(w) }
+            return out
+        }
+        return Self.numberAgree(words, context: context, prefix: prefix, byUse: { a, b in
             let na = self.userWordCount(a), nb = self.userWordCount(b)
             guard max(na, nb) >= 3 else { return nil }
             let aIsPlural = Self.pluralForm(b) == a
@@ -4559,6 +4571,13 @@ final class PersonalHistoryStore: @unchecked Sendable {
         func merged(_ head: [String], drop: Set<String>) -> [String] {
             var seenM = Set<String>()
             return Array((head + have).filter { !drop.contains($0.lowercased()) && $0.count > 1 && seenM.insert($0.lowercased()).inserted }.prefix(max(count, 6)))
+        }
+        if ["my", "your", "his", "her", "our", "their", "its"].contains(prevL) {
+            // v1.74: after a possessive only nouns follow ("My WhatsApp/name/number"),
+            // never question words ("My whatever/whatso" is nonsense).
+            let nouns = ["WhatsApp", "name", "number", "phone", "email", "address", "wife", "husband", "friend", "family", "home", "work", "office", "car", "brother", "sister", "mother", "father"]
+            let head = nouns.filter { prefL.isEmpty || $0.lowercased().hasPrefix(prefL) }
+            return merged(head, drop: ["what", "whatever", "whatsoever", "whatso", "when", "where", "why", "who", "which", "while", "is", "are", "was", "were", "the", "a", "an"])
         }
         if prefix.isEmpty && prevL == "you" {
             return merged(["are", "can", "want", "need", "will", "should"], drop: ["were", "was", "is", "am"])

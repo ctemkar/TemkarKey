@@ -8,6 +8,8 @@ Must pass every version (CI: `Tests/run_ci_macos.sh` runs `Tests/basic_regressio
 - **iOS:** Launch the containing app and confirm ONE big Give Permission button with no step cards; tap it once to open Settings, add TemkarKeys and enable Full Access, return, and confirm setup has dismissed itself, then type synthetic text.
 - **Android:** On first launch use the keyboard enable and selection buttons; return and check the keyboard and Done ticks update. Open the optional Accessibility and Notification access screens, enable and revoke each in turn, and confirm the corresponding status updates on return. Dismiss and reopen setup, and type synthetic text; a returning user with the keyboard selected should not be blocked.
 
+- **Context (v1.74):** Type `My what` — word row offers `WhatsApp` (never `whatever`/`whatso`); phrases never show unrelated `Whatever happens...` / `What is...` (only grammatical continuations such as `My WhatsApp number is`, or none).
+
 | # | Typed sequence / context | Expected |
 |---|---|---|
 | 1 | Empty field, type `why` / greeting `hello` | `Why` / `Hello` (also after `. ? !` + space and newline; not after `Dr.`/`e.g.`, URLs/emails, secure fields, or explicit lowercase/backspace correction; standalone `i` -> `I`; selected suggestion at start display/insert capitalized) |

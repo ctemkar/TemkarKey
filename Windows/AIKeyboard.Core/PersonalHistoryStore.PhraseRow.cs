@@ -12,7 +12,7 @@ public sealed partial class PersonalHistoryStore
         "I'll check and get back to you.",
         "I'm on it, give me a few minutes.",
         "Can you share the latest status?",
-        "What is the current status?",
+        "What is the current status?",           
         "Everything looks good on my end.",
         "I'll take a look right now.",
         "Sounds like a good plan.",

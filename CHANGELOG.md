@@ -1,5 +1,9 @@
 # TemkarKeys changelog
 
+## v1.74 - 2026-12-28
+
+- Context-aware suggestions: typed "My what" no longer offers "whatever/whatso" words or unrelated "Whatever happens..." / "What is..." phrases. Phrase ranking now matches the full typed sentence (word-only matches only at sentence start; mid-sentence phrases must agree with context-aware word suggestions), and after a possessive (my/your/his/her/our/their) the word row offers nouns such as WhatsApp/name/number. Synthetic "My what" regression test added.
+
 ## v1.73 - 2026-12-28
 - Real-Mac fix: v1.72 cleanup did not remove 7+ greyed duplicates (registration was skipped when already enabled, verify only warned). Installer now finds/removes stale TemkarKeys.app/AIKeyboard.app in Downloads/Desktop/~/Applications/Input Methods, lsregister -u each stale path, rebuilds LaunchServices (user+local), dedupes enabled input sources, ALWAYS registers exactly one, runs tccutil reset Accessibility, verifies TIS count in output and FAILS install if not exactly 1. Never Full Disk Access: a stale copy in protected /Applications fails with manual Trash instructions instead of a scary dialog. Accessibility must be re-granted once (one click).
 
