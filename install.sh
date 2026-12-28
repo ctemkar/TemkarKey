@@ -118,8 +118,6 @@ swift -e 'import Carbon; let f = [kTISPropertyBundleID as String: "com.local.inp
 echo "Installed code signing identity:"
 codesign -dvv "$DEST_APP" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
 codesign --verify --deep --strict "$DEST_APP" && echo "Code signature verified."
-echo "Resetting stale Accessibility entries for com.local.inputmethod.TemkarKeys..."
-tccutil reset Accessibility com.local.inputmethod.TemkarKeys || echo "WARNING: tccutil reset failed; remove duplicate TemkarKeys entries in Accessibility manually." >&2
 
 # First use opens setup from the input-method process. On later installs,
 # launch a separate check so an untrusted returning user sees setup as well.
