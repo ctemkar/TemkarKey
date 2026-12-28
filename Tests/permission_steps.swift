@@ -47,6 +47,13 @@ struct PermissionStepTests {
         for banned in ["Button(\"Open Settings\"", "1. Add the keyboard", "2. Allow Full Access", "Close setup"] {
             precondition(!ios.contains(banned), "iOS setup regressed to step cards: \(banned)")
         }
+        let build = source("build.sh")
+        precondition(build.contains("Apple Development"), "stable signing regressed")
+        precondition(build.contains("codesign -dvv"))
+        let install = source("install.sh")
+        precondition(install.contains("tccutil reset Accessibility com.local.inputmethod.TemkarKeys"), "TCC reset regressed")
+        precondition(install.contains("codesign -dvv"))
+        precondition(source("docs/STORE_READINESS.md").contains("Data safety"))
         print("Permission steps OK")
     }
 }
