@@ -389,7 +389,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     private func refreshCandidateMenu() {
         candidateMenuButton.menu = UIMenu(children: [
-            UIAction(title: "Phrase list", image: UIImage(systemName: "list.bullet"), state: phraseListMode ? .on : .off) { [weak self] _ in self?.togglePhraseListMode() },
+            UIAction(title: "Phrase list", image: UIImage(systemName: "list.bullet"), state: isPhraseListMode ? .on : .off) { [weak self] _ in self?.togglePhraseListMode() },
             UIAction(title: "Copied context", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteContextFromClipboard() },
             UIAction(title: "Persona", image: UIImage(systemName: "person.crop.circle")) { [weak self] _ in self?.cyclePersona() },
             UIAction(title: "Keyboard size", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in self?.cycleKeyboardSize() }
