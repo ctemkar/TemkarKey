@@ -582,26 +582,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             candidateScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
             candidateScrollView.trailingAnchor.constraint(equalTo: personaButton.leadingAnchor, constant: -3),
 
-            personaButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            personaButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            personaButton.trailingAnchor.constraint(equalTo: phraseListButton.leadingAnchor, constant: -3),
-            personaButton.widthAnchor.constraint(equalToConstant: 36),
             candHeight,
 
             candidateMenuButton.centerYAnchor.constraint(equalTo: candidateScrollView.centerYAnchor),
-            phraseListButton.heightAnchor.constraint(equalToConstant: 44),
-            phraseListButton.trailingAnchor.constraint(equalTo: pasteContextButton.leadingAnchor, constant: -3),
-            phraseListButton.widthAnchor.constraint(equalToConstant: 44),
 
-            pasteContextButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            pasteContextButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            pasteContextButton.trailingAnchor.constraint(equalTo: sizeButton.leadingAnchor, constant: -3),
-            pasteContextButton.widthAnchor.constraint(equalToConstant: 26),
 
-            sizeButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            sizeButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            sizeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
-            sizeButton.widthAnchor.constraint(equalToConstant: 26),
 
             keyboardStack.topAnchor.constraint(equalTo: candidateScrollView.bottomAnchor, constant: 4),
             rowDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
