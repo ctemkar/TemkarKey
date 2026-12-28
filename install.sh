@@ -122,7 +122,7 @@ if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   exit 1
 fi
 echo "Verifying exactly one TemkarKeys input source..."
-swift -e 'import Carbon; let f = [kTISPropertyBundleID as String: "com.local.inputmethod.TemkarKeys"] as CFDictionary; let list = TISCreateInputSourceList(f, false)?.takeRetainedValue() as? [TISInputSource] ?? []; print("TemkarKeys input sources registered: \(list.count)"); if list.count != 1 { print("WARNING: expected exactly 1 TemkarKeys input source; greyed duplicates are stale/broken copies outside ~/Library/Input Methods.") }' || echo "WARNING: could not verify input source count." >&2
+swift -e 'import Carbon; import Foundation; let f=[kTISPropertyBundleID as String:"com.local.inputmethod.TemkarKeys"] as CFDictionary; let list=(TISCreateInputSourceList(f,true)?.takeRetainedValue() as? [TISInputSource]) ?? []; print("TemkarKeys input sources registered: \(list.count)"); if list.count != 1 { print("ERROR: expected exactly 1 TemkarKeys input source"); exit(1) }'
 
 # Verify the installed signing identity and clear stale Accessibility
 # entries before the one-click prompt, so exactly ONE TemkarKeys entry
