@@ -77,8 +77,29 @@ elif [[ -f "$DEPS_DIR/smollm2-135m-q4_k_m.gguf" ]]; then
   cp "$DEPS_DIR/smollm2-135m-q4_k_m.gguf" "$RESOURCES_DIR/"
 fi
 
-# Ad-hoc code sign so macOS allows loading the Input Method
-codesign --force --deep --sign - "$APP_DIR"
+# Stable code signing (v1.72): ad-hoc signing gave every install a new
+# TCC identity, so Accessibility accumulated duplicate TemkarKeys entries
+# (15 seen). Prefer a stable Apple Development identity so the designated
+# requirement (same bundle ID com.local.inputmethod.TemkarKeys + team)
+# stays constant across installs. Override with TEMKARKEYS_SIGN_IDENTITY.
+# Fallback: with no Apple Development identity in the keychain we still
+# ad-hoc sign so the input method loads, but macOS may then treat each
+# install as a new app for Accessibility; install.sh resets TCC so only
+# one entry remains. Create a free Apple Development certificate in
+# Xcode > Settings > Accounts to get stable signing.
+SIGN_IDENTITY="${TEMKARKEYS_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
+fi
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "Signing with stable identity: $SIGN_IDENTITY"
+  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
+else
+  echo "WARNING: no Apple Development identity found; falling back to ad-hoc signing. Accessibility may duplicate entries across installs." >&2
+  codesign --force --deep --sign - "$APP_DIR"
+fi
 codesign --verify --deep --strict "$APP_DIR"
+echo "Code signing identity:"
+codesign -dvv "$APP_DIR" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
 
 echo "Built successfully: $APP_DIR"
