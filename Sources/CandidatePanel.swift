@@ -280,12 +280,11 @@ final class CandidatePanel: NSPanel {
             wordsHidden = []
         }
         appendWrappedGroup(wordsToShow)
-        if !wordsHidden.isEmpty || expandedMore && wordGroup.count > collapsedMax {
+        if true { // candidate menu: one button at end, words get full width
             // Chevron pill toggles the extra word grid.
-            let chevron = CandidatePillView(originalIndex: -1, text: expandedMore ? "⌃" : "⌄", maxWidth: 40, isSelected: false) { [weak self] _ in
+            let chevron = CandidatePillView(originalIndex: -1, text: "\u{2630}", maxWidth: 40, isSelected: false) { [weak self] _ in
                 guard let self else { return }
-                self.expandedMore.toggle()
-                self.refreshPanel()
+                self.showCandidateMenu()
             }
             if var last = rows.last {
                 last.append(chevron)
@@ -312,13 +311,7 @@ final class CandidatePanel: NSPanel {
         var extraContentWidth: CGFloat = 0
         if !allPhraseCandidates.isEmpty {
             let title = phraseListExpanded ? "Close phrase list" : "All phrases (\(allPhraseCandidates.count))"
-            let phraseToggle = NSButton(title: title, target: self, action: #selector(togglePhraseList))
-            phraseToggle.bezelStyle = .rounded
-            phraseToggle.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-            extraContentWidth = min(maxContentWidth, ceil(phraseToggle.intrinsicContentSize.width))
-            phraseToggle.widthAnchor.constraint(equalToConstant: extraContentWidth).isActive = true
-            phraseToggle.setAccessibilityIdentifier("temkarkey.phraseList.toggle")
-            outerStack.addArrangedSubview(phraseToggle)
+            // Phrase list lives in the candidate menu.
 
             if phraseListExpanded {
                 let scrollView = NSScrollView()
@@ -355,10 +348,23 @@ final class CandidatePanel: NSPanel {
         let panelWidth = contentW + 16
         let bannerH: CGFloat = (Bundle.main.bundleIdentifier == "com.local.inputmethod.TemkarKeys" && AccessibilityGrantCoordinator.shared.shouldShowBanner) ? 42 : 0
         let totalRowsH = rowHeights.reduce(0, +) + bannerH
-        let phraseExtraH: CGFloat = allPhraseCandidates.isEmpty ? 0 : (phraseListExpanded ? 260 : 34)
+        let phraseExtraH: CGFloat = allPhraseCandidates.isEmpty ? 0 : (phraseListExpanded ? 226 : 0)
         let panelHeight = totalRowsH + CGFloat(max(rows.count - 1, 0)) * 6 + phraseExtraH + 12
         return (panelWidth, panelHeight)
     }
+
+    private func showCandidateMenu() {
+        let menu = NSMenu()
+        let phrases = NSMenuItem(title: "Phrase list", action: #selector(togglePhraseList), keyEquivalent: "")
+        phrases.target = self; phrases.state = phraseListExpanded ? .on : .off; menu.addItem(phrases)
+        let more = NSMenuItem(title: expandedMore ? "Fewer words" : "More words", action: #selector(toggleExpandedWords), keyEquivalent: "")
+        more.target = self; menu.addItem(more)
+        let permission = NSMenuItem(title: "Accessibility permission", action: #selector(accessibilityBannerClicked), keyEquivalent: "")
+        permission.target = self; menu.addItem(permission)
+        if let view = contentView { menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.maxX - 180, y: view.bounds.maxY), in: view) }
+    }
+
+    @objc private func toggleExpandedWords() { expandedMore.toggle(); refreshPanel() }
 
     @objc private func togglePhraseList() {
         phraseListExpanded.toggle()
