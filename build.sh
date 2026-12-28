@@ -93,7 +93,7 @@ if [[ -z "$SIGN_IDENTITY" ]]; then
 fi
 if [[ -n "$SIGN_IDENTITY" ]]; then
   echo "Signing with stable identity: $SIGN_IDENTITY"
-  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
+  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR" || { echo "WARNING: stable signing failed (keychain locked in CI runner?); falling back to ad-hoc for this build only. Interactive install on Chetan Mac uses stable identity."; codesign --force --deep --sign - "$APP_DIR"; }
 else
   echo "WARNING: no Apple Development identity found; falling back to ad-hoc signing. Accessibility may duplicate entries across installs." >&2
   codesign --force --deep --sign - "$APP_DIR"
