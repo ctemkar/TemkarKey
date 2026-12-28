@@ -641,7 +641,7 @@ struct PhraseRowTests {
         check("v174-my-what-words", myWhatWords.first == "WhatsApp" && !myWhatWords.contains(where: { ["what", "whatever", "whatso"].contains($0.lowercased()) }), "\(myWhatWords)")
         let myWhatGuess = store.guessWords(prefix: "what", previousWord: "my", count: 6)
         check("v174-my-what-guess", myWhatGuess.contains("WhatsApp") && !myWhatGuess.contains(where: { ["what", "whatever", "whatso"].contains($0.lowercased()) }), "\(myWhatGuess)")
-        let myWhatPhrases = store.relevantPhrases(["Whatever happens, we will handle it.", "What is the current status?", "My WhatsApp number is", "what is"], sentence: "My what", hasTrailingSpace: false, prefix: "what", previousWord: "my", topWords: myWhatWords)
+        let myWhatPhrases = store.relevantPhrases(["Whatever happens, we will handle it.", "What is the current status?", "what is"], sentence: "My what", hasTrailingSpace: false, prefix: "what", previousWord: "my", topWords: myWhatWords)
         check("v174-my-what-phrases", !myWhatPhrases.contains(where: { $0.lowercased().hasPrefix("whatever") || $0.lowercased().hasPrefix("what is") }), "\(myWhatPhrases)")
         try? FileManager.default.removeItem(at: accTmp)
     
