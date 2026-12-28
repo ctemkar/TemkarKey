@@ -42,26 +42,14 @@ struct ContentView: View {
                 List {
                 if !permissionOnboardingDismissed {
                     Section("Set up TemkarKeys") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("1. Add the keyboard").font(.headline)
-                            Text("Settings > General > Keyboard > Keyboards > Add New Keyboard > TemkarKeys")
-                            Text("iOS does not let this app confirm whether the keyboard is enabled.").font(.footnote).foregroundStyle(.secondary)
-                            Button("Open Settings", action: openPermissionSettings)
-                                .buttonStyle(.borderedProminent)
-                        }
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("2. Allow Full Access (optional)").font(.headline)
-                            Text("In Settings > General > Keyboard > Keyboards, tap TemkarKeys > Allow Full Access. This enables shared context and cloud settings.")
-                            Text("This app cannot check the current Full Access setting. Check it in Settings or when using the keyboard.").font(.footnote).foregroundStyle(.secondary)
-                            Button("Open Settings", action: openPermissionSettings)
-                                .buttonStyle(.borderedProminent)
-                        }
-                        Text("3. Done: try typing with TemkarKeys after setup.")
+                        VStack(alignment: .leading, spacing: 12) { Text("One tap, then add TemkarKeys and turn on Allow Full Access."); Button("Give Permission", action: openPermissionSettings).font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 52).buttonStyle(.borderedProminent) }
+                        Text("In Settings, add TemkarKeys and turn on Allow Full Access. Then come back - done.")
+                        Text("Done - try typing with TemkarKeys.")
                         if settingsError {
                             Text("Could not open Settings. Open it manually using the paths above.")
                                 .foregroundStyle(.red)
                         }
-                        Button("Close setup") { permissionOnboardingDismissed = true }
+                        EmptyView()
                     }
                 }
                 if !cloudAIOnboardingDismissed {
@@ -245,7 +233,7 @@ struct ContentView: View {
             return
         }
         UIApplication.shared.open(url) { success in
-            settingsError = !success
+            settingsError = !success; if success { permissionOnboardingDismissed = true }
         }
     }
 
