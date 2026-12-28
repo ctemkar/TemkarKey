@@ -1,5 +1,8 @@
 # TemkarKeys changelog
 
+## v1.72 - 2026-12-28
+- Permission setup is now ONE click: a single setup window with one big Give Permission button. On Mac it triggers the Accessibility prompt and opens the Accessibility pane directly; flip the TemkarKeys toggle and the window auto-detects trust, shows Done, and closes. No step cards or extra buttons; the input-source hint only appears when TemkarKeys is not already enabled. iOS likewise has one big Give Permission button.
+
 ## v1.71 - 2026-12-27
 - Restore the iPhone phrase-list toggle with a 44-point target and a scrollable expanded list; selecting a phrase uses the existing insertion path. Add equivalent phrase-list controls on macOS and Android without changing the compact rows.
 - Add synthetic phrase-list regression checks. Device interactions remain subject to manual verification.
