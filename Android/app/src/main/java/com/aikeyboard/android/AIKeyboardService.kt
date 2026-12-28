@@ -25,6 +25,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.BaseAdapter
 import android.widget.ListView
+import android.widget.PopupMenu
 import android.widget.TextView
 import java.io.File
 
@@ -214,7 +215,27 @@ class AIKeyboardService : InputMethodService() {
             }
         }
         phraseListButton = listButton
-        pBar.addView(listButton)
+        val menuBtn = makeUtilityButton("\u2630", isDark).apply {
+            contentDescription = "Candidate menu"
+            setOnClickListener {
+                val popup = PopupMenu(this@AIKeyboardService, this)
+                popup.menu.add("Phrase list")
+                popup.menu.add("Copied context")
+                popup.menu.add("Screenshot / cloud context")
+                popup.menu.add("Keyboard size")
+                popup.setOnMenuItemClickListener { item ->
+                    when (item.title) {
+                        "Phrase list" -> listButton.performClick()
+                        "Copied context" -> pBtn.performClick()
+                        "Screenshot / cloud context" -> shotBtn.performClick()
+                        "Keyboard size" -> sBtn.performClick()
+                    }
+                    true
+                }
+                popup.show()
+            }
+        }
+        topBar.addView(menuBtn)
         phraseBar = pBar
         root.addView(pBar)
 
