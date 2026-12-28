@@ -3,7 +3,7 @@ name: CI
 # (see docs/CI_RUNNER.md). It only runs for pushes to main, manual
 # dispatch (write access only), and pull requests whose head branch
 # is in this repo. Fork PRs never run on the self-hosted runner:
-# the macOS job is skipped for them. iOS/Android/Windows run on
+# the macOS and iOS jobs are skipped for them. Android/Windows run on
 # GitHub-hosted runners.
 on:
   push:
@@ -22,9 +22,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos-core:
-    name: mac core logic hosted
+    name: mac core logic (self-hosted chetan-macbook)
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKeys'
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, chetan-macbook]
     steps:
       - uses: actions/checkout@v4
       - name: Shell script syntax
@@ -41,7 +41,9 @@ jobs:
         run: bash ./build.sh
   ios:
     name: iOS simulator build
-    runs-on: macos-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKeys'
+    
+    runs-on: [self-hosted, macOS, chetan-macbook]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch iOS build dependencies
