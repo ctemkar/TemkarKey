@@ -54,6 +54,10 @@ struct PermissionStepTests {
         precondition(install.contains("tccutil reset Accessibility com.local.inputmethod.TemkarKeys"), "TCC reset regressed")
         precondition(install.contains("codesign -dvv"))
         precondition(source("docs/STORE_READINESS.md").contains("Data safety"))
+        precondition(install.contains("Cleaning duplicate TemkarKeys copies"), "duplicate cleanup regressed")
+        precondition(install.contains("Unregistering stale path"))
+        precondition(install.contains("killall cfprefsd"))
+        precondition(install.contains("TemkarKeys input sources registered:"))
         print("Permission steps OK")
     }
 }
