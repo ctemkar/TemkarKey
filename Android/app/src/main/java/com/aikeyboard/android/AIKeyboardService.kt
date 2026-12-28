@@ -164,7 +164,7 @@ class AIKeyboardService : InputMethodService() {
         sizeButton = sBtn
 
         topBar.addView(cScroll)
-        topBar.addView(pBtn)
+
         val shotBtn = makeUtilityButton("📸", isDark).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply { marginEnd = dp(4) }
             setOnClickListener {
@@ -176,8 +176,8 @@ class AIKeyboardService : InputMethodService() {
                 }
             }
         }
-        topBar.addView(shotBtn)
-        topBar.addView(sBtn)
+        
+        
         root.addView(topBar)
 
         // Separate horizontally scrollable sentence/phrase pill strip
