@@ -1336,7 +1336,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let candidateLimit = max(50, limit)
         var result = sentenceMatches(startingWith: typed, limit: candidateLimit).filter { Self.isQualityPhrase($0, allowLong: true) }
         let word = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !word.isEmpty, !typed.contains(where: { $0.isWhitespace }), word.lowercased() != typed.lowercased() {
+        if !word.isEmpty, !["my", "your", "his", "her", "our", "their", "its", "the", "a", "an", "this", "that", "these", "those"].contains(typed.lowercased().split(whereSeparator: { !$0.isLetter }).dropLast().last.map(String.init) ?? ""), word.lowercased() != typed.lowercased() {
             for candidate in sentenceMatches(startingWith: word, limit: candidateLimit) where !result.contains(where: { $0.lowercased() == candidate.lowercased() }) {
                 if Self.isQualityPhrase(candidate, allowLong: true) { result.append(candidate) }
                 if result.count >= max(100, limit) { break }
@@ -2242,7 +2242,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             guard let first = tokens.first, tokens.count <= maxWords, seen.insert(phrase.lowercased()).inserted else { continue }
             if midWord {
                 guard tokens.count >= 2, first.hasPrefix(typed), first != typed else { continue }
-                guard agree.contains(first) || (prev.isEmpty && (TypoCorrector.shared.rank(of: first) ?? Int.max) < 3000) else { continue }
+                guard agree.contains(first) || (!["my", "your", "his", "her", "our", "their", "its", "the", "a", "an", "this", "that", "these", "those"].contains(prev) && (TypoCorrector.shared.rank(of: first) ?? Int.max) < 3000) else { continue }
             } else if !atStart {
                 guard tokens.count >= 2 else { continue }
                 guard agree.contains(first) || isStrongBigram(prev, first) else { continue }
