@@ -41,7 +41,7 @@ struct iOSPanelHarness {
         let selected = all[compact.count]
         let plan = CandidateAcceptance.phrasePlan(selected: selected, sentence: "", nextIsSpace: false)
         check("selecting a phrase beyond the row inserts the exact phrase", plan.replaceUTF16 == 0 && plan.insert == selected + " ")
-        check("list toggle and 44pt target are wired", source.contains("isPhraseListMode.toggle()") && source.contains("phraseListButton.widthAnchor.constraint(equalToConstant: 44)") && source.contains("phraseListButton.heightAnchor.constraint(equalToConstant: 44)"))
+        check("candidate menu and 44pt target are wired", source.contains("isPhraseListMode.toggle()") && source.contains("candidateMenuButton.widthAnchor.constraint(equalToConstant: 44)") && source.contains("phraseListButton.heightAnchor.constraint(equalToConstant: 44)"))
         check("list uses the full ranked candidate API and phrase tap", source.contains("allowPersonal: true, limit: .max)") && source.contains("rankedListSentences[sender.tag]") && source.contains("#selector(phraseTapped(_:))"))
         if failures > 0 { print("FAIL iOS panel harness substitute: \(failures) failure(s)"); exit(1) }
         print("PASS iOS panel harness substitute: all keystroke sequences (no simulator/device)")
