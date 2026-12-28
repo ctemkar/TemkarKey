@@ -58,6 +58,16 @@ struct PermissionStepTests {
         precondition(install.contains("Unregistering stale path"))
         precondition(install.contains("killall cfprefsd"))
         precondition(install.contains("TemkarKeys input sources registered:"))
+        let macPanel = source("Sources/CandidatePanel.swift")
+        precondition(macPanel.contains("showCandidateMenu"), "Mac candidate menu regressed")
+        precondition(!macPanel.contains("phraseToggle"))
+        let iosKeyboard = source("iOS/AIKeyboardExtension/KeyboardViewController.swift")
+        precondition(iosKeyboard.contains("candidate-menu"), "iOS candidate menu regressed")
+        precondition(!iosKeyboard.contains("view.addSubview(personaButton)"))
+        let android = source("Android/app/src/main/java/com/aikeyboard/android/AIKeyboardService.kt")
+        precondition(android.contains("Candidate menu"), "Android candidate menu regressed")
+        precondition(!android.contains("topBar.addView(pBtn)"))
+        precondition(!android.contains("pBar.addView(listButton)"))
         print("Permission steps OK")
     }
 }
