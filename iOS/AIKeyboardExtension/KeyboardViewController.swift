@@ -121,6 +121,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private let phraseStack = UIStackView()
     private let personaButton = UIButton(type: .custom)
     private let phraseListButton = UIButton(type: .custom)
+    private let candidateMenuButton = UIButton(type: .system)
     private let pasteContextButton = UIButton(type: .custom)
     private let sizeButton = UIButton(type: .custom)
     private var isPhraseListMode: Bool = false
