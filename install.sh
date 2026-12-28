@@ -83,6 +83,17 @@ if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
   exit 1
 fi
+# Verify the installed signing identity and clear stale Accessibility
+# entries before the one-click prompt, so exactly ONE TemkarKeys entry
+# exists (ad-hoc installs accumulated duplicates). Same bundle ID:
+# com.local.inputmethod.TemkarKeys. This means permission is re-granted
+# once after install via the single Give Permission button.
+echo "Installed code signing identity:"
+codesign -dvv "$DEST_APP" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
+codesign --verify --deep --strict "$DEST_APP" && echo "Code signature verified."
+echo "Resetting stale Accessibility entries for com.local.inputmethod.TemkarKeys..."
+tccutil reset Accessibility com.local.inputmethod.TemkarKeys || echo "WARNING: tccutil reset failed; remove duplicate TemkarKeys entries in Accessibility manually." >&2
+
 # First use opens setup from the input-method process. On later installs,
 # launch a separate check so an untrusted returning user sees setup as well.
 SETUP_ALREADY_SHOWN="$(defaults read com.local.inputmethod.TemkarKeys permissionOnboardingShown 2>/dev/null || echo 0)"
