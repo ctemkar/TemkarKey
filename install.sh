@@ -23,6 +23,30 @@ pkill -9 -f "TemkarKeys.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
 killall TextInputMenuAgent 2>/dev/null || true
 killall TextInputSwitcher 2>/dev/null || true
 
+# Clean duplicate copies (v1.72): greyed TemkarKeys rows in the Input
+# Sources picker are already-added or broken/stale copies outside
+# ~/Library/Input Methods, from the same duplicate-identity problem as
+# Accessibility. Remove them, unregister stale LaunchServices paths,
+# and register exactly one input source: $DEST_APP.
+echo "Cleaning duplicate TemkarKeys copies outside ~/Library/Input Methods..."
+for dup in "$HOME/Downloads/TemkarKeys.app" "$HOME/Downloads/AIKeyboard.app" "$HOME/Downloads/"*/TemkarKeys.app "$HOME/Downloads/"*/AIKeyboard.app "/Applications/TemkarKeys.app" "/Applications/AIKeyboard.app" "$HOME/Applications/TemkarKeys.app" "$HOME/Applications/AIKeyboard.app"; do
+  [[ -e "$dup" ]] || continue
+  [[ "$dup" == "$DEST_APP" ]] && continue
+  echo "Removing duplicate copy: $dup"
+  if [[ -x "$LSREGISTER" ]]; then "$LSREGISTER" -u "$dup" 2>/dev/null || true; fi
+  rm -rf "$dup" 2>/dev/null || echo "WARNING: could not remove $dup; remove it manually (sudo may be needed) or it may stay greyed/duplicate in Input Sources." >&2
+done
+if [[ -x "$LSREGISTER" ]]; then
+  "$LSREGISTER" -dump 2>/dev/null | grep -Eo '/[^"]*(TemkarKeys|AIKeyboard)\.app' | sort -u | while read -r stale; do
+    if [[ "$stale" != "$DEST_APP" && ! -e "$stale" ]]; then
+      echo "Unregistering stale path: $stale"
+      "$LSREGISTER" -u "$stale" 2>/dev/null || true
+    fi
+  done || true
+  "$LSREGISTER" -f "$DEST_APP" || true
+fi
+killall cfprefsd 2>/dev/null || true
+
 # Only run slow LaunchServices + Carbon registration on first install or if --register is passed
 if [[ "${1:-}" == "--register" || "$MIGRATING" == "1" ]] || ! defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q "com.local.inputmethod.TemkarKeys"; then
   if [[ -x "$LSREGISTER" ]]; then
@@ -83,6 +107,9 @@ if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
   exit 1
 fi
+echo "Verifying exactly one TemkarKeys input source..."
+swift -e 'import Carbon; let f = [kTISPropertyBundleID as String: "com.local.inputmethod.TemkarKeys"] as CFDictionary; let list = TISCreateInputSourceList(f, false)?.takeRetainedValue() as? [TISInputSource] ?? []; print("TemkarKeys input sources registered: \(list.count)"); if list.count != 1 { print("WARNING: expected exactly 1 TemkarKeys input source; greyed duplicates are stale/broken copies outside ~/Library/Input Methods.") }' || echo "WARNING: could not verify input source count." >&2
+
 # Verify the installed signing identity and clear stale Accessibility
 # entries before the one-click prompt, so exactly ONE TemkarKeys entry
 # exists (ad-hoc installs accumulated duplicates). Same bundle ID:
