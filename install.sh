@@ -23,8 +23,38 @@ pkill -9 -f "TemkarKeys.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
 killall TextInputMenuAgent 2>/dev/null || true
 killall TextInputSwitcher 2>/dev/null || true
 
-# Only run slow LaunchServices + Carbon registration on first install or if --register is passed
-if [[ "${1:-}" == "--register" || "$MIGRATING" == "1" ]] || ! defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q "com.local.inputmethod.TemkarKeys"; then
+# Clean duplicate copies (v1.72): greyed TemkarKeys rows in the Input
+# Sources picker are already-added or broken/stale copies outside
+# ~/Library/Input Methods, from the same duplicate-identity problem as
+# Accessibility. Remove them, unregister stale LaunchServices paths,
+# and register exactly one input source: $DEST_APP.
+echo "Cleaning duplicate TemkarKeys copies outside ~/Library/Input Methods..."
+while IFS= read -r -d '' dup; do
+  [[ -e "$dup" ]] || continue
+  [[ "$dup" == "$DEST_APP" ]] && continue
+  echo "Removing duplicate copy: $dup"
+  if [[ -x "$LSREGISTER" ]]; then "$LSREGISTER" -u "$dup" 2>/dev/null || true; fi
+  rm -rf "$dup" 2>/dev/null || echo "WARNING: could not remove $dup; remove it manually (sudo may be needed) or it may stay greyed/duplicate in Input Sources." >&2
+done < <(find "$HOME/Downloads" "$HOME/Desktop" "$HOME/Applications" "$DEST_DIR" -maxdepth 5 \( -name "TemkarKeys.app" -o -name "AIKeyboard.app" \) -print0 2>/dev/null)
+for dup in "/Applications/TemkarKeys.app" "/Applications/AIKeyboard.app"; do if [[ -e "$dup" ]]; then echo "ERROR: stale copy in protected /Applications: $dup"; if [[ -x "$LSREGISTER" ]]; then "$LSREGISTER" -u "$dup" 2>/dev/null || true; fi; echo "Drag it to Trash in Finder (installer never requests Full Disk Access), then re-run install."; exit 1; fi; done
+if [[ -x "$LSREGISTER" ]]; then
+  "$LSREGISTER" -dump 2>/dev/null | grep -Eo '/[^"]*(TemkarKeys|AIKeyboard)\.app' | sort -u | while read -r stale; do
+    if [[ "$stale" != "$DEST_APP" ]]; then
+      echo "Unregistering stale path: $stale"
+      "$LSREGISTER" -u "$stale" 2>/dev/null || true
+    fi
+  done || true
+  "$LSREGISTER" -f "$DEST_APP" || true
+fi
+echo "Rebuilding LaunchServices (user+local domains)..."
+if [[ -x "$LSREGISTER" ]]; then "$LSREGISTER" -kill -r -domain user -domain local 2>/dev/null || true; "$LSREGISTER" -f "$DEST_APP" || true; fi
+killall cfprefsd 2>/dev/null || true
+killall TextInputMenuAgent 2>/dev/null || true
+killall TextInputSwitcher 2>/dev/null || true
+
+# v1.73: ALWAYS register exactly one input source (skipping when already
+# enabled left greyed duplicates untouched on a real Mac).
+if true; then
   if [[ -x "$LSREGISTER" ]]; then
     "$LSREGISTER" -f "$DEST_APP"
   fi
@@ -49,7 +79,15 @@ if os.path.exists(plist_path):
 enabled = data.get("AppleEnabledInputSources", [])
 bundle_id = "com.local.inputmethod.TemkarKeys"
 mode_id = "com.local.inputmethod.TemkarKeys.en"
-changed = False
+seen=set(); deduped=[]
+for item in enabled:
+    bid=item.get("Bundle ID","")
+    if bid=="com.local.inputmethod.AIKeyboard": continue
+    key=(bid,item.get("InputSourceKind",""),item.get("Input Mode",""))
+    if bid=="com.local.inputmethod.TemkarKeys" and key in seen: continue
+    seen.add(key); deduped.append(item)
+changed = deduped != enabled
+enabled = deduped
 if not any(e.get("Bundle ID") == bundle_id and e.get("InputSourceKind") == "Keyboard Input Method" for e in enabled if isinstance(e, dict)):
     enabled.append({"Bundle ID": bundle_id, "InputSourceKind": "Keyboard Input Method"})
     changed = True
@@ -83,16 +121,19 @@ if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
   exit 1
 fi
+echo "Verifying exactly one TemkarKeys input source..."
+swift -e 'import Carbon; import Foundation; let f=[kTISPropertyBundleID as String:"com.local.inputmethod.TemkarKeys"] as CFDictionary; let list=(TISCreateInputSourceList(f,true)?.takeRetainedValue() as? [TISInputSource]) ?? []; print("TemkarKeys input sources registered: \(list.count)"); if list.count != 1 { print("ERROR: expected exactly 1 TemkarKeys input source"); exit(1) }'
+
 # Verify the installed signing identity and clear stale Accessibility
 # entries before the one-click prompt, so exactly ONE TemkarKeys entry
 # exists (ad-hoc installs accumulated duplicates). Same bundle ID:
 # com.local.inputmethod.TemkarKeys. This means permission is re-granted
 # once after install via the single Give Permission button.
+echo "Resetting Accessibility entries (tccutil; never Full Disk Access)..."
+tccutil reset Accessibility com.local.inputmethod.TemkarKeys || echo "WARNING: tccutil reset failed; remove duplicate Accessibility rows with the minus button."
 echo "Installed code signing identity:"
 codesign -dvv "$DEST_APP" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
 codesign --verify --deep --strict "$DEST_APP" && echo "Code signature verified."
-echo "Resetting stale Accessibility entries for com.local.inputmethod.TemkarKeys..."
-tccutil reset Accessibility com.local.inputmethod.TemkarKeys || echo "WARNING: tccutil reset failed; remove duplicate TemkarKeys entries in Accessibility manually." >&2
 
 # First use opens setup from the input-method process. On later installs,
 # launch a separate check so an untrusted returning user sees setup as well.

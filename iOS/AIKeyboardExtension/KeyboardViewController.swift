@@ -121,6 +121,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private let phraseStack = UIStackView()
     private let personaButton = UIButton(type: .custom)
     private let phraseListButton = UIButton(type: .custom)
+    private let candidateMenuButton = UIButton(type: .system)
     private let pasteContextButton = UIButton(type: .custom)
     private let sizeButton = UIButton(type: .custom)
     private var isPhraseListMode: Bool = false
@@ -387,6 +388,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         schedulePredictions()
     }
 
+    private func refreshCandidateMenu() {
+        candidateMenuButton.menu = UIMenu(children: [
+            UIAction(title: "Phrase list", image: UIImage(systemName: "list.bullet"), state: isPhraseListMode ? .on : .off) { [weak self] _ in self?.togglePhraseListMode() },
+            UIAction(title: "Copied context", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteContextFromClipboard() },
+            UIAction(title: "Persona", image: UIImage(systemName: "person.crop.circle")) { [weak self] _ in self?.cyclePersona() },
+            UIAction(title: "Keyboard size", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in self?.cycleKeyboardSize() }
+        ])
+    }
+
     private func updatePersonaButtonTitle() {
         personaButton.setTitle(PersonalHistoryStore.activePersona.shortLabel, for: .normal)
     }
@@ -518,6 +528,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         sizeButton.translatesAutoresizingMaskIntoConstraints = false
         sizeButton.addTarget(self, action: #selector(cycleKeyboardSize), for: .touchUpInside)
+        candidateMenuButton.setTitle("\u{2630}", for: .normal)
+        candidateMenuButton.titleLabel?.font = .systemFont(ofSize: 20, weight: .semibold)
+        candidateMenuButton.accessibilityLabel = "Candidate menu"
+        candidateMenuButton.accessibilityIdentifier = "candidate-menu"
+        candidateMenuButton.showsMenuAsPrimaryAction = true
+        refreshCandidateMenu()
         updateSizeButtonTitle()
 
         view.addSubview(phraseScrollView)
@@ -529,10 +545,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         personaButton.addTarget(self, action: #selector(cyclePersona), for: .touchUpInside)
         updatePersonaButtonTitle()
 
-        view.addSubview(personaButton)
-        view.addSubview(phraseListButton)
-        view.addSubview(pasteContextButton)
-        view.addSubview(sizeButton)
+        view.addSubview(candidateMenuButton)
         rowDivider.backgroundColor = .separator
         rowDivider.isUserInteractionEnabled = false
         rowDivider.translatesAutoresizingMaskIntoConstraints = false
@@ -567,28 +580,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             pTop,
             candidateScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
-            candidateScrollView.trailingAnchor.constraint(equalTo: personaButton.leadingAnchor, constant: -3),
+            candidateScrollView.trailingAnchor.constraint(equalTo: candidateMenuButton.leadingAnchor, constant: -3),
 
-            personaButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            personaButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            personaButton.trailingAnchor.constraint(equalTo: phraseListButton.leadingAnchor, constant: -3),
-            personaButton.widthAnchor.constraint(equalToConstant: 36),
             candHeight,
 
-            phraseListButton.centerYAnchor.constraint(equalTo: candidateScrollView.centerYAnchor),
-            phraseListButton.heightAnchor.constraint(equalToConstant: 44),
-            phraseListButton.trailingAnchor.constraint(equalTo: pasteContextButton.leadingAnchor, constant: -3),
-            phraseListButton.widthAnchor.constraint(equalToConstant: 44),
+            candidateMenuButton.centerYAnchor.constraint(equalTo: candidateScrollView.centerYAnchor),
+            candidateMenuButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            candidateMenuButton.widthAnchor.constraint(equalToConstant: 44),
+            candidateMenuButton.heightAnchor.constraint(equalToConstant: 44),
 
-            pasteContextButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            pasteContextButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            pasteContextButton.trailingAnchor.constraint(equalTo: sizeButton.leadingAnchor, constant: -3),
-            pasteContextButton.widthAnchor.constraint(equalToConstant: 26),
 
-            sizeButton.topAnchor.constraint(equalTo: candidateScrollView.topAnchor),
-            sizeButton.bottomAnchor.constraint(equalTo: candidateScrollView.bottomAnchor),
-            sizeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
-            sizeButton.widthAnchor.constraint(equalToConstant: 26),
 
             keyboardStack.topAnchor.constraint(equalTo: candidateScrollView.bottomAnchor, constant: 4),
             rowDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
