@@ -580,11 +580,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
             pTop,
             candidateScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
-            candidateScrollView.trailingAnchor.constraint(equalTo: personaButton.leadingAnchor, constant: -3),
+            candidateScrollView.trailingAnchor.constraint(equalTo: candidateMenuButton.leadingAnchor, constant: -3),
 
             candHeight,
 
             candidateMenuButton.centerYAnchor.constraint(equalTo: candidateScrollView.centerYAnchor),
+            candidateMenuButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            candidateMenuButton.widthAnchor.constraint(equalToConstant: 44),
+            candidateMenuButton.heightAnchor.constraint(equalToConstant: 40),
 
 
 
