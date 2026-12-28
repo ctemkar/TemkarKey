@@ -29,7 +29,7 @@ killall TextInputSwitcher 2>/dev/null || true
 # Accessibility. Remove them, unregister stale LaunchServices paths,
 # and register exactly one input source: $DEST_APP.
 echo "Cleaning duplicate TemkarKeys copies outside ~/Library/Input Methods..."
-for dup in "$HOME/Downloads/TemkarKeys.app" "$HOME/Downloads/AIKeyboard.app" "$HOME/Downloads/"*/TemkarKeys.app "$HOME/Downloads/"*/AIKeyboard.app "/Applications/TemkarKeys.app" "/Applications/AIKeyboard.app" "$HOME/Applications/TemkarKeys.app" "$HOME/Applications/AIKeyboard.app"; do
+for dup in "$HOME/Downloads/TemkarKeys.app" "$HOME/Downloads/AIKeyboard.app" "$HOME/Downloads/"*/TemkarKeys.app "$HOME/Downloads/"*/AIKeyboard.app "$HOME/Applications/TemkarKeys.app" "$HOME/Applications/AIKeyboard.app"; do
   [[ -e "$dup" ]] || continue
   [[ "$dup" == "$DEST_APP" ]] && continue
   echo "Removing duplicate copy: $dup"
