@@ -128,8 +128,8 @@ if ids.contains("com.local.inputmethod.TemkarKeys") && ids.contains("com.local.i
 # exactly ONE TemkarKeys entry exists (ad-hoc installs accumulated
 # duplicates). Same bundle ID: com.local.inputmethod.TemkarKeys.
 # Never Full Disk Access.
-echo "Resetting Accessibility entries (tccutil; never Full Disk Access)..."
-tccutil reset Accessibility com.local.inputmethod.TemkarKeys || echo "WARNING: tccutil reset failed; remove duplicate Accessibility rows with the minus button."
+echo "Preserving existing Accessibility grant (v1.75: no TCC reset on install; only the Accessibility toggle, never Full Disk Access)."
+echo "Fresh-TCC manual check only: tccutil reset Accessibility com.local.inputmethod.TemkarKeys, relaunch, Give Permission, expect only Accessibility pane/toggle."
 echo "Installed code signing identity:"
 codesign -dvv "$DEST_APP" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
 codesign --verify --deep --strict "$DEST_APP" && echo "Code signature verified."
