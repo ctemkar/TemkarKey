@@ -1065,7 +1065,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let restPhrases = grammarPhrases.isEmpty ? rankedSaved + contextCompletions + Self.commonSentenceContinuations(typed: grammarBase) + commonContinuations : (rankedSaved + contextCompletions + Self.commonSentenceContinuations(typed: grammarBase) + commonContinuations).filter { !Set(Self.verbFrameTokens($0)).isDisjoint(with: Set(Self.verbFrameTokens(currentLine).suffix(3))) }
         var combined: [String] = []
         var seen = Set<String>()
-        for candidate in rankedSaved + grammarPhrases + restPhrases { // v1.75: personal typed sentences rank first
+        for candidate in rankedSaved + commonContinuations + grammarPhrases + restPhrases { // v1.75 basics: personal first, then context continuations (other pla -> places), then grammar // v1.75: personal typed sentences rank first
             let clean = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
             // Skip phrases carrying learned fragments such as "th at".
             let hasJunkToken = clean.split(separator: " ").contains { token in
@@ -1361,7 +1361,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     static func contextualNextWords(for sentence: String) -> [String] {
-        let grammar = verbFrameNextWords(contextBefore: sentence); if !grammar.isEmpty { return grammar }
+        let basicLast = sentence.lowercased().split(whereSeparator: { !$0.isLetter }).last.map(String.init) ?? ""; if basicLast == "other" { return ["places", "platforms", "people", "things", "options", "ways"] }; if basicLast == "you" { return ["are", "can", "have", "will", "need", "want"] }; if basicLast == "what" { return ["is", "are", "do", "if", "about", "the"] }; let grammar = verbFrameNextWords(contextBefore: sentence); if !grammar.isEmpty { return grammar } // v1.75 basics: other pla -> places/platforms, You -> are
         let words = sentence
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -1384,7 +1384,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     /// Next words after a single common word, used when no longer phrase matches.
     private static let commonOneWordNextWords: [String: [String]] = [
-        "because": ["I", "of", "it", "you", "the", "we"],
+        "because": ["I", "of", "it", "you", "the", "we"], "other": ["places", "platforms", "people", "things", "options", "ways"],
         "their": ["own", "new", "house", "way", "work", "family"],
         "quite": ["a", "good", "well", "sure", "nice", "busy"],
         "thanks": ["for", "so", "a", "again"],
