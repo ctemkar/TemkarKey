@@ -32,9 +32,10 @@ Run on Mac, iPhone, and Android. A version is NOT done until every row passes on
 4. Run `./install.sh` from a fresh clone. Expect no permission dialog. If one names Terminal, screenshot it.
 5. Launch, open the panel and type in Notes. Expect no dialog. Typing and word suggestions work without Accessibility.
 6. Click the panel banner or menu "Grant Accessibility Access…". Expect the setup window, no system dialog.
-7. Click **Give Permission** once. Expect only Privacy & Security > Accessibility (plus the standard Accessibility prompt). No Automation, Full Disk Access or "Choose Apps" dialog. If one appears, screenshot it and stop.
-8. Turn TemkarKeys on. The setup window shows Done; reply suggestions use window context.
-9. Turn it off again: typing still works, no dialog or crash.
+7. Click **Give Permission** once. Expect only System Settings at Privacy & Security > Accessibility and no dialog at all. If any dialog appears, screenshot it and stop.
+8. If TemkarKeys is not listed: click **+**, authenticate if macOS asks, press ⇧⌘G, enter `~/Library/Input Methods/`, select `TemkarKeys.app`, click **Open**.
+9. Turn TemkarKeys on. The setup window shows Done; reply suggestions use window context.
+10. Turn it off again: typing still works, no dialog or crash.
 
 ## Phrase list screen (iPhone, manual, real device)
 

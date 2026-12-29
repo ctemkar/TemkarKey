@@ -40,8 +40,9 @@ select it again and grant Accessibility access again.
 Then enable TemkarKeys in System Settings -> Keyboard -> Input Sources and
 grant Accessibility permission when asked. If the menu bar shows **TemkarKeys ⚠**,
 open its menu and select **Grant Accessibility Access…** to open the setup window, then click
-**Give Permission** (the only control that can raise a macOS prompt).
-Enable TemkarKeys under **Privacy & Security > Accessibility**;
+**Give Permission**, which only opens the pane (TemkarKeys raises no permission dialog).
+Enable TemkarKeys under **Privacy & Security > Accessibility**. If it is not listed,
+click **+**, press ⇧⌘G, enter `~/Library/Input Methods/` and open `TemkarKeys.app`;
 check the permission again after reinstalling. The warning clears when access
 is granted. Typing remains available without it, but window context for replies
 is unavailable. Restart or re-select the input method if needed. Note: `install.sh` force-kills

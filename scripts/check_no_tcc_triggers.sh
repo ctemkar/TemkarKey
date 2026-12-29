@@ -52,19 +52,8 @@ forbid "tccutil executed by a script" 'tccutil' "$(printf '%s\n' "$script_code" 
 forbid "CGEvent post without a 'tcc-allow:' comment" 'CGEventPost|\.post\(tap:' \
   "$(printf '%s\n' "$code" | grep -Ev '// tcc-allow: .+')"
 
-# Exactly one AX prompt call site, reached only from the Give Permission button.
-PROMPT_FILE="Sources/WindowContextReader.swift"
-UI_FILE="Sources/PermissionOnboarding.swift"
-only_once_in() { # description, regex, file
-  local hits
-  hits="$(printf '%s\n' "$code" | grep -E -- "$2")"
-  if [[ "$(printf '%s\n' "$hits" | grep -c .)" != 1 || "$hits" != "$3:"* ]]; then
-    fail "$1 (expected exactly one, in $3)" "${hits:-<none found>}"
-  fi
-}
-only_once_in "AXIsProcessTrustedWithOptions call" 'AXIsProcessTrustedWithOptions' "$PROMPT_FILE"
-only_once_in "AX prompt option" 'kAXTrustedCheckOptionPrompt|AXTrustedCheckOptionPrompt' "$PROMPT_FILE"
-only_once_in "givePermissionClicked() call" '\.givePermissionClicked\(\)' "$UI_FILE"
+# No AX prompt anywhere, no allowlist: use AXIsProcessTrusted().
+forbid "AX permission prompt API" 'AXIsProcessTrustedWithOptions|AXTrustedCheckOptionPrompt'
 
 # AX objects for other apps are created only in the two trust-gated files.
 forbid "AXUIElement creation outside the gated files" 'AXUIElementCreate' \

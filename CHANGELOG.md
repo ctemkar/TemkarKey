@@ -4,7 +4,7 @@
 
 Not yet verified on a device.
 
-- Mac: only the "Give Permission" button can raise the Accessibility prompt; the panel banner and menu open the setup window. Return no longer triggers the button.
+- Mac: the app no longer requests any permission dialog. "Give Permission" only opens Privacy & Security > Accessibility; if TemkarKeys is not listed, add it once with "+". The panel banner and menu open the setup window. Return no longer triggers the button.
 - Mac: no Accessibility calls to other apps until TemkarKeys is trusted.
 - Installer: duplicate cleanup searches only the install locations (no home-folder or Spotlight search, no LaunchServices database reset).
 - CI: guard against permission-prompt triggers (`scripts/check_no_tcc_triggers.sh`).

@@ -273,10 +273,9 @@ final class WindowContextReader: @unchecked Sendable {
 }
 
 // MARK: - Accessibility grant (v1.77)
-// TCC rule: the app has exactly ONE call that may prompt, in
-// `givePermissionClicked()`, reached only from the "Give Permission" button.
-// Launch, activation, typing, polling, the panel banner and the menu never
-// prompt. scripts/check_no_tcc_triggers.sh enforces this.
+// TCC rule: the app never asks macOS to show a permission dialog. "Give
+// Permission" only opens the Accessibility pane; trust is read with
+// AXIsProcessTrusted(). scripts/check_no_tcc_triggers.sh enforces this.
 
 enum AccessibilityGrant {
     static let settingsURLString = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
@@ -340,21 +339,15 @@ final class AccessibilityGrantCoordinator {
         state.bannerDismissedThisSession = true
     }
 
-    /// The "Give Permission" button, and nothing else, calls this. The standard
-    /// Accessibility prompt is what adds TemkarKeys to the Accessibility list;
-    /// without it the user has to add the app by hand with "+".
+    /// The "Give Permission" button: only opens the Accessibility pane. If
+    /// TemkarKeys is not listed there, the user adds it once with "+".
     @MainActor
     func givePermissionClicked() {
         guard isRealAppBundle else { return }
-        let trustedBefore = isTrusted
-        var trustedAfter = trustedBefore
-        if !trustedBefore {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            trustedAfter = AXIsProcessTrustedWithOptions(options)
-        }
+        let trusted = isTrusted
         AccessibilityGrant.appendDiagnostic(AccessibilityGrant.diagnosticFields(
-            trigger: .givePermission, trustedBefore: trustedBefore, trustedAfter: trustedAfter,
-            prompted: !trustedBefore, bannerVisible: false))
+            trigger: .givePermission, trustedBefore: trusted, trustedAfter: trusted,
+            prompted: false, bannerVisible: false))
         openAccessibilityPane()
     }
 

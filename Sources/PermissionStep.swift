@@ -14,9 +14,9 @@ enum PermissionSettings {
 }
 
 /// v1.72: permission setup is ONE click. There are no step cards and no
-/// sequence of buttons: a single "Give Permission" button triggers the
-/// Accessibility prompt and opens the Accessibility pane, then the setup
-/// window auto-detects trust and shows Done / closes.
+/// sequence of buttons: a single "Give Permission" button only opens the
+/// Accessibility pane, then the setup window auto-detects trust and shows
+/// Done / closes.
 enum OneClickPermission {
     static let buttonTitle = "Give Permission"
     static let accessibilitySettingsURL = PermissionSettings.accessibility

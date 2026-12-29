@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# v1.75: remove EVERY TemkarKeys.app / AIKeyboard.app except the final
-# installed copy, then rebuild LaunchServices and prove only one remains.
+# Remove TemkarKeys.app / AIKeyboard.app copies from the install locations,
+# keeping the final installed copy.
 #
 # Why v1.72-v1.74 never worked on the real Mac (7+ greyed rows stayed):
 #  1. The scan only looked in Downloads/Desktop/~/Applications and
@@ -171,8 +171,8 @@ fi
 
 if [[ "$failures" != "0" ]]; then
   echo "ERROR: duplicate TemkarKeys copies remain (listed above)." >&2
-  echo "Remove each listed path completely (emptying Trash counts: a copy in Trash is still a registered bundle), then re-run ./install.sh" >&2
+  echo "Remove each listed path completely, then re-run ./install.sh" >&2
   exit 1
 fi
-echo "Verified: exactly one TemkarKeys bundle remains on disk and in LaunchServices: $DEST_APP"
+echo "Verified: no duplicate TemkarKeys copy left in the install locations (other places are not searched). Kept: $DEST_APP"
 echo "MANUAL CHECK: System Settings > Keyboard > Text Input > Input Sources should now list TemkarKeys once, not greyed duplicates. If the picker still shows greyed rows, the per-login TIS cache is stale: log out and back in (or restart), then check again."
