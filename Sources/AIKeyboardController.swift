@@ -910,27 +910,13 @@ final class AIKeyboardController: IMKInputController {
     }
 
     private func rankedPhraseDisplays() -> [String] {
-        guard !IsSecureEventInputEnabled() else { return [] }
-        let context = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
-            ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        return PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true).map {
-            PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
-        }
+        Self.rankedPhraseDisplays(sentence: lastSentenceContext, prefix: lastWordPrefix,
+                                  secure: IsSecureEventInputEnabled())
     }
 
     private func allRankedPhraseCandidates() -> [(display: String, phrase: String)] {
-        guard !IsSecureEventInputEnabled() else { return [] }
-        let context = !lastWordPrefix.isEmpty && lastSentenceContext.lowercased().hasSuffix(lastWordPrefix.lowercased())
-            ? String(lastSentenceContext.dropLast(lastWordPrefix.count)) : lastSentenceContext
-        let row = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true)
-        let expanded = PersonalHistoryStore.shared.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true, limit: .max)
-        var seen = Set(row.map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context).lowercased() })
-        let preservedRow = row.map { (display: PersonalHistoryStore.rankedPhraseDisplay($0, context: context), phrase: $0) }
-        let extra = expanded.compactMap { phrase -> (display: String, phrase: String)? in
-            let display = PersonalHistoryStore.rankedPhraseDisplay(phrase, context: context)
-            return seen.insert(display.lowercased()).inserted ? (display, phrase) : nil
-        }
-        return preservedRow + extra
+        Self.allRankedPhraseCandidates(sentence: lastSentenceContext, prefix: lastWordPrefix,
+                                       secure: IsSecureEventInputEnabled())
     }
 
     private func highlightSelectedCandidate(in candidatesWindow: IMKCandidates?) {
@@ -1119,19 +1105,24 @@ extension AIKeyboardController {
 
 extension AIKeyboardController {
     // Static entry point for the Mac panel harness: IMKInputController init rejects mock clients (no real IMK client in CI), so the harness cannot instantiate a controller. This is the same computation rankedPhraseDisplays() performs per keystroke.
-    static func rankedPhraseDisplaysStaticForTesting(sentence: String, prefix: String) -> [String] {
-        guard !IsSecureEventInputEnabled() else { return [] }
+    static func rankedPhraseDisplays(sentence: String, prefix: String, secure: Bool) -> [String] {
+        guard !secure else { return [] }
         let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence
         return PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
     }
 
-    static func allRankedPhraseDisplaysStaticForTesting(sentence: String, prefix: String) -> [String] {
-        guard !IsSecureEventInputEnabled() else { return [] }
+    static func allRankedPhraseCandidates(sentence: String, prefix: String, secure: Bool) -> [(display: String, phrase: String)] {
+        guard !secure else { return [] }
         let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence
-        let row = PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
-        let expanded = PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true, limit: .max).map { PersonalHistoryStore.rankedPhraseDisplay($0, context: context) }
-        var seen = Set(row.map { $0.lowercased() })
-        return row + expanded.filter { seen.insert($0.lowercased()).inserted }
+        let row = PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true)
+        let expanded = PersonalHistoryStore.shared.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true, limit: .max)
+        let preservedRow = row.map { (display: PersonalHistoryStore.rankedPhraseDisplay($0, context: context), phrase: $0) }
+        var seen = Set(preservedRow.map { $0.display.lowercased() })
+        let extra = expanded.compactMap { phrase -> (display: String, phrase: String)? in
+            let display = PersonalHistoryStore.rankedPhraseDisplay(phrase, context: context)
+            return seen.insert(display.lowercased()).inserted ? (display, phrase) : nil
+        }
+        return preservedRow + extra
     }
 }
 
