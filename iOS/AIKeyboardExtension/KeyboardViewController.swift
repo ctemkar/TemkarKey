@@ -1629,12 +1629,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if allWordCandidates != words { expandedWordMore = false }
         allWordCandidates = words
         // 1.8: literal + 3 completions stay visible before the chevron.
-        let typedNowForCollapse: String = {
-            let before = (textDocumentProxy.documentContextBeforeInput ?? "")
-            if before.hasSuffix(" ") || before.isEmpty { return "" }
-            return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
-        }()
-        let hasLit = !typedNowForCollapse.isEmpty && words.first == typedNowForCollapse
         let collapseN = 5
         let collapsed = (!expandedWordMore && words.count > collapseN) ? Array(words.prefix(collapseN)) : words
         currentCandidates = collapsed
