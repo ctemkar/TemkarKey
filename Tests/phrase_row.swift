@@ -143,7 +143,7 @@ struct PhraseRowTests {
         defer { if failureCount > 0 { print("FAILURES: " + String(failureCount)); exit(1) } }
         runSharedVectors()
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("phrase_row_\(UUID().uuidString).sqlite")
-        let store = PersonalHistoryStore(databaseURL: tmp)
+        let store = PersonalHistoryStore(databaseURL: tmp); store.recordSentence("I keep seeing the same dreaded dialog every single morning."); store.flush(); let v175Mid = store.sentenceMatches(startingWith: "I keep seeing the same dreaded ", conversationContext: "", limit: 3); check("v175-personal-mid-sentence-first", v175Mid.first?.lowercased().hasPrefix("dialog") == true, v175Mid.joined(separator: " | ")); let v175Ctx = PersonalHistoryStore.contextualNextWords(for: "and all other").filter { $0.hasPrefix("pla") }; check("v175-other-pla-places-platforms", Array(v175Ctx.prefix(2)) == ["places", "platforms"], v175Ctx.joined(separator: ",")); let v175Phrase = store.sentenceMatches(startingWith: "and all other pla", conversationContext: "", limit: 3); check("v175-other-pla-phrase-first", ["places", "platforms"].contains(v175Phrase.first ?? ""), v175Phrase.joined(separator: " | "))
         check("number-a-singular-first",
               PersonalHistoryStore.numberAgree(["days", "day"], context: "a ", prefix: "").first == "day", "")
         check("number-these-plural-first",
