@@ -29,7 +29,7 @@ expectations. When you change a rule on one platform, check the others.
 ### macOS
 
 ```sh
-./build.sh     # compiles Sources/*.swift into TemkarKeys.app (ad-hoc signed)
+./build.sh     # compiles Sources/*.swift into TemkarKeys.app (stable Apple Development identity when available; ad-hoc fallback only)
 ./install.sh   # installs into ~/Library/Input Methods and registers it
 ```
 

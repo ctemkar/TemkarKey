@@ -1022,7 +1022,7 @@ enum CandidatePanelDecision {
     /// zero captured context. With no prefix (next-word prediction after a
     /// space) a short sentence still needs a minimum length.
     static func shouldPredict(prefix: String, sentence: String) -> Bool {
-        !prefix.isEmpty || sentence.count >= 5
+        !prefix.isEmpty || !sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Show the panel whenever there is at least one candidate that adds
@@ -1070,6 +1070,10 @@ enum CandidateCasing {
         }
         if typedPrefix.isEmpty {
             return SentenceCapitalization.transformed(candidate, context: context)
+        }
+        if let typedFirst = typedPrefix.first, let first = candidate.first {
+            if typedFirst.isUppercase, first.isLowercase { return first.uppercased() + String(candidate.dropFirst()) }
+            if typedFirst.isLowercase, first.isUppercase, !properNouns.contains(candidate.split(separator: " ").first.map(String.init) ?? candidate), candidate.dropFirst().first?.isUppercase != true { return first.lowercased() + String(candidate.dropFirst()) }
         }
         return candidate
     }

@@ -100,6 +100,6 @@ else
 fi
 codesign --verify --deep --strict "$APP_DIR"
 echo "Code signing identity:"
-codesign -dvv "$APP_DIR" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
+codesign -dvv "$APP_DIR" 2>&1 | grep -E '^(Identifier|Authority|Signature)=' || true
 
 echo "Built successfully: $APP_DIR"

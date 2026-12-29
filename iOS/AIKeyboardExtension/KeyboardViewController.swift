@@ -1528,7 +1528,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let atStart = before.isEmpty || before.last.map { ".!?".contains($0) } == true
             words = PersonalHistoryStore.pinContextPick(words, prefix: typedPrefix, context: activePinContext, atStart: atStart)
         }
-        let secure = textDocumentProxy.isSecureTextEntry == true; if words.isEmpty && !secure { words = ["the", "a", "to", "I", "you"] } // v1.75 basics: candidate bar never blank (empty top5)
+        let secure = textDocumentProxy.isSecureTextEntry == true; if words.isEmpty && !secure { words = ["I", "The", "You", "It", "We"] } // v1.75 basics: candidate bar never blank (empty top5)
         var phrases = secure ? [] : phrasesIn
         let textBefore = textDocumentProxy.documentContextBeforeInput ?? ""
         let completionContext = typedPrefix.isEmpty || !textBefore.lowercased().hasSuffix(typedPrefix.lowercased())

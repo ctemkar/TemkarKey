@@ -353,10 +353,7 @@ final class AIKeyboardController: IMKInputController {
 
         predictionGeneration &+= 1
         let expectedGen = predictionGeneration
-        if isBarVisible {
-            CandidatePanel.shared.hidePanel()
-            hasNavigatedCandidates = false
-        }
+        hasNavigatedCandidates = false
 
         if showAppSuggestions(query: updatedSentence) { return replacedAutoSpace || punctuationCorrected || insertedCapital }
         searchApps = false

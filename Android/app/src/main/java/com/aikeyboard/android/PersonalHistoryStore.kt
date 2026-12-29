@@ -301,7 +301,7 @@ class PersonalHistoryStore private constructor(context: Context) :
             "check" to listOf("it", "with", "on", "the", "if", "that"),
             "that" to listOf("you", "we", "is", "was", "it", "sounds"),
             "if" to listOf("you", "we", "it", "there", "they", "anything"),
-            "my" to listOf("phone", "place", "way", "car", "friend", "room"),
+            "my" to listOf("name", "phone", "place", "way", "car", "friend", "room"),
             "i" to listOf("am", "was", "will", "just", "think", "forgot"),
             "i'm" to listOf("in", "on", "at", "going", "not", "sorry"),
             "it" to listOf("was", "is", "will", "looks", "sounds", "takes"),
