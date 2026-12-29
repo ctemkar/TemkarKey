@@ -14,3 +14,12 @@ Run on Mac, iPhone, and Android. A version is NOT done until every row passes on
 - [ ] Permission: exactly one Accessibility toggle; no Full Disk Access / Automation / Choose Apps to Control dialog (fresh TCC: tccutil reset Accessibility com.local.inputmethod.TemkarKeys, relaunch, Give Permission)
 - [ ] Installer launches the app, verifies process + log line, TIS parent + .en (count 2 is correct), no duplicate picker entries
 - [ ] Zero warnings build (Xcode + CI)
+
+## Height / clipping (iPhone; also check Android)
+
+- [ ] Empty field: phrase bar AND word bar fully visible (no text cut off by the Q row)
+- [ ] While typing: both bars stay fully visible
+- [ ] Sizes S, L, XL, portrait and landscape; phrase list open and closed: no clipping
+- [ ] Switch apps / reopen the keyboard: bars still full height, bottom key row not cut off
+- [ ] Xcode console: no "Unable to simultaneously satisfy constraints" from the keyboard
+- [ ] CI: `Tests/ios_layout.swift` passes

@@ -13,8 +13,8 @@ settings:
     # the keychain group follows whichever team signs the build. See README
     # "iOS signing (local)" for the full setup, incl. XcodeGen regeneration.
     DEVELOPMENT_TEAM: ""
-    CURRENT_PROJECT_VERSION: "202612271129"
-    MARKETING_VERSION: "1.71"
+    CURRENT_PROJECT_VERSION: "202612290455"
+    MARKETING_VERSION: "1.76"
 targets:
   AIKeyboardiOS:
     type: application

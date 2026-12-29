@@ -28,6 +28,7 @@
 		A481838095FBBD881C6B8799 /* AIKeyboardiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC825AADAFAEBAA573526130 /* AIKeyboardiOSApp.swift */; };
 		B73CB425163186A204AED102 /* PersonalHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A732E0C3C1AD397A45484E9 /* PersonalHistoryStore.swift */; };
 		BEFBEA264F614ACD341352F5 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69C1619DD4AE301FDDA4552B /* KeyboardViewController.swift */; };
+		7A1C3E5F9B2D4086A1F3C5E7 /* KeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2D4F60AC3E5197B204D6F8 /* KeyboardLayout.swift */; };
 		CAEF56CC5C432269E670DD97 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 2B20FE36FE98284D2958490E /* libsqlite3.tbd */; };
 AA1111111111111111111102 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA1111111111111111111101 /* PrivacyInfo.xcprivacy */; };
 		AA1111111111111111111202 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA1111111111111111111201 /* PrivacyInfo.xcprivacy */; };
@@ -96,6 +97,7 @@ AA1111111111111111111102 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBu
 		546E789DE5945C2C152F443C /* AIKeyboardExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AIKeyboardExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5832674D8C1239BA1B879213 /* AIKeyboardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AIKeyboardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		69C1619DD4AE301FDDA4552B /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		8B2D4F60AC3E5197B204D6F8 /* KeyboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardLayout.swift; sourceTree = "<group>"; };
 		767934037149737F7BC3575F /* llama.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = llama.xcframework; path = ../Deps/llama.xcframework; sourceTree = "<group>"; };
 		87438C698E2DEDAD40BB260C /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		913F74B090BAAE166D4155AA /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@ AA1111111111111111111101 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; 
 				338CAC2201B19DDCB29F571D /* en_words_freq.txt */,
 				AA1111111111111111111201 /* PrivacyInfo.xcprivacy */,
 				F913256E4276D39CC9D47D03 /* Info.plist */,
+				8B2D4F60AC3E5197B204D6F8 /* KeyboardLayout.swift */,
 				69C1619DD4AE301FDDA4552B /* KeyboardViewController.swift */,
 				B11AACFBE387ABD5475DA43F /* uncensored_words.zlib */,
 			);
@@ -485,6 +488,7 @@ AA1111111111111111111303 /* Resources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7A1C3E5F9B2D4086A1F3C5E7 /* KeyboardLayout.swift in Sources */,
 				BEFBEA264F614ACD341352F5 /* KeyboardViewController.swift in Sources */,
 				9291B15A334FFB493DF8BA28 /* PersonalHistoryStore.swift in Sources */,
 				AC1690000000000000000003 /* SentenceCapitalization.swift in Sources */, 
@@ -653,7 +657,7 @@ AA1111111111111111111303 /* Resources */ = {
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 202612271129;
+				CURRENT_PROJECT_VERSION = 202612290455;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -674,7 +678,7 @@ AA1111111111111111111303 /* Resources */ = {
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.71;
+				MARKETING_VERSION = 1.76;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -747,7 +751,7 @@ AA1111111111111111111303 /* Resources */ = {
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 202612271129;
+				CURRENT_PROJECT_VERSION = 202612290455;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -762,7 +766,7 @@ AA1111111111111111111303 /* Resources */ = {
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.71;
+				MARKETING_VERSION = 1.76;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

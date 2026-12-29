@@ -1,5 +1,12 @@
 # TemkarKeys changelog
 
+## v1.76 - 2026-12-29
+
+- iPhone: fix the clipped candidate bar (only the tops of the phrase pills showed above the Q row). Likely root cause: the whole vertical chain (bars, key rows, keyboard bottom) was required, so a shorter-than-requested or zero-height layout pass made it unsatisfiable and UIKit dropped a bar constraint. Now only the key rows' bottom pin can give way. Not yet verified on a device.
+- iPhone: the menu's "Phrase list" checkmark now follows the toggle.
+- Add a keyboard height/clipping layout test (macOS CI) and checklist rows.
+- iOS MARKETING_VERSION synced with VERSION (was 1.71, also shown in the version pill).
+
 ## v1.74 - 2026-12-28
 
 - Context-aware suggestions: typed "My what" no longer offers "whatever/whatso" words or unrelated "Whatever happens..." / "What is..." phrases. Phrase ranking now matches the full typed sentence (word-only matches only at sentence start; mid-sentence phrases must agree with context-aware word suggestions), and after a possessive (my/your/his/her/our/their) the word row offers nouns such as WhatsApp/name/number. Synthetic "My what" regression test added.
