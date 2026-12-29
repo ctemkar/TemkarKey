@@ -86,7 +86,8 @@ check("untrusted-not-captured", !WindowContextReader.captureResult(trusted: fals
 for _ in 0..<10 { fresh.recordWord("done", previousWord: "") }
 fresh.flush()
 setenv("HPDB", "1", 1)
-let engine = PredictorEngine(store: fresh)
+// Secure Event Input is system-wide and may be enabled by another app on the CI Mac.
+let engine = PredictorEngine(store: fresh, secureInput: { false })
 func predict(_ sentence: String, _ previous: String, _ prefix: String) -> [String] {
     nonisolated(unsafe) var result: [String]? = nil
     engine.predictSentences(sentence: sentence, previousContext: previous, prefix: prefix, previousWord: nil) { result = $0 }
@@ -96,7 +97,7 @@ func predict(_ sentence: String, _ previous: String, _ prefix: String) -> [Strin
     }
     return result ?? []
 }
-let rankedEngine = PredictorEngine(store: rankedStore)
+let rankedEngine = PredictorEngine(store: rankedStore, secureInput: { false })
 func predictRanked(_ sentence: String, prefix: String) -> [String] {
     nonisolated(unsafe) var result: [String]? = nil
     rankedEngine.predictSentences(sentence: sentence, prefix: prefix, previousWord: nil) { result = $0 }
@@ -108,6 +109,9 @@ func predictRanked(_ sentence: String, prefix: String) -> [String] {
 }
 check("ranked-row-unrelated-context", Array(predictRanked("Please check the ", prefix: "").prefix(5)) != expectedRank)
 check("ranked-row-mid-sentence", Array(predictRanked("I am waiting for people t", prefix: "t").prefix(5)) != expectedRank)
+for _ in 0..<30 { rankedStore.recordSentence("Good morning", learnTokens: false) }
+rankedStore.flush()
+check("personal-greeting-fixture", rankedStore.topPhraseSentences(allowPersonal: true).contains("Good morning"))
 let dRow = predict("d", "", "d")
 check("frequent-done-top-three", dRow.prefix(3).contains { $0.lowercased() == "done" }, "\(dRow)")
 let doneRow = predict("done", "", "done")
@@ -124,6 +128,18 @@ check("window-context-done-pinned", windowPinnedRow.first == "Done" && windowFie
 setenv("AIKEYBOARD_TEST_INCOMING", "How are you?", 1)
 let replyRow = predict("", "", "")
 check("incoming-reply-not-greeting", replyRow.contains("I am good, thanks") && !replyRow.contains("Good morning"), "\(replyRow)")
+let learnedReplyRow = predictRanked("", prefix: "")
+let learnedPhrases = learnedReplyRow.filter { $0.contains(" ") }
+check("incoming-reply-before-personal", learnedPhrases.first == "I am good, thanks", "\(learnedReplyRow)")
+check("incoming-reply-no-greeting", !learnedReplyRow.contains { ["Good morning", "Good afternoon", "Good evening"].contains($0) }, "\(learnedReplyRow)")
+let secureEngine = PredictorEngine(store: rankedStore, secureInput: { true })
+nonisolated(unsafe) var secureRow: [String]? = nil
+secureEngine.predictSentences(sentence: "", prefix: "", previousWord: nil) { secureRow = $0 }
+let secureDeadline = Date().addingTimeInterval(6)
+while secureRow == nil && Date() < secureDeadline {
+    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+}
+check("secure-input-suppresses-phrases", secureRow != nil && secureRow!.allSatisfy { !$0.contains(" ") }, "\(secureRow ?? [])")
 unsetenv("AIKEYBOARD_TEST_INCOMING")
 unsetenv("HPDB")
 if failures > 0 { print("FAILURES \(failures)"); exit(1) }
