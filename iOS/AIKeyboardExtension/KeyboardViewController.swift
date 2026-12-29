@@ -2232,7 +2232,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static func effectiveAutocap(type: UITextAutocapitalizationType?, keyboardType: UIKeyboardType?, secure: Bool) -> UITextAutocapitalizationType {
         if secure { return .none }
         // v1.25: .twitter is used by chat/social message boxes, so it keeps sentence auto-cap.
-        if let k = keyboardType, [.URL, .emailAddress, .webSearch].contains(k) { return type == .none || type == nil ? .none : type! }
+        if let k = keyboardType, [.URL, .emailAddress, .webSearch].contains(k) { return type == . some(.none)  || type == nil ? .none : type! }
         guard let t = type, t != .none else { return .sentences }
         return t
     }
