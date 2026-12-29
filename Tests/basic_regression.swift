@@ -77,9 +77,9 @@ check("v179-my-space", CandidatePanelDecision.shouldPredict(prefix: "", sentence
 check("v179-hi-space", CandidatePanelDecision.shouldPredict(prefix: "", sentence: "Hi "))
 check("v179-i-space", CandidatePanelDecision.shouldPredict(prefix: "", sentence: "I "))
 check("v179-empty-no-predict", !CandidatePanelDecision.shouldPredict(prefix: "", sentence: "  "))
-check("v179-difi-case", CandidateCasing.normalize("difficult", typedPrefix: "Difi", context: "Difi") == "Difficult")
-check("v179-pla-case", CandidateCasing.normalize("Plan", typedPrefix: "pla", context: "pla") == "plan")
-check("v179-Pla-case", CandidateCasing.normalize("plan", typedPrefix: "Pla", context: "Pla") == "Plan")
+check("v179-difi-case", CandidateCasing.normalize(candidate: "difficult", typedPrefix: "Difi", context: "Difi") == "Difficult")
+check("v179-pla-case", CandidateCasing.normalize(candidate: "Plan", typedPrefix: "pla", context: "pla") == "plan")
+check("v179-Pla-case", CandidateCasing.normalize(candidate: "plan", typedPrefix: "Pla", context: "Pla") == "Plan")
 print(failures == 0 ? "BASIC REGRESSION: ALL PASS" : "BASIC REGRESSION: \(failures) FAILURES")
 if failures > 0 { exit(1) }
 } }
