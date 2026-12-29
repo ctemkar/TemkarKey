@@ -663,8 +663,8 @@ final class AIKeyboardController: IMKInputController {
                   let up = CGEvent(keyboardEventSource: src, virtualKey: 0x33, keyDown: false) else { return false }
             down.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
             up.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
+            down.post(tap: .cghidEventTap) // tcc-allow: gated by CGPreflightPostEventAccess above, never requests
+            up.post(tap: .cghidEventTap) // tcc-allow: same gate
         }
         for u in units {
             var ch = u
@@ -675,8 +675,8 @@ final class AIKeyboardController: IMKInputController {
             up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch)
             down.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
             up.setIntegerValueField(.eventSourceUserData, value: autocorrectEventTag)
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
+            down.post(tap: .cghidEventTap) // tcc-allow: gated by CGPreflightPostEventAccess above, never requests
+            up.post(tap: .cghidEventTap) // tcc-allow: same gate
         }
         return true
     }

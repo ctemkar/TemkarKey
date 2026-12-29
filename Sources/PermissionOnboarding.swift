@@ -3,9 +3,9 @@ import ApplicationServices
 import Carbon
 
 /// v1.72 one-click setup: a single window with ONE big "Give Permission"
-/// button. Clicking it triggers the Accessibility prompt AND opens the
-/// Accessibility pane directly (TemkarKeys is already in the list); the
-/// user flips the toggle and this window auto-detects trust, shows Done,
+/// button. Clicking it only opens the Accessibility pane (no system prompt);
+/// the user adds TemkarKeys with "+" if it is not listed, flips the toggle,
+/// and this window auto-detects trust, shows Done,
 /// and closes. No step cards, no other buttons. The input-source hint is
 /// auto-checked and only appears when TemkarKeys is not yet enabled.
 @MainActor
@@ -34,7 +34,6 @@ final class PermissionOnboardingWindow: NSWindowController {
         givePermissionButton.action = #selector(givePermission)
         givePermissionButton.bezelStyle = .rounded
         givePermissionButton.font = .boldSystemFont(ofSize: 18)
-        givePermissionButton.keyEquivalent = "\r"
         givePermissionButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
 
         let stack = NSStackView(views: [title, statusLabel, givePermissionButton, hintLabel])
@@ -48,6 +47,7 @@ final class PermissionOnboardingWindow: NSWindowController {
                 stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
                 stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
                 stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 28),
+                statusLabel.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
                 givePermissionButton.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
                 givePermissionButton.trailingAnchor.constraint(equalTo: stack.trailingAnchor)
             ])
@@ -88,21 +88,13 @@ final class PermissionOnboardingWindow: NSWindowController {
         }
     }
 
-    /// Deliberately a no-op in v1.72: nothing prompts before the user's
-    /// one click on "Give Permission".
-    static func requestInitialTrustIfNeeded() {}
-
     static func refreshIfVisible() {
         if shared?.window?.isVisible == true { shared?.refresh() }
     }
 
     @objc private func givePermission() {
         clicked = true
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        if let url = URL(string: OneClickPermission.accessibilitySettingsURL) {
-            NSWorkspace.shared.open(url)
-        }
+        AccessibilityGrantCoordinator.shared.givePermissionClicked()
         refresh()
     }
 
@@ -122,10 +114,10 @@ final class PermissionOnboardingWindow: NSWindowController {
         hintLabel.stringValue = "Also add the keyboard once: System Settings \u{2192} Keyboard \u{2192} Input Sources \u{2192} + \u{2192} TemkarKeys."
         switch OneClickPermission.phase(trusted: trusted, clicked: clicked) {
         case .needsPermission:
-            statusLabel.stringValue = "One click, then flip the TemkarKeys toggle on. That's it."
+            statusLabel.stringValue = "Open Accessibility settings, then turn TemkarKeys on."
             givePermissionButton.isHidden = false
         case .waitingForToggle:
-            statusLabel.stringValue = "Now flip the TemkarKeys toggle on in Accessibility. This window finishes by itself."
+            statusLabel.stringValue = "In Accessibility, turn TemkarKeys on. Not listed? Click +, press \u{21E7}\u{2318}G, enter ~/Library/Input Methods/ and open TemkarKeys."
             givePermissionButton.isHidden = true
         case .done:
             statusLabel.stringValue = "\u{2713} Done \u{2014} TemkarKeys has permission."

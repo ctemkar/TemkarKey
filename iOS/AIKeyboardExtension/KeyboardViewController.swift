@@ -153,7 +153,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var keyboardSize: KeyboardSize = KeyboardViewController.loadKeyboardSize()
     private var keyboardHeightConstraint: NSLayoutConstraint?
     private var candidateHeightConstraint: NSLayoutConstraint?
-    private var phraseHeightConstraint: NSLayoutConstraint?
+    private var verticalLayout: KeyboardLayout.Vertical?
     private var phraseTopConstraint: NSLayoutConstraint?
 
     private let sharedStore = PersonalHistoryStore.shared
@@ -561,7 +561,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         hostHeight.priority = UILayoutPriority(999)
         candidateHeightConstraint = vertical.wordHeight
         phraseTopConstraint = vertical.wordTop
-        phraseHeightConstraint = vertical.phraseHeight
+        verticalLayout = vertical
         keyboardHeightConstraint = hostHeight
         preferredContentSize = CGSize(width: 0, height: totalHeight)
 
@@ -1712,7 +1712,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
 
         phraseTopConstraint?.constant = KeyboardLayout.barGap
-        phraseHeightConstraint?.constant = KeyboardLayout.phraseHeight(listMode: isPhraseListMode)
+        if let verticalLayout { KeyboardLayout.setListMode(isPhraseListMode, verticalLayout) }
         let total = KeyboardLayout.totalHeight(candidate: keyboardSize.candidateHeight, keys: keyboardSize.keyboardHeight, listMode: isPhraseListMode)
         let hostView: UIView = inputView ?? view
         if keyboardHeightConstraint?.constant != total {
@@ -1917,7 +1917,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         phraseScrollView.isHidden = false
         phraseScrollView.alpha = 0.0
         phraseTopConstraint?.constant = KeyboardLayout.barGap
-        phraseHeightConstraint?.constant = KeyboardLayout.phraseHeight(listMode: isPhraseListMode)
+        if let verticalLayout { KeyboardLayout.setListMode(isPhraseListMode, verticalLayout) }
         let total = KeyboardLayout.totalHeight(candidate: keyboardSize.candidateHeight, keys: keyboardSize.keyboardHeight, listMode: isPhraseListMode)
         if keyboardHeightConstraint?.constant != total {
             keyboardHeightConstraint?.constant = total

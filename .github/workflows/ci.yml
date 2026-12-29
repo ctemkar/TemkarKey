@@ -21,6 +21,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 jobs:
+  tcc-guard:
+    name: TCC trigger guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No privacy-prompt triggers in shipped code or installer
+        run: bash scripts/check_no_tcc_triggers.sh && bash Tests/tcc_guard.sh
   macos-core:
     name: mac core logic (self-hosted chetan-macbook)
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKeys'
@@ -28,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shell script syntax
-        run: bash -n build.sh install.sh install_bundle.sh Tests/install_migration.sh Tests/run_tests.sh Tests/run_ci_macos.sh
+        run: bash -n build.sh install.sh install_bundle.sh cleanup_duplicates.sh scripts/check_no_tcc_triggers.sh Tests/install_migration.sh Tests/cleanup_duplicates.sh Tests/tcc_guard.sh Tests/run_tests.sh Tests/run_ci_macos.sh
       - name: Guard public iOS signing config (no hardcoded team)
         run: |
           grep -q '$(AppIdentifierPrefix)' iOS/AIKeyboard.entitlements

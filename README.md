@@ -34,14 +34,15 @@ expectations. When you change a rule on one platform, check the others.
 ```
 
 The installer copies the previous local history and preferences when the new
-locations do not exist, replaces the old input-method bundle, and creates a
-`~/Applications/TemkarKeys.app` link. The renamed app is a new input source:
+locations do not exist and replaces the old input-method bundle. The renamed app is a new input source:
 select it again and grant Accessibility access again.
 
 Then enable TemkarKeys in System Settings -> Keyboard -> Input Sources and
 grant Accessibility permission when asked. If the menu bar shows **TemkarKeys ⚠**,
-open its menu and select **Grant Accessibility Access…** to prompt macOS and open System Settings.
-Enable TemkarKeys under **Privacy & Security > Accessibility**;
+open its menu and select **Grant Accessibility Access…** to open the setup window, then click
+**Give Permission**, which only opens the pane (TemkarKeys raises no permission dialog).
+Enable TemkarKeys under **Privacy & Security > Accessibility**. If it is not listed,
+click **+**, press ⇧⌘G, enter `~/Library/Input Methods/` and open `TemkarKeys.app`;
 check the permission again after reinstalling. The warning clears when access
 is granted. Typing remains available without it, but window context for replies
 is unavailable. Restart or re-select the input method if needed. Note: `install.sh` force-kills

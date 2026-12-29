@@ -83,21 +83,29 @@ final class WindowContextReader: @unchecked Sendable {
             save("", pid: frontApp.processIdentifier, captured: false, reason: "secure field")
             return ""
         }
-        let trusted = AXIsProcessTrusted()
+        var parts: [String] = []
+        if let appName = frontApp.localizedName, !appName.isEmpty {
+            parts.append("App: \(appName)")
+        }
+        // TCC gate: without trust, make no Accessibility call on any other app.
+        guard AXIsProcessTrusted() else {
+            let summary = parts.joined(separator: " | ")
+            let result = Self.captureResult(trusted: false, hasWindow: false, textCount: 0)
+            save(summary, pid: frontApp.processIdentifier, captured: result.captured, reason: result.reason)
+            return summary
+        }
         let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
         AXUIElementSetMessagingTimeout(appElement, 0.15)
-        let currentWindow = trusted ? windowForApp(appElement) : nil
-        if trusted {
-            var focusedRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-               let focusedRef, stringAttribute(kAXSubroleAttribute, on: focusedRef as! AXUIElement) == (kAXSecureTextFieldSubrole as String) {
-                save("", pid: frontApp.processIdentifier, captured: false, reason: "secure field")
-                return ""
-            }
+        let currentWindow = windowForApp(appElement)
+        var focusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+           let focusedRef, stringAttribute(kAXSubroleAttribute, on: focusedRef as! AXUIElement) == (kAXSecureTextFieldSubrole as String) {
+            save("", pid: frontApp.processIdentifier, captured: false, reason: "secure field")
+            return ""
         }
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
-        if !forceRefresh, trusted, let currentWindow, let cachedWindow, CFEqual(currentWindow, cachedWindow),
+        if !forceRefresh, let currentWindow, let cachedWindow, CFEqual(currentWindow, cachedWindow),
            cachedPID == frontApp.processIdentifier, now - lastFetchTime < (captured ? 1.5 : 0.3) {
             let result = cachedContext
             lock.unlock()
@@ -105,65 +113,58 @@ final class WindowContextReader: @unchecked Sendable {
         }
         lock.unlock()
 
-        var parts: [String] = []
-        if let appName = frontApp.localizedName, !appName.isEmpty {
-            parts.append("App: \(appName)")
-        }
-
         var foundWindow = false
         var usedWindow: AXUIElement?
         var snippets: [String] = []
         var secure = false
-        if trusted {
-            // Chromium / Electron apps (Grok Bot, Slack, Discord, Chrome) only build their accessibility tree when asked.
-            if !axEnabledPIDs.contains(frontApp.processIdentifier) {
+        // Chromium / Electron apps (Grok Bot, Slack, Discord, Chrome) only build their accessibility tree when asked.
+        if !axEnabledPIDs.contains(frontApp.processIdentifier) {
+            AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            axEnabledPIDs.insert(frontApp.processIdentifier)
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        for attempt in 0...2 {
+            if attempt > 0 {
+                Thread.sleep(forTimeInterval: 0.15 * Double(attempt))
                 AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-                AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-                axEnabledPIDs.insert(frontApp.processIdentifier)
-                Thread.sleep(forTimeInterval: 0.15)
             }
-            for attempt in 0...2 {
-                if attempt > 0 {
-                    Thread.sleep(forTimeInterval: 0.15 * Double(attempt))
-                    AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-                }
-                guard let win = windowForApp(appElement) else { continue }
-                foundWindow = true
-                usedWindow = win
-                if attempt == 0, let title = stringAttribute(kAXTitleAttribute, on: win), !title.isEmpty {
-                    parts.append("Window: \(String(title.prefix(80)))")
-                }
-
-                var focusedRef: CFTypeRef?
-                var focusedElement: AXUIElement?
-                if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-                   let focusedEl = focusedRef {
-                    let el = focusedEl as! AXUIElement
-                    focusedElement = el
-                    if stringAttribute(kAXSubroleAttribute, on: el) == (kAXSecureTextFieldSubrole as String) {
-                        secure = true
-                        break
-                    }
-                    let focusedHint = stringAttribute(kAXPlaceholderValueAttribute, on: el)
-                        ?? stringAttribute(kAXDescriptionAttribute, on: el)
-                        ?? stringAttribute(kAXTitleAttribute, on: el)
-                    if attempt == 0, let focusedHint, !focusedHint.isEmpty {
-                        parts.append("Field: \(String(focusedHint.prefix(60)))")
-                    }
-                    if attempt == 0, let focusedVal = stringAttribute(kAXValueAttribute, on: el), focusedVal.count >= 4 {
-                        let single = focusedVal.replacingOccurrences(of: "\n", with: " ")
-                        parts.append("Focused: \(String(single.suffix(120)))")
-                    }
-                }
-
-                // Collect recent visible text snippets from the window (e.g. recent chat lines)
-                // The other person's messages: skip the field being typed in and secure fields.
-                var visited = 0
-                collectVisibleText(from: win, depth: 0, maxDepth: 70, skip: focusedElement, into: &snippets,
-                                   visited: &visited, deadline: CFAbsoluteTimeGetCurrent() + 0.8)
-                snippets = Self.cleanWindowTexts(snippets)
-                if !snippets.isEmpty { break }
+            guard let win = windowForApp(appElement) else { continue }
+            foundWindow = true
+            usedWindow = win
+            if attempt == 0, let title = stringAttribute(kAXTitleAttribute, on: win), !title.isEmpty {
+                parts.append("Window: \(String(title.prefix(80)))")
             }
+
+            var focusedRef: CFTypeRef?
+            var focusedElement: AXUIElement?
+            if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+               let focusedEl = focusedRef {
+                let el = focusedEl as! AXUIElement
+                focusedElement = el
+                if stringAttribute(kAXSubroleAttribute, on: el) == (kAXSecureTextFieldSubrole as String) {
+                    secure = true
+                    break
+                }
+                let focusedHint = stringAttribute(kAXPlaceholderValueAttribute, on: el)
+                    ?? stringAttribute(kAXDescriptionAttribute, on: el)
+                    ?? stringAttribute(kAXTitleAttribute, on: el)
+                if attempt == 0, let focusedHint, !focusedHint.isEmpty {
+                    parts.append("Field: \(String(focusedHint.prefix(60)))")
+                }
+                if attempt == 0, let focusedVal = stringAttribute(kAXValueAttribute, on: el), focusedVal.count >= 4 {
+                    let single = focusedVal.replacingOccurrences(of: "\n", with: " ")
+                    parts.append("Focused: \(String(single.suffix(120)))")
+                }
+            }
+
+            // Collect recent visible text snippets from the window (e.g. recent chat lines)
+            // The other person's messages: skip the field being typed in and secure fields.
+            var visited = 0
+            collectVisibleText(from: win, depth: 0, maxDepth: 70, skip: focusedElement, into: &snippets,
+                               visited: &visited, deadline: CFAbsoluteTimeGetCurrent() + 0.8)
+            snippets = Self.cleanWindowTexts(snippets)
+            if !snippets.isEmpty { break }
         }
 
         if secure {
@@ -176,18 +177,19 @@ final class WindowContextReader: @unchecked Sendable {
             parts.append("Visible: \(joined.count <= 1400 ? joined : String(joined.prefix(400)) + " | " + String(joined.suffix(1000)))")
         }
         // 1.7: a notification banner from this same app ("Anna: Are you free at 5?") is the newest incoming message.
-        if trusted, let appName = frontApp.localizedName, let banner = latestBanner(forAppNamed: appName) {
+        if let appName = frontApp.localizedName, let banner = latestBanner(forAppNamed: appName) {
             if !parts.contains(where: { $0.hasPrefix("Visible: ") }) { parts.append("Visible: " + banner) } else { parts.append(banner) }
             snippets.append(banner)
         }
         let summary = parts.joined(separator: " | ")
-        let result = Self.captureResult(trusted: trusted, hasWindow: foundWindow, textCount: snippets.count)
+        let result = Self.captureResult(trusted: true, hasWindow: foundWindow, textCount: snippets.count)
         save(summary, pid: frontApp.processIdentifier, window: usedWindow, captured: result.captured, reason: result.reason)
         return summary
     }
 
     /// Text of the newest Notification Center banner, only when it belongs to the frontmost app. Never stored or logged.
     private func latestBanner(forAppNamed appName: String) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
         guard let nc = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first else { return nil }
         let el = AXUIElementCreateApplication(nc.processIdentifier)
         AXUIElementSetMessagingTimeout(el, 0.25)
@@ -270,48 +272,23 @@ final class WindowContextReader: @unchecked Sendable {
     }
 }
 
-// MARK: - Accessibility grant (v1.64)
-// Root cause of the v1.63 device failure: the trust prompt and the status
-// item were created in AppDelegate.main() before NSApplication.run(), in an
-// LSBackgroundOnly input-method process that is never the active app and
-// received no user gesture, so macOS suppressed the prompt (the app never
-// even appeared in the Accessibility list) and the status item did not
-// surface. The IMK menu() override was wired, but nothing reachable
-// triggered it. The grant path below therefore (a) re-requests trust from
-// activateServer / the first keystroke, throttled to once per launch and
-// once per day, and (b) relies primarily on a user click in the candidate
-// panel banner, which surfaces the prompt reliably.
+// MARK: - Accessibility grant (v1.77)
+// TCC rule: the app never asks macOS to show a permission dialog. "Give
+// Permission" only opens the Accessibility pane; trust is read with
+// AXIsProcessTrusted(). scripts/check_no_tcc_triggers.sh enforces this.
 
 enum AccessibilityGrant {
     static let settingsURLString = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
     static let bannerTitle = "Enable Accessibility for replies"
-    static let lastRequestDayKey = "accessibilityTrustLastRequestDay"
 
     enum Trigger: String {
-        case activateServer
-        case firstKeystroke
+        case givePermission
         case bannerClick
         case menu
-        var isUserInitiated: Bool { self == .bannerClick || self == .menu }
     }
 
     struct State: Equatable {
-        var requestedThisLaunch = false
-        var lastRequestDay: String? = nil
         var bannerDismissedThisSession = false
-    }
-
-    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-
-    /// Automatic triggers: at most once per launch and once per day.
-    /// User-initiated triggers (banner/menu click) always prompt.
-    static func shouldRequestTrust(trusted: Bool, trigger: Trigger, state: State, today: String) -> Bool {
-        if trusted { return false }
-        if trigger.isUserInitiated { return true }
-        return !state.requestedThisLaunch && state.lastRequestDay != today
     }
 
     static func shouldShowBanner(trusted: Bool, state: State) -> Bool {
@@ -342,13 +319,10 @@ enum AccessibilityGrant {
 final class AccessibilityGrantCoordinator {
     static let shared = AccessibilityGrantCoordinator()
     private let lock = NSLock()
-    private var state: AccessibilityGrant.State
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        state = AccessibilityGrant.State(lastRequestDay: defaults.string(forKey: AccessibilityGrant.lastRequestDayKey))
-    }
+    private var state = AccessibilityGrant.State()
+    /// Set by AppDelegate: banner/menu clicks open the setup window, which
+    /// holds the one "Give Permission" button.
+    @MainActor var openSetup: (() -> Void)?
 
     var isTrusted: Bool { AXIsProcessTrusted() }
     // Only the installed input-method bundle may prompt/show the banner;
@@ -365,35 +339,29 @@ final class AccessibilityGrantCoordinator {
         state.bannerDismissedThisSession = true
     }
 
-    /// Throttled automatic request (activateServer / first keystroke).
-    /// Returns true when a prompt was actually issued.
-    @discardableResult
-    func requestTrustIfNeeded(trigger: AccessibilityGrant.Trigger) -> Bool {
-        guard isRealAppBundle else { return false }
-        let trustedBefore = isTrusted
-        let today = AccessibilityGrant.dayKey(for: Date())
-        lock.lock()
-        let allowed = AccessibilityGrant.shouldRequestTrust(trusted: trustedBefore, trigger: trigger, state: state, today: today)
-        if allowed {
-            state.requestedThisLaunch = true
-            state.lastRequestDay = today
-        }
-        let banner = AccessibilityGrant.shouldShowBanner(trusted: trustedBefore, state: state)
-        lock.unlock()
-        guard allowed else { return false }
-        defaults.set(today, forKey: AccessibilityGrant.lastRequestDayKey)
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary // v1.75 TCC: never auto-prompt; only user-initiated Give Permission prompts, then Accessibility toggle only
-        let trustedAfter = AXIsProcessTrustedWithOptions(options)
+    /// The "Give Permission" button: only opens the Accessibility pane. If
+    /// TemkarKeys is not listed there, the user adds it once with "+".
+    @MainActor
+    func givePermissionClicked() {
+        guard isRealAppBundle else { return }
+        let trusted = isTrusted
         AccessibilityGrant.appendDiagnostic(AccessibilityGrant.diagnosticFields(
-            trigger: trigger, trustedBefore: trustedBefore, trustedAfter: trustedAfter,
-            prompted: false, bannerVisible: banner))
-        return true
+            trigger: .givePermission, trustedBefore: trusted, trustedAfter: trusted,
+            prompted: false, bannerVisible: false))
+        openAccessibilityPane()
     }
 
-    /// User clicked the banner (or menu item): prompt from the click, then
-    /// open the Accessibility pane so the user can flip the toggle.
+    /// Banner or menu click: never prompts.
+    @MainActor
     func userInitiatedGrant(trigger: AccessibilityGrant.Trigger) {
-        requestTrustIfNeeded(trigger: trigger)
+        guard isRealAppBundle else { return }
+        AccessibilityGrant.appendDiagnostic(AccessibilityGrant.diagnosticFields(
+            trigger: trigger, trustedBefore: isTrusted, trustedAfter: isTrusted,
+            prompted: false, bannerVisible: shouldShowBanner))
+        if let openSetup { openSetup() } else { openAccessibilityPane() }
+    }
+
+    private func openAccessibilityPane() {
         if let url = URL(string: AccessibilityGrant.settingsURLString) {
             NSWorkspace.shared.open(url)
         }
