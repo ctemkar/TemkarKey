@@ -11,9 +11,8 @@ signing, permissions, and privacy are settled before any submission.
       `com.local.inputmethod.TemkarKeys` on macOS). Changing it creates a
       new app, a new store listing, and duplicate permission entries.
 - [ ] One permission entry: exactly one TemkarKeys entry in every OS
-      permission list. On macOS this needs stable code signing (below)
-      plus `tccutil reset Accessibility com.local.inputmethod.TemkarKeys`
-      in the installer before the one-click prompt (done in v1.72).
+      permission list. On macOS this needs stable code signing (below);
+      the installer does not run `tccutil`.
 - [ ] Least-privilege permissions only; every permission has a user-facing
       reason string and a store declaration (below).
 - [ ] Privacy policy at a stable public URL, linked in-app and in both

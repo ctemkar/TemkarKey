@@ -56,7 +56,7 @@ swiftc -parse Sources/AppDelegate.swift Sources/PermissionOnboarding.swift iOS/A
 echo "iOS syntax OK"
 echo "CI MACOS SECTIONS DONE"
 
-# v1.75: duplicate-copy cleanup regression (stub lsregister/mdfind,
+# v1.75: duplicate-copy cleanup regression (stub lsregister,
 # temp tree only; safe on the self-hosted Mac) + installer syntax.
 bash -n install.sh install_bundle.sh cleanup_duplicates.sh Tests/cleanup_duplicates.sh
 bash Tests/cleanup_duplicates.sh
@@ -66,6 +66,6 @@ grep -q 'parent + .en' install.sh
 grep -q 'TISEnableInputSource' install.sh
 grep -q 'TISSelectInputSource' install.sh
 ! grep -q 'expected exactly 1' install.sh
-grep -q -- '-kill -r' cleanup_duplicates.sh
-grep -q 'mdfind' cleanup_duplicates.sh
 echo "v1.75 installer guards OK"
+bash scripts/check_no_tcc_triggers.sh
+bash Tests/tcc_guard.sh

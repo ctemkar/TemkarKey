@@ -84,8 +84,8 @@ fi
 # stays constant across installs. Override with TEMKARKEYS_SIGN_IDENTITY.
 # Fallback: with no Apple Development identity in the keychain we still
 # ad-hoc sign so the input method loads, but macOS may then treat each
-# install as a new app for Accessibility; install.sh resets TCC so only
-# one entry remains. Create a free Apple Development certificate in
+# install as a new app for Accessibility (remove old rows by hand with
+# "-"; the installer never resets TCC). Create a free Apple Development certificate in
 # Xcode > Settings > Accounts to get stable signing.
 SIGN_IDENTITY="${TEMKARKEYS_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_IDENTITY" ]]; then

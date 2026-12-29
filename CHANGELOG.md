@@ -1,5 +1,15 @@
 # TemkarKeys changelog
 
+## v1.77 - 2026-12-29
+
+Not yet verified on a device.
+
+- Mac: only the "Give Permission" button can raise the Accessibility prompt; the panel banner and menu open the setup window. Return no longer triggers the button.
+- Mac: no Accessibility calls to other apps until TemkarKeys is trusted.
+- Installer: duplicate cleanup searches only the install locations (no home-folder or Spotlight search, no LaunchServices database reset).
+- CI: guard against permission-prompt triggers (`scripts/check_no_tcc_triggers.sh`).
+- iPhone: the open phrase list now shrinks (and scrolls) with the keys when iOS grants less height than requested, keeping both usable.
+
 ## v1.76 - 2026-12-29
 
 - iPhone: fix the clipped candidate bar (only the tops of the phrase pills showed above the Q row). Likely root cause: the whole vertical chain (bars, key rows, keyboard bottom) was required, so a shorter-than-requested or zero-height layout pass made it unsatisfiable and UIKit dropped a bar constraint. Now only the key rows' bottom pin can give way. Not yet verified on a device.

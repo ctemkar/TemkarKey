@@ -28,13 +28,8 @@ sleep 1
 bash "$ROOT_DIR/install_bundle.sh" "$APP_SRC" "$DEST_DIR"
 xattr -dr com.apple.quarantine "$DEST_APP" 2>/dev/null || true
 
-# v1.75: remove EVERY other TemkarKeys.app/AIKeyboard.app copy
-# (mdfind + full find + LaunchServices dump: /Library/Input Methods,
-# /Applications, ~/Applications, Downloads, build dirs incl. the
-# self-hosted runner _work copy, DerivedData, Trash), print the list,
-# unregister exact paths, lsregister -kill -r AFTER deletion, re-scan,
-# kill cfprefsd/TextInputMenuAgent, fail only if a duplicate survives.
-# See cleanup_duplicates.sh for why v1.72-v1.74 cleanup never worked.
+# v1.77: remove other TemkarKeys.app/AIKeyboard.app copies from the known
+# install locations only (no home-folder or Spotlight scan: TCC prompts).
 bash "$ROOT_DIR/cleanup_duplicates.sh" "$DEST_APP" "$ROOT_DIR"
 
 # ALWAYS register, enable and select (v1.73/v1.75). TIS returns TWO

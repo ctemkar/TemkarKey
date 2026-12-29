@@ -34,7 +34,6 @@ final class PermissionOnboardingWindow: NSWindowController {
         givePermissionButton.action = #selector(givePermission)
         givePermissionButton.bezelStyle = .rounded
         givePermissionButton.font = .boldSystemFont(ofSize: 18)
-        givePermissionButton.keyEquivalent = "\r"
         givePermissionButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
 
         let stack = NSStackView(views: [title, statusLabel, givePermissionButton, hintLabel])
@@ -88,21 +87,13 @@ final class PermissionOnboardingWindow: NSWindowController {
         }
     }
 
-    /// Deliberately a no-op in v1.72: nothing prompts before the user's
-    /// one click on "Give Permission".
-    static func requestInitialTrustIfNeeded() {}
-
     static func refreshIfVisible() {
         if shared?.window?.isVisible == true { shared?.refresh() }
     }
 
     @objc private func givePermission() {
         clicked = true
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        if let url = URL(string: OneClickPermission.accessibilitySettingsURL) {
-            NSWorkspace.shared.open(url)
-        }
+        AccessibilityGrantCoordinator.shared.givePermissionClicked()
         refresh()
     }
 

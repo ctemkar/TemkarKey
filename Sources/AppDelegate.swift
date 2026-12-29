@@ -29,9 +29,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             app.setActivationPolicy(.regular)
             DispatchQueue.main.async {
                 PermissionOnboardingWindow.show()
-                DispatchQueue.main.async {
-                    PermissionOnboardingWindow.requestInitialTrustIfNeeded()
-                }
             }
             app.run()
             return
@@ -78,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.target = delegate
         menu.addItem(settings)
         statusItem?.menu = menu
-        // The separate foreground setup instance requests trust after its window appears.
+        AccessibilityGrantCoordinator.shared.openSetup = { PermissionOnboardingWindow.launchSetup() }
         refreshStatus()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in
@@ -102,16 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private static func requestAccessibilityTrust() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String : false] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-    }
-
-    @MainActor
     @objc private func openAccessibilitySettings() {
         AccessibilityGrantCoordinator.shared.userInitiatedGrant(trigger: .menu)
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
     }
 
     @MainActor

@@ -34,9 +34,8 @@ struct PermissionStepTests {
 
         let mac = source("Sources/PermissionOnboarding.swift")
         precondition(occurrences(of: "NSButton(", in: mac) == 1, "Mac setup must have exactly one button")
-        precondition(mac.contains("AXIsProcessTrustedWithOptions"))
-        precondition(mac.contains("kAXTrustedCheckOptionPrompt"))
-        precondition(mac.contains("OneClickPermission.accessibilitySettingsURL"))
+        precondition(mac.contains("AccessibilityGrantCoordinator.shared.givePermissionClicked()"))
+        precondition(!mac.contains("keyEquivalent = \"\\r\""), "Return must not trigger the permission prompt")
         precondition(mac.contains("Done"))
         for banned in ["Open Keyboard Settings", "Open Accessibility Settings", "Ask macOS", "1. Enable", "2. Allow", "3. Done"] {
             precondition(!mac.contains(banned), "Mac setup regressed to step cards: \(banned)")
