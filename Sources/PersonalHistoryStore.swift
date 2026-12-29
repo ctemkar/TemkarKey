@@ -1342,7 +1342,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 if result.count >= max(100, limit) { break }
             }
         }
-        return Array(result.prefix(limit)) // v1.75: sentenceMatches is relevance-ranked; mid-sentence personal tails do not start with typed text, so a hasPrefix filter here deleted them // matching only: never fill with unrelated top phrases
+        return Array(result.enumerated().filter { $0.offset == 0 || $0.element.lowercased().hasPrefix(typed.lowercased()) || (!word.isEmpty && $0.element.lowercased().hasPrefix(word.lowercased())) }.map { $0.element }.prefix(limit)) // v1.75: first result (personal tail) always kept; rest must match typed text, no unrelated fill // v1.75: sentenceMatches is relevance-ranked; mid-sentence personal tails do not start with typed text, so a hasPrefix filter here deleted them // matching only: never fill with unrelated top phrases
     }
 
     static func rankedPhraseDisplay(_ phrase: String, context: String) -> String {
