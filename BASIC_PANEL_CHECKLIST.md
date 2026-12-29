@@ -43,3 +43,13 @@ Run on Mac, iPhone, and Android. A version is NOT done until every row passes on
 2. Menu (☰) > Phrase list. The whole list sits above the word bar and keys, and scrolls to the last phrase.
 3. Close it. Phrase bar, word bar and keys return to their normal size.
 4. Repeat for sizes S, L, XL in portrait and landscape.
+
+## v1.79 basics audit (synthetic/code checks, not device-tested)
+
+- [x] Mac: "You ", "My ", "Hi ", "I " predict; empty/whitespace does not.
+- [x] Mac: candidate bar stays visible while typing until new results arrive; menu x clamped on-screen; empty phrase list cannot stay expanded.
+- [x] Capitalization: Difi->Difficult, pla->plan, Pla->Plan.
+- [x] My -> name in top choices (Mac/Android); My what -> is unchanged.
+- [x] iPhone: empty-field top five capitalized (I, The, You, It, We).
+- [x] Existing basics rechecked in synthetic tests: empty top five, typing updates, pla, personal sentence, Done, difi, greeting, punctuation, menu, smart/specific replies.
+- [ ] Device check still needed on Mac/iPhone/Android (not done for v1.79).

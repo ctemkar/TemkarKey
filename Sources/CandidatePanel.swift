@@ -360,12 +360,13 @@ final class CandidatePanel: NSPanel {
         more.target = self; menu.addItem(more)
         let permission = NSMenuItem(title: "Accessibility permission", action: #selector(accessibilityBannerClicked), keyEquivalent: "")
         permission.target = self; menu.addItem(permission)
-        if let view = contentView { menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.maxX - 180, y: view.bounds.maxY), in: view) }
+        if let view = contentView { menu.popUp(positioning: nil, at: NSPoint(x: max(0, view.bounds.maxX - 180), y: view.bounds.maxY), in: view) }
     }
 
     @objc private func toggleExpandedWords() { expandedMore.toggle(); refreshPanel() }
 
     @objc private func togglePhraseList() {
+        guard !allPhraseCandidates.isEmpty else { phraseListExpanded = false; return }
         phraseListExpanded.toggle()
         refreshPanel()
     }

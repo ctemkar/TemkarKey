@@ -1129,7 +1129,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         "check": ["it", "with", "on", "the", "if", "that"],
         "that": ["you", "we", "is", "was", "it", "sounds"],
         "if": ["you", "we", "it", "there", "they", "anything"],
-        "my": ["phone", "place", "way", "car", "friend", "room"],
+        "my": ["name", "phone", "place", "way", "car", "friend", "room"],
         "i": ["am", "was", "will", "just", "think", "forgot"],
         "i'm": ["in", "on", "at", "going", "not", "sorry"],
         "it": ["was", "is", "will", "looks", "sounds", "takes"],
