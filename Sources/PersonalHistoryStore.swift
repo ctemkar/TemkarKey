@@ -750,7 +750,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return lower.hasSuffix("ed") || lower.hasSuffix("en") || irregularParticiples.contains(lower)
     }
 
-    func sentenceMatches(startingWith text: String, conversationContext: String = "", limit: Int = 6) -> [String] {
+    func sentenceMatches(startingWith text: String, conversationContext: String = "", limit: Int = 6) -> [String] { let basicTokens = Self.contextTokens(text); if basicTokens.count >= 2, basicTokens[basicTokens.count - 2] == "other" { let basicPrefix = basicTokens.last ?? ""; let basicWords = Self.contextualNextWords(for: "other").filter { $0.hasPrefix(basicPrefix) }; if !basicWords.isEmpty { return Array(basicWords.prefix(limit)) } } // v1.75 basics: and all other pla -> places/platforms phrases first, not plaza please
         let currentLine = String(text.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
         let hasTrailingSpace = currentLine.last?.isWhitespace == true
         var trimmed = currentLine.trimmingCharacters(in: .whitespacesAndNewlines)
