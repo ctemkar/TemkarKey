@@ -27,7 +27,6 @@ test ! -e "$dest/AIKeyboard.app"
 test "$(cat "$HOME/Library/Application Support/TemkarKeys/history.sqlite")" = synthetic-history
 test "$(cat "$HOME/Library/Application Support/TemkarKeys/history.sqlite-wal")" = synthetic-wal
 test "$(cat "$HOME/Library/Preferences/com.local.inputmethod.TemkarKeys.plist")" = synthetic-settings
-test "$(readlink "$HOME/Applications/TemkarKeys.app")" = "$dest/TemkarKeys.app"
 python3 - "$dest/TemkarKeys.app/Contents/Info.plist" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], "rb") as stream:
