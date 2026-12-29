@@ -1021,7 +1021,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
     }
 
-    private func schedulePredictions() {
+    @MainActor private func schedulePredictions() {
         debounceTask?.cancel()
         llmTask?.cancel()
         llmTask = nil
@@ -1120,7 +1120,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 // Context with finished typos fixed, so the autocorrected word drives next-word picks
                 // even if the text proxy has not caught up with the correction yet.
                 let ctxPhrases = store.correctedContext(sentenceForPhrases)
-                let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxPhrases) : []
+                let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxPhrases) : PersonalHistoryStore.contextualNextWords(for: ctxPhrases.lowercased().hasSuffix(prefix.lowercased()) ? String(ctxPhrases.dropLast(prefix.count)) : ctxPhrases).filter { $0.lowercased().hasPrefix(prefix.lowercased()) } // v1.75 basics: other pla -> places/platforms
                 let wordMatches = store.prefixMatches(prefix: prefix, previousWord: effectivePrevWord, limit: 6, includeUncensoredFallback: false, contextBefore: ctxPhrases)
                 let uncensoredFallback = (!isKnown && prefix.count >= 3) ? PersonalHistoryStore.uncensoredPrefixMatches(prefix: prefix, limit: 4) : []
                 let fuzzyMatches = (!isKnown && prefix.count >= 2) ? store.fuzzyWordMatches(for: prefix, limit: 4) : []
