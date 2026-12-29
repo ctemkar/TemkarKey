@@ -510,8 +510,8 @@ final class PredictorEngine: @unchecked Sendable {
                     // and lead the phrase row with 1-2 valid model continuations behind recalled/reply/confirmations.
                     let expandedLLM: [String] = llm.compactMap { rawLine in
                         let line = self.store.normalizeMidSentenceCasing(context: phraseCtx, phrase: rawLine)
-                        if self.store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: snapPrefix, context: convContext) { return line }
-                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix, context: convContext) {
+                        if self.store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: snapPrefix) { return line }
+                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix) {
                             return self.store.normalizeMidSentenceCasing(context: phraseCtx, phrase: exp)
                         }
                         return nil
