@@ -39,9 +39,6 @@ old_prefs="$HOME/Library/Preferences/$old_bundle_id.plist"
 new_prefs="$HOME/Library/Preferences/$bundle_id.plist"
 if [[ -f "$old_prefs" && ! -e "$new_prefs" ]]; then cp -p "$old_prefs" "$new_prefs"; fi
 
-mkdir -p "$HOME/Applications"
-if [[ ! -e "$HOME/Applications/TemkarKeys.app" && ! -L "$HOME/Applications/TemkarKeys.app" ]]; then
-  ln -s "$dest" "$HOME/Applications/TemkarKeys.app"
-elif [[ "$(readlink "$HOME/Applications/TemkarKeys.app" || true)" != "$dest" ]]; then
-  echo "Not replacing the existing ~/Applications/TemkarKeys.app entry." >&2
-fi
+# v1.75: no ~/Applications symlink. A second registered path for the
+# same bundle is a duplicate input source; cleanup_duplicates.sh
+# removes any symlink left by older versions.
