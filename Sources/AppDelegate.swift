@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private static func requestAccessibilityTrust() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String : false] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }
 

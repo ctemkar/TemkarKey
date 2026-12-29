@@ -382,11 +382,11 @@ final class AccessibilityGrantCoordinator {
         lock.unlock()
         guard allowed else { return false }
         defaults.set(today, forKey: AccessibilityGrant.lastRequestDayKey)
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary // v1.75 TCC: never auto-prompt; only user-initiated Give Permission prompts, then Accessibility toggle only
         let trustedAfter = AXIsProcessTrustedWithOptions(options)
         AccessibilityGrant.appendDiagnostic(AccessibilityGrant.diagnosticFields(
             trigger: trigger, trustedBefore: trustedBefore, trustedAfter: trustedAfter,
-            prompted: true, bannerVisible: banner))
+            prompted: false, bannerVisible: banner))
         return true
     }
 

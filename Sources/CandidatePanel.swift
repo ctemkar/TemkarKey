@@ -308,9 +308,8 @@ final class CandidatePanel: NSPanel {
             outerStack.addArrangedSubview(rowStack)
         }
 
-        var extraContentWidth: CGFloat = 0
+        let extraContentWidth: CGFloat = 0
         if !allPhraseCandidates.isEmpty {
-            let title = phraseListExpanded ? "Close phrase list" : "All phrases (\(allPhraseCandidates.count))"
             // Phrase list lives in the candidate menu.
 
             if phraseListExpanded {

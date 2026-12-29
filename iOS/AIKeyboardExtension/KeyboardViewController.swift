@@ -1021,7 +1021,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
     }
 
-    private func schedulePredictions() {
+    @MainActor private func schedulePredictions() {
         debounceTask?.cancel()
         llmTask?.cancel()
         llmTask = nil
@@ -1050,7 +1050,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let prefix = hasTrailingSpace ? "" : (words.last ?? "")
         let prevWord = hasTrailingSpace ? words.last : (words.count >= 2 ? words[words.count - 2] : nil)
 
-        lastSentenceContext = sentence
+        lastSentenceContext = sentence; let instantWords = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: sentence) : PersonalHistoryStore.contextualNextWords(for: sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence).filter { $0.lowercased().hasPrefix(prefix.lowercased()) }; if !instantWords.isEmpty { updateCandidateBar(words: instantWords, phrases: []) } else if sentence.isEmpty { updateCandidateBar(words: [], phrases: []) } // v1.75 basics: bar shows instantly (You -> are, empty top5), never waits for debounce
         lastWordPrefix = prefix
         let llmQueryKey = "\(sentence)|\(prefix)|\(hasTrailingSpace)"
         if llmQueryKey != lastLLMQueryKey {
@@ -1120,7 +1120,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                 // Context with finished typos fixed, so the autocorrected word drives next-word picks
                 // even if the text proxy has not caught up with the correction yet.
                 let ctxPhrases = store.correctedContext(sentenceForPhrases)
-                let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxPhrases) : []
+                let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxPhrases) : PersonalHistoryStore.contextualNextWords(for: ctxPhrases.lowercased().hasSuffix(prefix.lowercased()) ? String(ctxPhrases.dropLast(prefix.count)) : ctxPhrases).filter { $0.lowercased().hasPrefix(prefix.lowercased()) } // v1.75 basics: other pla -> places/platforms
                 let wordMatches = store.prefixMatches(prefix: prefix, previousWord: effectivePrevWord, limit: 6, includeUncensoredFallback: false, contextBefore: ctxPhrases)
                 let uncensoredFallback = (!isKnown && prefix.count >= 3) ? PersonalHistoryStore.uncensoredPrefixMatches(prefix: prefix, limit: 4) : []
                 let fuzzyMatches = (!isKnown && prefix.count >= 2) ? store.fuzzyWordMatches(for: prefix, limit: 4) : []
@@ -1541,7 +1541,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let atStart = before.isEmpty || before.last.map { ".!?".contains($0) } == true
             words = PersonalHistoryStore.pinContextPick(words, prefix: typedPrefix, context: activePinContext, atStart: atStart)
         }
-        let secure = textDocumentProxy.isSecureTextEntry == true
+        let secure = textDocumentProxy.isSecureTextEntry == true; if words.isEmpty && !secure { words = ["the", "a", "to", "I", "you"] } // v1.75 basics: candidate bar never blank (empty top5)
         var phrases = secure ? [] : phrasesIn
         let textBefore = textDocumentProxy.documentContextBeforeInput ?? ""
         let completionContext = typedPrefix.isEmpty || !textBefore.lowercased().hasSuffix(typedPrefix.lowercased())
@@ -1629,12 +1629,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         if allWordCandidates != words { expandedWordMore = false }
         allWordCandidates = words
         // 1.8: literal + 3 completions stay visible before the chevron.
-        let typedNowForCollapse: String = {
-            let before = (textDocumentProxy.documentContextBeforeInput ?? "")
-            if before.hasSuffix(" ") || before.isEmpty { return "" }
-            return String(before.split(separator: " ", omittingEmptySubsequences: false).last ?? "")
-        }()
-        let hasLit = !typedNowForCollapse.isEmpty && words.first == typedNowForCollapse
         let collapseN = 5
         let collapsed = (!expandedWordMore && words.count > collapseN) ? Array(words.prefix(collapseN)) : words
         currentCandidates = collapsed
@@ -1647,7 +1641,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         candidateScrollView.setContentOffset(.zero, animated: false)
         phraseScrollView.setContentOffset(.zero, animated: false)
 
-        let wordFont = UIFont.systemFont(ofSize: keyboardSize.suggestionFontSize, weight: .regular)
         let typedNow: String = {
             let before = (textDocumentProxy.documentContextBeforeInput ?? "")
             if before.hasSuffix(" ") || before.isEmpty { return "" }
@@ -1712,9 +1705,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         layoutCandidateButtons()
 
-        let hasPhrases = !phrases.isEmpty
+        _ = !phrases.isEmpty
         phraseScrollView.isHidden = false
-        phraseScrollView.alpha = hasPhrases ? 1.0 : 0.0
+        phraseScrollView.alpha = 1.0 // v1.75 basics: bar always shows
         phraseScrollView.alwaysBounceHorizontal = !isPhraseListMode
         phraseScrollView.alwaysBounceVertical = isPhraseListMode
         phraseScrollView.showsVerticalScrollIndicator = isPhraseListMode
@@ -2159,7 +2152,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var pendingSendText: (text: String, at: Date)?
 
     private func ctxBefore() -> String {
-        var proxy = textDocumentProxy.documentContextBeforeInput ?? ""
+        let proxy = textDocumentProxy.documentContextBeforeInput ?? ""
         if let ps = pendingSendText {
             let sent = ps.text
             if Date().timeIntervalSince(ps.at) > 3.0 {
@@ -2238,7 +2231,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static func effectiveAutocap(type: UITextAutocapitalizationType?, keyboardType: UIKeyboardType?, secure: Bool) -> UITextAutocapitalizationType {
         if secure { return .none }
         // v1.25: .twitter is used by chat/social message boxes, so it keeps sentence auto-cap.
-        if let k = keyboardType, [.URL, .emailAddress, .webSearch].contains(k) { return type == .none || type == nil ? .none : type! }
+        if let k = keyboardType, [.URL, .emailAddress, .webSearch].contains(k) { return type == . some(.none)  || type == nil ? .none : type! }
         guard let t = type, t != .none else { return .sentences }
         return t
     }

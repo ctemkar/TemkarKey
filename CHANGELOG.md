@@ -386,3 +386,9 @@ N goes up by one for each build that passes e2e and is installed. Each release i
 - Collocations: "by the way", "and it worked", "I hope you are".
 - Cleaner phrases: no dangling "much and"; relaxed-trigram join check; clause-aware n-grams.
 - Status: Android e2e passed (paste and notification replies answer the sample messages); iOS sim e2e 51 PASS / 0 FAIL; installed on the iPhone 16e and the Android emulator. Mac e2e still pending (the watcher installs it once the Mac is idle); llama reply latency not measured yet.
+## v1.75 - 2026-12-29
+
+- Real-Mac root cause (Chetan terminal log): install was OK but the installer printed input sources registered: 2, expected exactly 1, and exited BEFORE launching/enabling, so the app never ran since v1.71. Count 2 is correct: parent com.local.inputmethod.TemkarKeys + mode .en. Installer now expects parent+.en, TISEnableInputSource + TISSelectInputSource, launches the app, verifies process and latest log line, and never exits on count 2. Picker greyed rows are already-enabled entries.
+- Duplicate cleanup that actually scans everywhere: cleanup_duplicates.sh uses mdfind + full find + LaunchServices dump to find every TemkarKeys.app/AIKeyboard.app (~/Library/Input Methods, /Library/Input Methods, /Applications, ~/Applications, Downloads, build dirs incl. self-hosted runner _work, DerivedData, Trash), prints the list, unregisters exact paths, removes all except the final copy, runs lsregister -kill -r after deletion, re-scans, killall TextInputMenuAgent/cfprefsd, and fails only if a duplicate survives. No more ~/Applications symlink. Regression test with stub lsregister/mdfind runs in macOS CI on the self-hosted Mac.
+
+

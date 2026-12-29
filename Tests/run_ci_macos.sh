@@ -52,3 +52,17 @@ echo "=== iOS Swift syntax (parse only) ==="
 swiftc -parse Sources/AppDelegate.swift Sources/PermissionOnboarding.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift
 echo "iOS syntax OK"
 echo "CI MACOS SECTIONS DONE"
+
+# v1.75: duplicate-copy cleanup regression (stub lsregister/mdfind,
+# temp tree only; safe on the self-hosted Mac) + installer syntax.
+bash -n install.sh install_bundle.sh cleanup_duplicates.sh Tests/cleanup_duplicates.sh
+bash Tests/cleanup_duplicates.sh
+echo "cleanup duplicates OK"
+grep -q 'cleanup_duplicates.sh' install.sh
+grep -q 'parent + .en' install.sh
+grep -q 'TISEnableInputSource' install.sh
+grep -q 'TISSelectInputSource' install.sh
+! grep -q 'expected exactly 1' install.sh
+grep -q -- '-kill -r' cleanup_duplicates.sh
+grep -q 'mdfind' cleanup_duplicates.sh
+echo "v1.75 installer guards OK"

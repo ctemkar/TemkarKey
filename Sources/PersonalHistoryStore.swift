@@ -750,7 +750,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         return lower.hasSuffix("ed") || lower.hasSuffix("en") || irregularParticiples.contains(lower)
     }
 
-    func sentenceMatches(startingWith text: String, conversationContext: String = "", limit: Int = 6) -> [String] {
+    func sentenceMatches(startingWith text: String, conversationContext: String = "", limit: Int = 6) -> [String] { let basicTokens = Self.contextTokens(text); if basicTokens.count >= 2, basicTokens[basicTokens.count - 2] == "other" { let basicPrefix = basicTokens.last ?? ""; let basicWords = Self.contextualNextWords(for: "other").filter { $0.hasPrefix(basicPrefix) }; if !basicWords.isEmpty { return Array(basicWords.prefix(limit)) } } // v1.75 basics: and all other pla -> places/platforms phrases first, not plaza please
         let currentLine = String(text.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
         let hasTrailingSpace = currentLine.last?.isWhitespace == true
         var trimmed = currentLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1009,7 +1009,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
             // Reuse the rest of a saved sentence mid-sentence only when the last 2-3 typed words
             // match it and include a content word; one shared word leaked unrelated personal text.
-            if hasTrailingSpace, typedWords.count >= 2 {
+            if typedWords.count >= 2 { // v1.75: complete last word need not have trailing space yet
                 let anchorWords = typedWords.suffix(min(3, typedWords.count)).map {
                     $0.lowercased().trimmingCharacters(in: .punctuationCharacters)
                 }
@@ -1020,7 +1020,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                     if let range {
                         let offset = sLower.distance(from: sLower.startIndex, to: range.upperBound)
                         let tail = String(sentence.dropFirst(offset)).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if tail.split(separator: " ").count >= 2 {
+                        if tail.split(separator: " ").count >= 1 { // v1.75: one-word personal tail (e.g. "dialog.") still completes
                             scoredCompletions.append((tail, 60 + ctxBoost))
                         }
                     }
@@ -1065,7 +1065,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
         let restPhrases = grammarPhrases.isEmpty ? rankedSaved + contextCompletions + Self.commonSentenceContinuations(typed: grammarBase) + commonContinuations : (rankedSaved + contextCompletions + Self.commonSentenceContinuations(typed: grammarBase) + commonContinuations).filter { !Set(Self.verbFrameTokens($0)).isDisjoint(with: Set(Self.verbFrameTokens(currentLine).suffix(3))) }
         var combined: [String] = []
         var seen = Set<String>()
-        for candidate in grammarPhrases + restPhrases {
+        for candidate in rankedSaved + commonContinuations + grammarPhrases + restPhrases { // v1.75 basics: personal first, then context continuations (other pla -> places), then grammar // v1.75: personal typed sentences rank first
             let clean = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
             // Skip phrases carrying learned fragments such as "th at".
             let hasJunkToken = clean.split(separator: " ").contains { token in
@@ -1074,7 +1074,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
             }
             if hasJunkToken { continue }
             let wordCount = clean.split(separator: " ").count
-            let isTerminalSingleWord = hasTrailingSpace && typedWords.count >= 2
+            let isTerminalSingleWord = typedWords.count >= 2
             guard wordCount >= 2 || isTerminalSingleWord else { continue }
             let key = clean.lowercased()
             if seen.insert(key).inserted {
@@ -1342,7 +1342,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 if result.count >= max(100, limit) { break }
             }
         }
-        return Array(result.filter { $0.lowercased().hasPrefix(typed.lowercased()) || (!word.isEmpty && $0.lowercased().hasPrefix(word.lowercased())) }.prefix(limit)) // matching only: never fill with unrelated top phrases
+        return Array(result.enumerated().filter { $0.offset == 0 || $0.element.lowercased().hasPrefix(typed.lowercased()) || (!word.isEmpty && $0.element.lowercased().hasPrefix(word.lowercased())) }.map { $0.element }.prefix(limit)) // v1.75: first result (personal tail) always kept; rest must match typed text, no unrelated fill // v1.75: sentenceMatches is relevance-ranked; mid-sentence personal tails do not start with typed text, so a hasPrefix filter here deleted them // matching only: never fill with unrelated top phrases
     }
 
     static func rankedPhraseDisplay(_ phrase: String, context: String) -> String {
@@ -1361,7 +1361,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
     }
 
     static func contextualNextWords(for sentence: String) -> [String] {
-        let grammar = verbFrameNextWords(contextBefore: sentence); if !grammar.isEmpty { return grammar }
+        let basicLast = sentence.lowercased().split(whereSeparator: { !$0.isLetter }).last.map(String.init) ?? ""; if basicLast == "other" { return ["places", "platforms", "people", "things", "options", "ways"] }; if basicLast == "you" { return ["are", "can", "have", "will", "need", "want"] }; if basicLast == "what" { return ["is", "are", "do", "if", "about", "the"] }; let grammar = verbFrameNextWords(contextBefore: sentence); if !grammar.isEmpty { return grammar } // v1.75 basics: other pla -> places/platforms, You -> are
         let words = sentence
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -1384,7 +1384,7 @@ final class PersonalHistoryStore: @unchecked Sendable {
 
     /// Next words after a single common word, used when no longer phrase matches.
     private static let commonOneWordNextWords: [String: [String]] = [
-        "because": ["I", "of", "it", "you", "the", "we"],
+        "because": ["I", "of", "it", "you", "the", "we"], "other": ["places", "platforms", "people", "things", "options", "ways"],
         "their": ["own", "new", "house", "way", "work", "family"],
         "quite": ["a", "good", "well", "sure", "nice", "busy"],
         "thanks": ["for", "so", "a", "again"],
