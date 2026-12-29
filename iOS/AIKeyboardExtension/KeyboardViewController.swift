@@ -1641,7 +1641,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         candidateScrollView.setContentOffset(.zero, animated: false)
         phraseScrollView.setContentOffset(.zero, animated: false)
 
-        let wordFont = UIFont.systemFont(ofSize: keyboardSize.suggestionFontSize, weight: .regular)
         let typedNow: String = {
             let before = (textDocumentProxy.documentContextBeforeInput ?? "")
             if before.hasSuffix(" ") || before.isEmpty { return "" }
