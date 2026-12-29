@@ -2153,7 +2153,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     private var pendingSendText: (text: String, at: Date)?
 
     private func ctxBefore() -> String {
-        var proxy = textDocumentProxy.documentContextBeforeInput ?? ""
+        let proxy = textDocumentProxy.documentContextBeforeInput ?? ""
         if let ps = pendingSendText {
             let sent = ps.text
             if Date().timeIntervalSince(ps.at) > 3.0 {
