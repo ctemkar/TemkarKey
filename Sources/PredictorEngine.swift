@@ -525,7 +525,7 @@ final class PredictorEngine: @unchecked Sendable {
                         !priorityRules.contains(p) && self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
                     }
                     guard !expandedLLM.isEmpty || (priorityRules.count + otherRules.count) != basePhrases.count else { return }
-                    let ph = PersonalHistoryStore.dedupeNearDuplicatePhrases(priorityRules + Array(expandedLLM.prefix(2)) + otherRules, limit: 3)
+                    let ph = PersonalHistoryStore.dedupeNearDuplicatePhrases(trimmed.isEmpty && incoming != nil ? PersonalHistoryStore.rankedModelReplies(expandedLLM, to: incoming ?? "", fallback: priorityRules) + otherRules : priorityRules + Array(expandedLLM.prefix(2)) + otherRules, limit: 3)
                     guard !ph.isEmpty else { return }
                     let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(expandedLLM.prefix(3)), prefix: snapPrefix, context: phraseCtx)
                     DispatchQueue.main.async {
@@ -538,7 +538,7 @@ final class PredictorEngine: @unchecked Sendable {
             if !secureNow, RemoteLLM.shared.isEnabled, prefix.isEmpty, trimmed.count >= 3 || (trimmed.isEmpty && incoming != nil) {
                 let basePhrases = phraseList, baseWords = wordsFinal, baseRecalled = recalled
                 let mine = previousContext.components(separatedBy: "\n").filter { !$0.isEmpty }.map { "Me: " + $0 }.joined(separator: "\n")
-                let cloudContext = [mine, incoming.map { "Them: " + $0 } ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                let cloudContext = [convContext, mine, incoming.map { "Them: " + $0 } ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
                 RemoteLLM.shared.suggest(sentence: ctxSentence, incoming: cloudContext) { [weak self] llm in
                     guard let self, !token.isCancelled, !llm.isEmpty else { return }
                     guard self.buildEnvironmentContext(forceWindowRefresh: true) == envContext, self.e2eIncomingHook() == incomingHook else { return }
@@ -547,14 +547,14 @@ final class PredictorEngine: @unchecked Sendable {
                         self.store.phraseContinuesContext(context: phraseCtx, phrase: $0, trustLead: false)
                             && self.store.isShowablePill($0, typedPrefix: prefix)
                     }
-                    guard !ok.isEmpty, !trimmed.isEmpty || ok.count >= 3 else { return }
+                    guard !ok.isEmpty, !trimmed.isEmpty || ok.count >= 1 else { return }
                     var seenL = Set<String>()
                     let conf = PersonalHistoryStore.confirmationContinuations(sentence: ctxSentence.hasSuffix(" ") ? ctxSentence : ctxSentence + " ")
                     let rulesOK = basePhrases.filter { p in
                         conf.contains { $0.caseInsensitiveCompare(p) == .orderedSame }
                             || self.store.phraseContinuesContext(context: phraseCtx, phrase: p, trustLead: true)
                     }
-                    let ph = Array(((trimmed.isEmpty ? ok : rulesOK) + (trimmed.isEmpty ? rulesOK : Array(ok.prefix(1)))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
+                    let ph = Array(((trimmed.isEmpty ? PersonalHistoryStore.rankedModelReplies(ok, to: incoming ?? "", fallback: replyNow) : rulesOK) + (trimmed.isEmpty ? rulesOK : Array(ok.prefix(1)))).filter { seenL.insert($0.lowercased()).inserted }.prefix(3))
                     let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: prefix, context: phraseCtx)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
@@ -952,10 +952,10 @@ final class PredictorEngine: @unchecked Sendable {
 
 #if canImport(FoundationModels) && os(macOS)
 @available(macOS 26.0, *)
-private static func foundationContinuations(sentence: String, incoming: String?, prefix: String) async -> [String] {
+private static func foundationContinuations(sentence: String, incoming: String?, prefix: String, context: String = "") async -> [String] {
     guard case .available = SystemLanguageModel.default.availability else { return [] }
     let clean = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-    let style = "Style: short, direct, plain everyday English, no emoji, no assistant talk. Prefer 2-5 words."
+    let style = "Style: short, direct, plain everyday English, match their emoji if they used one, otherwise none, no assistant talk. Prefer 2-5 words."
     let low = clean.lowercased()
     let isConfirm = low.hasPrefix("yes, correct") || low.hasPrefix("yes, exactly") || low.hasPrefix("yes correct") || low.hasPrefix("yes exactly")
         || low.hasPrefix("that's what") || low.hasPrefix("thats what") || low.hasPrefix("yes,")
@@ -964,7 +964,7 @@ private static func foundationContinuations(sentence: String, incoming: String?,
     let prompt: String
     if clean.isEmpty {
         instructions = "You write reply suggestions for a messaging keyboard. Given a conversation, answer the last Them: line with exactly 3 distinct short replies, with the most obvious answer first. Never invent amounts, facts, or commitments. Rules: reply in the language and terse style of the Me: lines when present (English when Me: writes English to a Thai-speaking Them:), not necessarily the language of the last incoming message; lines labeled Translator: are a translation bot, not a speaker, so use them only to understand Them: and never copy their style or treat them as the user; include a short terse option such as Ok or Yes, exactly when it fits; never invent commitments, prices, or amounts not in the conversation; sound like a real person texting, casual and warm, matching the user's tone; answer questions directly; make the 3 replies meaningfully different (for example agree, decline politely, ask a follow-up) when that fits; never invent facts, times, prices, places, or commitments that are not in the conversation — if unsure, ask a clarifying question instead; each reply is at most 10 words, usually one complete grammatically correct sentence, but a short acknowledgement like Ok or Yes, exactly is allowed; no numbering, no quotes, no labels, no explanations — one reply per line, nothing else.\u{000A}Example conversation:\u{000A}Them: Are we still meeting tomorrow?\u{000A}Replies:\u{000A}Is tomorrow still good?\u{000A}Can we choose another time?\u{000A}What time were you thinking?"
-        prompt = "Conversation (Them:/Translator:/Me:): \(incoming ?? "")\nWrite 3 different short replies he could send:"
+        prompt = "Conversation (Them:/Translator:/Me:), answer only the last Them: message specifically: \(context.isEmpty ? (incoming ?? "") : context)\nWrite 3 different short replies he could send:"
     } else if isConfirm {
         instructions = "Continue a confirmation the user is typing. " + style + " Natural continuations include that's what I meant, that's right, exactly. Output ONLY the remaining words (2-6), one option per line, do not repeat what he already typed."
         prompt = "Text so far: \(clean)\nContinue:"

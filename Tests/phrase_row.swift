@@ -443,11 +443,11 @@ struct PhraseRowTests {
         check("reply-condolence", store.replySuggestions(to: "I'm sorry to hear about your loss").first == "I'm sorry to hear that", "")
         check("reply-morning-distinct", PersonalHistoryStore.dedupeNearDuplicatePhrases(store.replySuggestions(to: "Good morning"), limit: 3).count == 3, "")
         let replyVectors: [(String, String)] = [
-            ("I don't have enough money", "I'm sorry to hear that"),
+            ("I don't have enough money", "Ugh, money's tight here too"),
             ("I need money for food", "Do you have food now?"),
             ("Thank you", "You're welcome!"),
             ("I want to be like other people", "Don't compare yourself to them"),
-            ("Where are you?", "Where do you mean?"),
+            ("Where are you?", "Right here — where are you?"),
             ("Hello", "Hi! How are you?"),
             ("Did you eat?", "Yes, I did"),
             ("Sorry", "No worries"),
@@ -463,6 +463,12 @@ struct PhraseRowTests {
                 !["i'll send", "i will send", "i'll pay", "i will pay", "tomorrow"].contains(where: { reply.lowercased().contains($0) })
             }, "\(replies)")
         }
+        let smartCases: [(String, String)] = [("😊 This only covers my rickshaw fare…🤪", "Ha, at least the rickshaw fare is covered! 😊"), ("I don't have enough money 😅", "Ugh, money's tight here too 😅"), ("Thank you so much!", "You're welcome!"), ("Where are you? 🤔", "Right here — where are you? 🤔"), ("Hello 👋", "Hi! How are you? 👋")]
+        for (incoming, expected) in smartCases { let r = store.replySuggestions(to: incoming); check("v178-smart-" + expected, r.first == expected && r.count == 3 && Set(r).count == 3 && r.allSatisfy { x in x.split(whereSeparator: { c in c.isWhitespace }).count <= 10 }, "\(r)") }
+        let rankedSmart = PersonalHistoryStore.rankedModelReplies(["Sounds good", "Ha, rickshaw fare covered! 😊"], to: "This only covers my rickshaw fare 😊", fallback: store.replySuggestions(to: "This only covers my rickshaw fare 😊"))
+        check("v178-ranked-specific-first", rankedSmart.first?.contains("rickshaw") == true && rankedSmart.count == 3, "\(rankedSmart)")
+        let rankedGeneric = PersonalHistoryStore.rankedModelReplies(["Sounds good"], to: "Where are you?", fallback: store.replySuggestions(to: "Where are you?"))
+        check("v178-ranked-generic-not-first", rankedGeneric.first == "Right here — where are you?", "\(rankedGeneric)")
         check("reply-empty", store.replySuggestions(to: "").isEmpty && PersonalHistoryStore.latestIncomingMessage(context: "Me: Hi") == nil, "")
         check("reply-substring-not-thanks", !store.replySuggestions(to: "Happy Thanksgiving").contains { $0.lowercased().contains("welcome") }, "")
         check("reply-dedupe", PersonalHistoryStore.dedupeNearDuplicatePhrases(["Thanks", "Thanks!", "Thanks a lot", "No problem"], limit: 3).count == 2, "")

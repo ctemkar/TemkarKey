@@ -1,5 +1,9 @@
 # TemkarKeys changelog
 
+## v1.78 - 2026-12-29
+
+- Mac smart replies: specific, witty, emoji-matched replies to the last Them: message (rickshaw-fare, money-short, thank-you, where-are-you, greeting), 3 distinct, at most 10 words, obvious first, even without a cloud key. Model replies are ranked by specificity so generic lines no longer lead; a single good cloud/Foundation reply is no longer discarded for not arriving as three. FoundationModels and cloud now receive the full labeled conversation, not only the last line, and short Accessibility lines like "Hi" are kept. Without Accessibility trust there is still no window context to answer; without a cloud key (or macOS 26 FoundationModels) replies are the on-device specific rules above, not a general LLM.
+
 ## v1.77 - 2026-12-29
 
 Not yet verified on a device.

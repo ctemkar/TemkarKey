@@ -5902,8 +5902,36 @@ extension PersonalHistoryStore {
     /// 1.7: 1-3 short replies that answer `message`: a question gets an answer, a request an acknowledgement,
     /// thanks a "you're welcome". Written the way he writes (his punctuation habits); his own matching
     /// sentence is used when he has one.
+    static func smartReplyEmoji(in text: String) -> String { for ch in text where ch.unicodeScalars.contains(where: { s in s.properties.isEmojiPresentation }) { return String(ch) }; return "" }
+    static func withSmartEmoji(_ replies: [String], incoming: String) -> [String] { let e = smartReplyEmoji(in: incoming); guard !e.isEmpty, let first = replies.first, !first.contains(e) else { return replies }; return [first + " " + e] + Array(replies.dropFirst()) }
+    static func smartReplySuggestions(to incoming: String) -> [String]? {
+        let low = incoming.lowercased()
+        func has(_ xs: [String]) -> Bool { xs.contains(where: { x in low.contains(x) }) }
+        var out: [String]? = nil
+        if has(["rickshaw", "taxi", "cab", "fare"]) && has(["cover", "only", "fare"]) { let v = low.contains("rickshaw") ? "rickshaw" : (low.contains("taxi") ? "taxi" : "cab"); out = ["Ha, at least the " + v + " fare is covered!", "Small win — fare covered!", "Better than walking, right?"] }
+        else if low.contains("where are you") { out = ["Right here — where are you?", "I'm around, where are you?", "Here! Where are you now?"] }
+        else if has(["thank you", "thanks", "thank u"]) && !low.contains("thanksgiving") { out = ["You're welcome!", "Anytime!", "Of course, happy to help"] }
+        else if has(["don't have enough money", "do not have enough money", "no money", "not enough money", "short on money", "money is tight", "can't afford", "cannot afford"]) && !has(["food", "eat", "hungry"]) { out = ["Ugh, money's tight here too", "Sorry, I'm short on money too", "Money's tight everywhere lately"] }
+        else { let w = low.split(whereSeparator: { c in !c.isLetter }).map(String.init); if w.count <= 2, let f = w.first, ["hi", "hello", "hey", "hii", "heyy"].contains(f) { out = ["Hi! How are you?", "Hey! How's it going?", "Hello! What's new?"] } }
+        return out.map { r in withSmartEmoji(r, incoming: incoming) }
+    }
+    static func rankedModelReplies(_ replies: [String], to incoming: String, fallback: [String]) -> [String] {
+        let stop: Set<String> = ["the", "and", "you", "your", "this", "that", "with", "have", "will", "what", "when", "where", "are", "for", "just", "only", "really"]
+        func words(_ s: String) -> Set<String> { Set(s.lowercased().split(whereSeparator: { c in !c.isLetter }).map(String.init).filter { w in w.count > 2 && !stop.contains(w) }) }
+        let target = words(incoming); let emoji = smartReplyEmoji(in: incoming)
+        let generic: Set<String> = ["sounds good", "okay", "ok", "yes", "no worries", "thank you", "thanks", "i understand", "that's great", "let me know"]
+        var scored: [(Int, Int, String)] = []
+        for (i, r) in replies.enumerated() { guard let c = cleanModelReply(r, to: incoming), !c.isEmpty, c.split(whereSeparator: { ch in ch.isWhitespace }).count <= 10 else { continue }; var score = words(c).intersection(target).count * 3; if !emoji.isEmpty && c.contains(emoji) { score += 2 }; if generic.contains(c.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "!. "))) { score -= 4 }; scored.append((score, i, c)) }
+        scored.sort { a, b in a.0 != b.0 ? a.0 > b.0 : a.1 < b.1 }
+        var out: [String] = []
+        func add(_ s: String) { if out.count < 3 && !out.contains(where: { x in x.lowercased() == s.lowercased() }) { out.append(s) } }
+        if let top = scored.first, top.0 >= 2 { add(top.2) } else if let f = fallback.first { add(f) }
+        for s in scored { add(s.2) }; for f in fallback { add(f) }
+        return withSmartEmoji(out, incoming: incoming)
+    }
     func replySuggestions(to message: String, limit: Int = 3) -> [String] {
         let m = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let smart = Self.smartReplySuggestions(to: m) { return Array(smart.prefix(limit)) }
         guard !m.isEmpty else { return [] }
         let low = m.lowercased().replacingOccurrences(of: "’", with: "'")
         let words = low.split(whereSeparator: { !$0.isLetter && $0 != "'" && !$0.isNumber }).map(String.init)

@@ -251,7 +251,7 @@ final class WindowContextReader: @unchecked Sendable {
             if let text = stringAttribute(kAXValueAttribute, on: element)
                 ?? stringAttribute(kAXTitleAttribute, on: element)
                 ?? stringAttribute(kAXDescriptionAttribute, on: element),
-               text.count >= 4 {
+               text.count >= 2 {
                 let singleLine = text.replacingOccurrences(of: "\n", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !singleLine.isEmpty, out.last != singleLine {
