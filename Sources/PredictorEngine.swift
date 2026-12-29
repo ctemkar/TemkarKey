@@ -274,7 +274,7 @@ final class PredictorEngine: @unchecked Sendable {
             // Echo the typed letters only when they are a finished real word, not a fragment ("th").
             let knownExact = (isKnown && !sentence.hasSuffix(" ") && self.store.shouldEchoTypedWord(prefix)) ? [prefix] : []
             let contextWords = PersonalHistoryStore.contextWordMatches(prefix: prefix, in: convContext, limit: 3)
-            let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxSentence) : []
+            let multiWordNext = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: ctxSentence) : PersonalHistoryStore.contextualNextWords(for: ctxSentence.lowercased().hasSuffix(prefix.lowercased()) ? String(ctxSentence.dropLast(prefix.count)) : ctxSentence).filter { $0.lowercased().hasPrefix(prefix.lowercased()) } // v1.75 basics: context ranks partial words too (and all other pla -> places/platforms, not plaza)
             let sqliteWords = self.store.prefixMatches(prefix: prefix, previousWord: effectivePrevWord, limit: 20, includeUncensoredFallback: false, contextBefore: ctxSentence)
             let nonHyphenCompletions = checkerCompletions.filter { !$0.contains("-") }
             let filteredCompletions = nonHyphenCompletions.isEmpty ? checkerCompletions : nonHyphenCompletions
