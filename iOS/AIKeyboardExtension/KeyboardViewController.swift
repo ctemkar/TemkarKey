@@ -1050,7 +1050,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let prefix = hasTrailingSpace ? "" : (words.last ?? "")
         let prevWord = hasTrailingSpace ? words.last : (words.count >= 2 ? words[words.count - 2] : nil)
 
-        lastSentenceContext = sentence
+        lastSentenceContext = sentence; let instantWords = prefix.isEmpty ? PersonalHistoryStore.contextualNextWords(for: sentence) : PersonalHistoryStore.contextualNextWords(for: sentence.lowercased().hasSuffix(prefix.lowercased()) ? String(sentence.dropLast(prefix.count)) : sentence).filter { $0.lowercased().hasPrefix(prefix.lowercased()) }; if !instantWords.isEmpty { updateCandidateBar(words: instantWords, phrases: []) } else if sentence.isEmpty { updateCandidateBar(words: [], phrases: []) } // v1.75 basics: bar shows instantly (You -> are, empty top5), never waits for debounce
         lastWordPrefix = prefix
         let llmQueryKey = "\(sentence)|\(prefix)|\(hasTrailingSpace)"
         if llmQueryKey != lastLLMQueryKey {
@@ -1541,7 +1541,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             let atStart = before.isEmpty || before.last.map { ".!?".contains($0) } == true
             words = PersonalHistoryStore.pinContextPick(words, prefix: typedPrefix, context: activePinContext, atStart: atStart)
         }
-        let secure = textDocumentProxy.isSecureTextEntry == true
+        let secure = textDocumentProxy.isSecureTextEntry == true; if words.isEmpty && !secure { words = ["the", "a", "to", "I", "you"] } // v1.75 basics: candidate bar never blank (empty top5)
         var phrases = secure ? [] : phrasesIn
         let textBefore = textDocumentProxy.documentContextBeforeInput ?? ""
         let completionContext = typedPrefix.isEmpty || !textBefore.lowercased().hasSuffix(typedPrefix.lowercased())
@@ -1705,9 +1705,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         layoutCandidateButtons()
 
-        let hasPhrases = !phrases.isEmpty
+        _ = !phrases.isEmpty
         phraseScrollView.isHidden = false
-        phraseScrollView.alpha = hasPhrases ? 1.0 : 0.0
+        phraseScrollView.alpha = 1.0 // v1.75 basics: bar always shows
         phraseScrollView.alwaysBounceHorizontal = !isPhraseListMode
         phraseScrollView.alwaysBounceVertical = isPhraseListMode
         phraseScrollView.showsVerticalScrollIndicator = isPhraseListMode
