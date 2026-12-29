@@ -58,3 +58,11 @@ echo "CI MACOS SECTIONS DONE"
 bash -n install.sh install_bundle.sh cleanup_duplicates.sh Tests/cleanup_duplicates.sh
 bash Tests/cleanup_duplicates.sh
 echo "cleanup duplicates OK"
+grep -q 'cleanup_duplicates.sh' install.sh
+grep -q 'parent + .en' install.sh
+grep -q 'TISEnableInputSource' install.sh
+grep -q 'TISSelectInputSource' install.sh
+! grep -q 'expected exactly 1' install.sh
+grep -q -- '-kill -r' cleanup_duplicates.sh
+grep -q 'mdfind' cleanup_duplicates.sh
+echo "v1.75 installer guards OK"
