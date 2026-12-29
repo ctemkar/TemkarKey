@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_SRC="$ROOT_DIR/build/TemkarKeys.app"
 DEST_DIR="$HOME/Library/Input Methods"
 DEST_APP="$DEST_DIR/TemkarKeys.app"
+LEGACY_APP="$DEST_DIR/AIKeyboard.app"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
+# Always rebuild so a stale build/ copy never gets installed. CI may
+# set SKIP_BUILD=1 only when it built in the same step.
+if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
+  echo "Building TemkarKeys $(cat "$ROOT_DIR/VERSION")..."
+  bash "$ROOT_DIR/build.sh"
+fi
 if [[ ! -d "$APP_SRC" ]]; then
   echo "Build output not found at $APP_SRC. Run ./build.sh first." >&2
   exit 1
 fi
 
+MIGRATING=0
+[[ -e "$LEGACY_APP" ]] && MIGRATING=1
 mkdir -p "$DEST_DIR"
-# Stop any running copy so the bundle can be replaced in place. Match the
-# executable inside the bundle; never match unrelated apps.
-pkill -f "TemkarKeys.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
-pkill -f "AIKeyboard.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
+pkill -9 -f "TemkarKeys.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
+pkill -9 -f "AIKeyboard.app/Contents/MacOS/AIKeyboard" 2>/dev/null || true
 sleep 1
-
-# Install the freshly built bundle (fast file sync, no rsync/FDA).
-bash "$ROOT_DIR/install_bundle.sh" "$APP_SRC" "$DEST_APP"
+bash "$ROOT_DIR/install_bundle.sh" "$APP_SRC" "$DEST_DIR"
+xattr -dr com.apple.quarantine "$DEST_APP" 2>/dev/null || true
 
 # v1.75: remove EVERY other TemkarKeys.app/AIKeyboard.app copy
 # (mdfind + full find + LaunchServices dump: /Library/Input Methods,
@@ -30,19 +37,18 @@ bash "$ROOT_DIR/install_bundle.sh" "$APP_SRC" "$DEST_APP"
 # See cleanup_duplicates.sh for why v1.72-v1.74 cleanup never worked.
 bash "$ROOT_DIR/cleanup_duplicates.sh" "$DEST_APP" "$ROOT_DIR"
 
-# ALWAYS register, enable and select the input source (v1.73/v1.75).
-# TIS returns TWO sources for one correct install: the parent
-# com.local.inputmethod.TemkarKeys and its mode
-# com.local.inputmethod.TemkarKeys.en. Count 2 is CORRECT, not a
-# duplicate (v1.73/v1.74 exited on it before launching, so the app
-# never ran and the log stopped at v1.71).
+# ALWAYS register, enable and select (v1.73/v1.75). TIS returns TWO
+# sources for one correct install: parent
+# com.local.inputmethod.TemkarKeys + mode ...TemkarKeys.en. Count 2
+# is CORRECT, not a duplicate: v1.73/v1.74 exited on it before
+# launching, so the app never ran (log stopped at v1.71). Picker
+# greyed rows are already-enabled entries.
 if [[ -x "$LSREGISTER" ]]; then "$LSREGISTER" -f "$DEST_APP" || true; fi
 swift -e '
 import Carbon
 import Foundation
 let url = URL(fileURLWithPath: CommandLine.arguments[1]) as CFURL
-let status = TISRegisterInputSource(url)
-print("TISRegisterInputSource status: \(status)")
+print("TISRegisterInputSource status: \(TISRegisterInputSource(url))")
 let filter = [kTISPropertyBundleID as String: "com.local.inputmethod.TemkarKeys"] as CFDictionary
 let list = (TISCreateInputSourceList(filter, true).takeRetainedValue() as NSArray)
 print("input sources registered: \(list.count) (2 = parent + .en mode, correct)")
@@ -51,16 +57,12 @@ for item in list {
   let idPtr = TISGetInputSourceProperty(src, kTISPropertyInputSourceID)
   let id = idPtr.map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String } ?? "?"
   print("  source: \(id) enable status: \(TISEnableInputSource(src))")
-  if id.hasSuffix(".en") {
-    print("  select \(id) status: \(TISSelectInputSource(src))")
-  }
+  if id.hasSuffix(".en") { print("  select \(id) status: \(TISSelectInputSource(src))") }
 }
-' "$DEST_APP" || echo "WARNING: TIS registration step reported an error; continuing to launch."
+' "$DEST_APP" || echo "WARNING: TIS registration errored; continuing to launch."
 
-# Dedupe HIToolbox enabled sources so exactly one TemkarKeys entry is
-# enabled. Kill cfprefsd BEFORE editing the plist (otherwise its cached
-# prefs can overwrite the edit) and again after. Greyed rows in the
-# Input Sources picker are already-enabled entries, not duplicates.
+# Ensure HIToolbox has exactly the parent + mode entries. Kill
+# cfprefsd BEFORE editing (cached prefs can overwrite the edit).
 killall cfprefsd 2>/dev/null || true
 python3 - <<'PY'
 import os, plistlib, subprocess
@@ -70,25 +72,16 @@ try:
         prefs = plistlib.load(f)
 except Exception:
     prefs = {}
-key = "AppleEnabledInputSources"
-sources = prefs.get(key, [])
-seen = False
-kept = []
-for entry in sources:
-    bundle = entry.get("Bundle ID") if isinstance(entry, dict) else None
-    if bundle in ("com.local.inputmethod.TemkarKeys", "com.local.inputmethod.AIKeyboard"):
-        if seen:
-            continue
-        seen = True
-        entry = dict(entry)
-        entry["Bundle ID"] = "com.local.inputmethod.TemkarKeys"
-    kept.append(entry)
-if kept != sources:
-    prefs[key] = kept
-    with open(path, "wb") as f:
-        plistlib.dump(prefs, f)
-    subprocess.run(["killall", "cfprefsd"], check=False)
-    print("Deduped HIToolbox AppleEnabledInputSources.")
+parent = {"Bundle ID": "com.local.inputmethod.TemkarKeys", "InputSourceKind": "Keyboard Input Method"}
+mode = {"Bundle ID": "com.local.inputmethod.TemkarKeys", "Input Mode": "com.local.inputmethod.TemkarKeys.en", "InputSourceKind": "Input Mode"}
+for key in ("AppleEnabledInputSources", "AppleInputSourceHistory"):
+    entries = prefs.get(key) or []
+    kept = [e for e in entries if not (isinstance(e, dict) and e.get("Bundle ID") in ("com.local.inputmethod.TemkarKeys", "com.local.inputmethod.AIKeyboard"))]
+    prefs[key] = kept + [dict(parent), dict(mode)]
+with open(path, "wb") as f:
+    plistlib.dump(prefs, f)
+subprocess.run(["killall", "cfprefsd"], check=False)
+print("HIToolbox: exactly parent + .en mode entries.")
 PY
 killall TextInputMenuAgent 2>/dev/null || true
 killall TextInputSwitcher 2>/dev/null || true
@@ -100,18 +93,17 @@ fi
 echo "Updated $DEST_APP (fast sync complete)."
 echo "For context-aware replies, follow the TemkarKeys permission setup window."
 
-# Verify the installed bundle is the NEW version.
+# Restart the input method and verify the NEW version is the one running.
 EXPECTED_VERSION="$(tr -d ' \n' < "$ROOT_DIR/VERSION")"
-INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST_APP/Contents/Info.plist")"
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST_APP/Contents/Info.plist" 2>/dev/null || echo unknown)"
 echo "TemkarKeys version: expected=$EXPECTED_VERSION installed=$INSTALLED_VERSION"
 if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
-  echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./build.sh && ./install.sh"
+  echo "ERROR: installed bundle is v$INSTALLED_VERSION, expected v$EXPECTED_VERSION. Re-run: rm -rf build && ./install.sh" >&2
   exit 1
 fi
 
-# Verify TIS sources: expect parent + .en mode (count 2). NEVER exit
-# on count 2; warn and continue to launch on any other count, because
-# launching/enabling is what makes the source usable.
+# Verify TIS: expect parent + .en (count 2). NEVER exit on count 2;
+# warn and continue to launch on any other count.
 echo "Verifying TemkarKeys input sources (expect 2: parent + .en mode)..."
 swift -e '
 import Carbon
@@ -126,23 +118,25 @@ for item in list {
 }
 print("input sources registered: \(list.count): \(ids.joined(separator: ", "))")
 if ids.contains("com.local.inputmethod.TemkarKeys") && ids.contains("com.local.inputmethod.TemkarKeys.en") {
-  print("OK: parent + .en mode registered (count 2 is correct, not a duplicate).")
+  print("OK: parent + .en mode (count 2 is correct, not a duplicate).")
 } else {
   print("WARNING: expected parent + .en mode; continuing to launch/enable anyway.")
 }
-' || echo "WARNING: TIS verification step errored; continuing to launch."
+' || echo "WARNING: TIS verification errored; continuing to launch."
 
 # Verify signing identity and clear stale Accessibility entries so
-# exactly ONE TemkarKeys entry exists. Never Full Disk Access.
+# exactly ONE TemkarKeys entry exists (ad-hoc installs accumulated
+# duplicates). Same bundle ID: com.local.inputmethod.TemkarKeys.
+# Never Full Disk Access.
 echo "Resetting Accessibility entries (tccutil; never Full Disk Access)..."
 tccutil reset Accessibility com.local.inputmethod.TemkarKeys || echo "WARNING: tccutil reset failed; remove duplicate Accessibility rows with the minus button."
 echo "Installed code signing identity:"
 codesign -dvv "$DEST_APP" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)=' || true
 codesign --verify --deep --strict "$DEST_APP" && echo "Code signature verified."
 
-# Launch the app (v1.73/v1.74 never reached this: they exited on the
-# correct TIS count of 2). First use opens setup from the input-method
-# process; later installs check setup for untrusted returning users.
+# First use opens setup from the input-method process. On later
+# installs, launch a separate check so an untrusted returning user
+# sees setup as well.
 SETUP_ALREADY_SHOWN="$(defaults read com.local.inputmethod.TemkarKeys permissionOnboardingShown 2>/dev/null || echo 0)"
 if ! open "$DEST_APP"; then
   echo "ERROR: could not launch $DEST_APP." >&2
@@ -173,7 +167,7 @@ done
 if [[ -n "$LOG_FOUND" ]]; then
   echo "Latest log line ($LOG_FOUND): $(tail -n 1 "$LOG_FOUND")"
 else
-  echo "NOTE: no TemkarKeys log file found in known locations; process check above is the launch proof."
+  echo "NOTE: no TemkarKeys log file in known locations; process check is the launch proof."
 fi
 echo "Typing works without Accessibility; reply context requires the grant."
-echo "MANUAL CHECK: Input Sources picker greyed TemkarKeys rows = already enabled, not duplicates. TemkarKeys should be selected and typing should work."
+echo "MANUAL CHECK: picker greyed TemkarKeys rows = already enabled, not duplicates. TemkarKeys should be selected and typing should work."
