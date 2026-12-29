@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon
 import Foundation
 import InputMethodKit
 
@@ -34,31 +35,40 @@ final class PanelMockClient: NSObject, IMKTextInput {
 struct MacPanelHarness {
     static var failures = 0
     static func check(_ name: String, _ condition: Bool, _ detail: String = "") {
-        print("\(condition ? "PASS" : "FAIL") Mac panel: \(name) \(detail)")
+        FileHandle.standardError.write(Data("\(condition ? "PASS" : "FAIL") Mac panel: \(name) \(detail)\n".utf8))
         if !condition { failures += 1 }
     }
     static func main() {
+        FileHandle.standardError.write(Data("Mac panel harness: starting; system secure input=\(IsSecureEventInputEnabled())\n".utf8))
         _ = NSApplication.shared
+        FileHandle.standardError.write(Data("Mac panel harness: AppKit initialized; screens=\(NSScreen.screens.count)\n".utf8))
         let mock = PanelMockClient()
         var selectedExpandedPhrase: String?
+        check("secure input suppresses compact phrases", AIKeyboardController.rankedPhraseDisplays(sentence: "", prefix: "", secure: true).isEmpty)
+        check("secure input suppresses expanded phrases", AIKeyboardController.allRankedPhraseCandidates(sentence: "", prefix: "", secure: true).isEmpty)
         // IMKInputController init rejects mock clients (no real IMK client in CI); static controller entry used below.
         func rendered(sentence: String, prefix: String) -> [String] {
-            let row = AIKeyboardController.rankedPhraseDisplaysStaticForTesting(sentence: sentence, prefix: prefix)
-            let all = AIKeyboardController.allRankedPhraseDisplaysStaticForTesting(sentence: sentence, prefix: prefix)
+            let row = AIKeyboardController.rankedPhraseDisplays(sentence: sentence, prefix: prefix, secure: false)
+            let all = AIKeyboardController.allRankedPhraseCandidates(sentence: sentence, prefix: prefix, secure: false).map(\.display)
             check("expanded phrase prefix for \(sentence.isEmpty ? "empty" : sentence)", Array(all.prefix(row.count)) == row)
+            FileHandle.standardError.write(Data("Mac panel harness: rendering \(sentence.isEmpty ? "empty" : sentence)\n".utf8))
             CandidatePanel.shared.show(candidates: row.isEmpty ? ["—"] : row, selectedIndex: 0, client: mock, rankedPhrases: row, allRankedPhrases: all, onPhraseSelect: { display, _ in selectedExpandedPhrase = display }) { _ in }
             return CandidatePanel.shared.renderedPhraseCandidatesForTesting
         }
         // Synthetic keystroke sequence: empty -> type Thank -> mid-sentence -> backspace.
         let empty = rendered(sentence: "", prefix: "")
         check("empty field shows top-5 phrase prompts", empty.count == 5, "\(empty)")
-        let expandedEmpty = AIKeyboardController.allRankedPhraseDisplaysStaticForTesting(sentence: "", prefix: "")
+        let expandedEmpty = AIKeyboardController.allRankedPhraseCandidates(sentence: "", prefix: "", secure: false).map(\.display)
         check("expanded list preserves the existing row prefix", Array(expandedEmpty.prefix(empty.count)) == empty, "\(expandedEmpty)")
         check("expanded list includes more ranked phrases", expandedEmpty.count > empty.count, "row=\(empty.count) all=\(expandedEmpty.count)")
         check("panel retains every expanded phrase candidate", CandidatePanel.shared.renderedAllPhraseCandidatesForTesting == expandedEmpty)
         let beyondRowIndex = empty.count
-        CandidatePanel.shared.selectExpandedPhraseForTesting(at: beyondRowIndex)
-        check("expanded phrase selection preserves its display", selectedExpandedPhrase == expandedEmpty[beyondRowIndex])
+        if expandedEmpty.indices.contains(beyondRowIndex) {
+            CandidatePanel.shared.selectExpandedPhraseForTesting(at: beyondRowIndex)
+            check("expanded phrase selection preserves its display", selectedExpandedPhrase == expandedEmpty[beyondRowIndex])
+        } else {
+            check("expanded phrase selection preserves its display", false, "no phrase beyond compact row")
+        }
         CandidatePanel.shared.togglePhraseListForTesting()
         check("phrase list expands", CandidatePanel.shared.isPhraseListExpandedForTesting)
         CandidatePanel.shared.togglePhraseListForTesting()

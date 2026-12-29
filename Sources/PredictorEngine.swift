@@ -42,6 +42,7 @@ final class PredictorEngine: @unchecked Sendable {
     static let shared = PredictorEngine()
 
     private let store: PersonalHistoryStore
+    private let secureInput: @Sendable () -> Bool
     private let inferenceQueue = DispatchQueue(label: "com.aikeyboard.llama", qos: .userInitiated)
     private var pendingWorkItem: DispatchWorkItem?
     private var pendingToken: CancellationToken?
@@ -54,8 +55,15 @@ final class PredictorEngine: @unchecked Sendable {
     private var vocab: OpaquePointer?
     #endif
 
-    init(store: PersonalHistoryStore = .shared) {
+    init(store: PersonalHistoryStore = .shared, secureInput: @escaping @Sendable () -> Bool = {
+        #if os(macOS)
+        IsSecureEventInputEnabled()
+        #else
+        RemoteLLM.inSecureField
+        #endif
+    }) {
         self.store = store
+        self.secureInput = secureInput
         #if canImport(FoundationModels) && os(macOS)
         if #available(macOS 26.0, *) {
             Task.detached(priority: .utility) {
@@ -170,29 +178,26 @@ final class PredictorEngine: @unchecked Sendable {
         pendingWorkItem?.cancel()
         pendingToken?.cancel()
 
-        let completion: @Sendable ([String]) -> Void = { [store] items in
-            #if os(macOS)
-            let secure = IsSecureEventInputEnabled()
-            #else
-            let secure = RemoteLLM.inSecureField
-            #endif
-            guard !secure else { originalCompletion(items.filter { !$0.contains(" ") }); return }
+        let completion: @Sendable ([String], Bool) -> Void = { [store, secureInput] items, preferReplies in
+            guard !secureInput() else { originalCompletion(items.filter { !$0.contains(" ") }); return }
             let context = !prefix.isEmpty && sentence.lowercased().hasSuffix(prefix.lowercased())
                 ? String(sentence.dropLast(prefix.count)) : sentence
             let ranked = store.phrasePromptSentences(sentence: sentence, prefix: prefix, allowPersonal: true).map {
                 PersonalHistoryStore.rankedPhraseDisplay($0, context: context)
             }
-            var seen = Set(ranked.map { $0.lowercased() })
             let words = items.filter { !$0.contains(" ") }
-            let otherPhrases = items.filter { $0.contains(" ") && seen.insert($0.lowercased()).inserted }
-            originalCompletion(words + ranked + otherPhrases)
+            let otherPhrases = items.filter { $0.contains(" ") }
+            var seen = Set<String>()
+            let phrases = (preferReplies ? otherPhrases : ranked + otherPhrases)
+                .filter { seen.insert($0.lowercased()).inserted }
+            originalCompletion(words + phrases)
         }
         let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         let allowEmptyContext = trimmed.isEmpty && !previousContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // 1.7: an empty field goes on to the work item, which answers the other person's latest message when there is one.
         guard allowEmptyContext || trimmed.isEmpty || (previousWord != nil && sentence.hasSuffix(" ")) || trimmed.count >= 5 || prefix.count >= 1 else {
             let g = store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: trimmed.isEmpty, have: [], count: 3)
-            DispatchQueue.main.async { completion(g) }
+            DispatchQueue.main.async { completion(g, false) }
             return
         }
 
@@ -242,17 +247,16 @@ final class PredictorEngine: @unchecked Sendable {
                 ownRecent: previousContext.components(separatedBy: "\n"), typed: sentence)
             let replies: [String] = incoming.map { self.store.replySuggestions(to: $0) } ?? []
             if trimmed.isEmpty && !allowEmptyContext && replies.isEmpty {
+                let secure = self.secureInput()
                 #if os(macOS)
-                let secure = IsSecureEventInputEnabled()
                 let hasCapturedContext = WindowContextReader.shared.hasCapturedContext
                 #else
-                let secure = RemoteLLM.inSecureField
                 let hasCapturedContext = false
                 #endif
                 let g = secure ? [] : hasCapturedContext
                     ? self.store.guessWords(prefix: prefix, previousWord: previousWord ?? "", atStart: true, have: [], count: 3)
                     : PersonalHistoryStore.greetingStarters(hour: Calendar.current.component(.hour, from: Date()), hasContext: false, secure: secure)
-                DispatchQueue.main.async { guard !token.isCancelled else { return }; completion(g) }
+                DispatchQueue.main.async { guard !token.isCancelled else { return }; completion(g, false) }
                 return
             }
             // Replies he has started typing ("Sure, " -> "I'll send you the APK tonight").
@@ -478,17 +482,13 @@ final class PredictorEngine: @unchecked Sendable {
             if !immediate.isEmpty {
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
-                    completion(immediate)
+                    completion(immediate, trimmed.isEmpty && !replyNow.isEmpty)
                 }
             }
 
             // 1.10: optional LLM endpoint (local llama-server/Ollama or a server). The bar above is already shown;
             // a later answer only adds a phrase. Never for secure fields; nothing is logged or learned.
-            #if os(macOS)
-            let secureNow = IsSecureEventInputEnabled()
-            #else
-            let secureNow = RemoteLLM.inSecureField
-            #endif
+            let secureNow = self.secureInput()
             #if canImport(FoundationModels) && os(macOS)
             // v1.13: also ask while a word is partly typed. v1.12 skipped the model then, and a full
             // row of rule phrases hid the one model phrase that did come back.
@@ -530,7 +530,7 @@ final class PredictorEngine: @unchecked Sendable {
                     let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + baseReply + Array(expandedLLM.prefix(3)), prefix: snapPrefix, context: phraseCtx)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
-                        completion(final)
+                        completion(final, trimmed.isEmpty && !baseReply.isEmpty)
                     }
                 }
             }
@@ -558,7 +558,7 @@ final class PredictorEngine: @unchecked Sendable {
                     let final = self.showable(baseRecalled + ph + baseWords, recalled: baseRecalled + replyNow + Array(ok.prefix(3)), prefix: prefix, context: phraseCtx)
                     DispatchQueue.main.async {
                         guard !token.isCancelled else { return }
-                        completion(final)
+                        completion(final, trimmed.isEmpty && !replyNow.isEmpty)
                     }
                 }
             }
@@ -625,7 +625,7 @@ final class PredictorEngine: @unchecked Sendable {
         if !prefix.isEmpty { let beforePrefix = String(ctxSentence.dropLast(prefix.count)); let atStart = beforePrefix.trimmingCharacters(in: .whitespaces).isEmpty || ".!?".contains(beforePrefix.trimmingCharacters(in: .whitespaces).last ?? " "); final = PersonalHistoryStore.pinContextPick(final, prefix: prefix, context: convContext, atStart: atStart) }
                 DispatchQueue.main.async {
                     guard !token.isCancelled else { return }
-                    completion(final)
+                    completion(final, trimmed.isEmpty && !replyNow.isEmpty)
                 }
             }
             #endif

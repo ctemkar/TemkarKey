@@ -48,6 +48,9 @@ swiftc -O -target arm64-apple-macosx14.0 \
 echo "=== iOS panel harness (SUBSTITUTE: shared candidate-bar logic + source guard; no simulator/device in CI) ==="
 swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/iOSPanelHarness.swift -o "$TMP/ios_panel_harness"
 HOME="$TMP" "$TMP/ios_panel_harness"
+echo "=== iOS keyboard height / clipping (AppKit Auto Layout) ==="
+swiftc -target arm64-apple-macosx14.0 iOS/AIKeyboardExtension/KeyboardLayout.swift Tests/ios_layout.swift -o "$TMP/ios_layout"
+"$TMP/ios_layout"
 echo "=== iOS Swift syntax (parse only) ==="
 swiftc -parse Sources/AppDelegate.swift Sources/PermissionOnboarding.swift iOS/AIKeyboardExtension/KeyboardViewController.swift iOS/AIKeyboardiOS/AIKeyboardiOSApp.swift iOS/AIKeyboardShareExtension/ShareViewController.swift
 echo "iOS syntax OK"
