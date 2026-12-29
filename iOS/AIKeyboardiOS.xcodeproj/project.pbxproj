@@ -332,7 +332,7 @@ AA1111111111111111111101 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; 
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1600;
+				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					1FEC516D277AD0B99EF7725B = {
 						DevelopmentTeam = "";
