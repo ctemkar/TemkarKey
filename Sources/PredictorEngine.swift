@@ -501,7 +501,7 @@ final class PredictorEngine: @unchecked Sendable {
                 let phraseCtx = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
                 Task.detached(priority: .userInitiated) { [weak self] in
                     guard let self, !token.isCancelled else { return }
-                    var llm = await Self.foundationContinuations(sentence: snap, incoming: incoming, prefix: snapPrefix)
+                    var llm = await Self.foundationContinuations(sentence: snap, incoming: incoming, prefix: snapPrefix, context: convContext)
                     guard !token.isCancelled, !llm.isEmpty else { return }
                     if trimmed.isEmpty, let msg = incoming {
                         llm = llm.compactMap { PersonalHistoryStore.cleanModelReply($0, to: msg) }
@@ -510,8 +510,8 @@ final class PredictorEngine: @unchecked Sendable {
                     // and lead the phrase row with 1-2 valid model continuations behind recalled/reply/confirmations.
                     let expandedLLM: [String] = llm.compactMap { rawLine in
                         let line = self.store.normalizeMidSentenceCasing(context: phraseCtx, phrase: rawLine)
-                        if self.store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: snapPrefix) { return line }
-                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix) {
+                        if self.store.llmPhraseIsValid(context: phraseCtx, phrase: line, prefix: snapPrefix, context: convContext) { return line }
+                        if let exp = self.store.expandSingleWordLLM(line, context: phraseCtx, prefix: snapPrefix, context: convContext) {
                             return self.store.normalizeMidSentenceCasing(context: phraseCtx, phrase: exp)
                         }
                         return nil
