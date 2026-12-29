@@ -53,3 +53,11 @@ Run on Mac, iPhone, and Android. A version is NOT done until every row passes on
 - [x] iPhone: empty-field top five capitalized (I, The, You, It, We).
 - [x] Existing basics rechecked in synthetic tests: empty top five, typing updates, pla, personal sentence, Done, difi, greeting, punctuation, menu, smart/specific replies.
 - [ ] Device check still needed on Mac/iPhone/Android (not done for v1.79).
+
+## macOS Override dialog audit (v1.79, code/docs check, not device-tested)
+
+- TemkarKeys is a proper InputMethodKit input method (IMKInputController); typing/prediction do not need Accessibility.
+- Accessibility (AX) is optional context only: after trust is granted it reads focused app/window title, secure-field state, and caret bounds for panel placement/reply context. It does not set AX values or post events to control other apps. macOS still classifies the Accessibility grant itself as controlling other apps, so an Override/confirmation step can appear even for read-only use; being an input method does not exempt that grant.
+- Safer: choose **Choose Apps** / scoped access if macOS offers it and allow only the apps where window context is wanted. Prediction still works without Accessibility; only caret placement/window context degrade.
+- One-time Override (only if you accept full Accessibility): System Settings > Privacy & Security > Accessibility, enable TemkarKeys, confirm Override when prompted, then relaunch/re-select the input source and verify the warning clears. Do not repeat per install if signing is stable.
+- Stable signing: build.sh prefers a stable Apple Development identity (TEMKARKEYS_SIGN_IDENTITY) so TCC grants persist across installs; ad-hoc fallback can duplicate/reset grants and re-trigger dialogs. Keep the same identity and bundle ID across installs.
