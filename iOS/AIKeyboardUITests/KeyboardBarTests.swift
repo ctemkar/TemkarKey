@@ -50,7 +50,7 @@ import XCTest
         if !keyboard.waitForExistence(timeout: 3) {
             settings.swipeUp(); let add = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add'")).firstMatch
             try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Add New Keyboard missing").tap()
-            try XCTUnwrap(keyboard.waitForExistence(timeout: 10) ? keyboard : nil, "TemkarKeys not available in Settings").tap().tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "TemkarKeys not available in Settings"); keyboard.tap().tap()
             try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Keyboard list did not return")
         }
         settings.terminate()
