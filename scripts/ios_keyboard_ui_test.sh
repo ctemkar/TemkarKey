@@ -7,11 +7,47 @@ cd "$(dirname "$0")/.."
 OUT="$PWD/build/ios-ui"
 rm -rf "$OUT"; mkdir -p "$OUT/screenshots"
 
-NAME="TemkarKeys-UITest"
-TYPE=$(xcrun simctl list devicetypes | sed -n 's/^iPhone 1[5-9] (\(.*\))$/\1/p' | tail -1)
-RUNTIME=$(xcrun simctl list runtimes | awk '/^iOS/ {print $NF}' | tail -1)
+command -v xcodebuild >/dev/null || { echo "ERROR: xcodebuild is unavailable" >&2; exit 1; }
+command -v xcrun >/dev/null || { echo "ERROR: xcrun is unavailable" >&2; exit 1; }
+xcodebuild -version
+
+TYPE=$(xcrun simctl list devicetypes | sed -n '/^iPhone 1[5-9] /{ /unavailable/! s/^iPhone [^(]* (\([^)]*\)).*$/\1/p; }' | tail -1)
+if [ -z "$TYPE" ]; then
+  TYPE=$(xcrun simctl list devicetypes | sed -n '/^iPhone /{ /unavailable/! s/^iPhone [^(]* (\([^)]*\)).*$/\1/p; }' | tail -1)
+fi
+RUNTIME=$(xcrun simctl list runtimes | awk '/^iOS / && !/unavailable/ {print $NF}' | tail -1)
+if [ -z "$TYPE" ] || [ -z "$RUNTIME" ]; then
+  echo "ERROR: no available iPhone simulator device type or iOS runtime in the selected Xcode" >&2
+  exit 1
+fi
+
+NAME="TemkarKeys-UITest-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"
+UDID=""
+HARDWARE_KEYBOARD_WAS_SET=false
+HARDWARE_KEYBOARD_VALUE=""
+if defaults read com.apple.iphonesimulator ConnectHardwareKeyboard >/dev/null 2>&1; then
+  HARDWARE_KEYBOARD_WAS_SET=true
+  HARDWARE_KEYBOARD_VALUE=$(defaults read com.apple.iphonesimulator ConnectHardwareKeyboard)
+fi
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [ "$HARDWARE_KEYBOARD_WAS_SET" = true ]; then
+    defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool "$HARDWARE_KEYBOARD_VALUE" || true
+  else
+    defaults delete com.apple.iphonesimulator ConnectHardwareKeyboard >/dev/null 2>&1 || true
+  fi
+  if [ -n "$UDID" ]; then
+    xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
+    xcrun simctl delete "$UDID" >/dev/null 2>&1 || true
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 UDID=$(xcrun simctl create "$NAME" "$TYPE" "$RUNTIME")
-trap 'xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" || true' EXIT
 echo "Simulator: $TYPE $RUNTIME $UDID"
 
 ARGS=(-project iOS/AIKeyboardiOS.xcodeproj -scheme UT -destination "id=$UDID" -derivedDataPath "$OUT/dd")

@@ -77,16 +77,22 @@ jobs:
           xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
   ios-keyboard-ui:
     name: iOS keyboard UI screenshots (simulator)
-    runs-on: macos-26
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == 'ctemkar/TemkarKeys'
+    runs-on: [self-hosted, macOS, chetan-macbook]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: Deps
-          key: ios-deps-${{ runner.os }}-${{ runner.arch }}-macos26-${{ hashFiles('iOS/fetch_deps.sh') }}
+          key: ios-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iOS/fetch_deps.sh') }}
       - name: Fetch iOS build dependencies
-        run: command -v cmake || brew install cmake; bash iOS/fetch_deps.sh --ios-only
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          command -v cmake || brew install cmake
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+          bash iOS/fetch_deps.sh --ios-only
       - name: Real-keyboard UI test (fails if the bar is clipped)
         run: bash scripts/ios_keyboard_ui_test.sh
       - name: Upload screenshots and xcresult
