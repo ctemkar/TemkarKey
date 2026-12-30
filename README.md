@@ -24,6 +24,12 @@ The predictor, typo corrector, and personal-history rules are implemented
 per platform (Swift, Kotlin, C#) and kept in parity by shared test
 expectations. When you change a rule on one platform, check the others.
 
+## Install (Mac + iPhone, one line)
+```sh
+git pull && ./install_all.sh
+```
+First run only: it creates gitignored `iOS/Config/Local.xcconfig` with your Apple team (prompted/recovered once; survives every pull and XcodeGen regeneration; never commit it) and sets repo-local git author if Xcode would block pull with its author alert. Connect/unlock/trust the iPhone first. Then iPhone: Settings > General > Keyboard > Keyboards > Add TemkarKeys > Allow Full Access. Mac: enable TemkarKeys in System Settings > Keyboard > Input Sources; for Accessibility, use the TemkarKeys menu (it never raises a prompt itself), and in the macOS Override dialog choose **Choose Apps** and pick only your chat apps - context is read only from the frontmost app when you invoke it.
+
 ## Build and run
 
 ### macOS

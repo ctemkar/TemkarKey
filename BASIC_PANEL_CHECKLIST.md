@@ -1,3 +1,9 @@
+# v1.80 basics checklist (not device-tested; CI/simulator only)
+- [ ] iOS candidate bar visible empty/typing word/phrase; phrase list fully visible
+- [ ] Mac panel not overlapping caret; "Yes, do it ma" shows nothing wrong
+- [ ] No space after ! ? . , ; refresh immediately after selecting
+- [ ] ./install_all.sh Mac+iPhone; team survives pull
+
 # BASIC panel checklist - every version, before done
 
 Run on Mac, iPhone, and Android. A version is NOT done until every row passes on every platform that ships it. Basics only; no new features to pass.

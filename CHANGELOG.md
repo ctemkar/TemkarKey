@@ -1,3 +1,14 @@
+## 1.80 - 2026-12-30
+- iOS: candidate bar is now first/always visible (empty, typing a word or phrase); phrase list below it takes the keys area at the same total height, so it is fully visible and never pushed below the fold.
+- Mac: candidate panel never overlaps the caret/typing line (placed wholly below or above, clamping cannot pull it back over).
+- Whole-sentence grammar gate for words and phrases: show nothing rather than wrong suggestions (e.g. "Yes, do it ma" no longer offers prices/problem/I will send it tomorrow).
+- No auto trailing space after . ! ? , ; : ; selecting a suggestion refreshes suggestions immediately.
+- Team is local-only: iOS/Config/Local.xcconfig (gitignored, one-time scripts/setup_team.sh) via committed Shared.xcconfig; survives pull/XcodeGen; no team ID committed. Xcode author identity set repo-locally by install_all.sh if missing.
+- One line Mac+iPhone: ./install_all.sh. Mac Accessibility: prompt-free, scoped to the frontmost app only when you invoke it; in the macOS Override dialog choose Choose Apps and pick only your chat apps.
+- Duplicates cleanup unchanged and safe (allowlisted paths, dry-run tested in CI).
+- CI: layout, sentence-gate/punctuation synthetic, TCC guard and team-local-only tests.
+- Not device-tested in this release process; simulator/CI only.
+
 # TemkarKeys changelog
 
 ## v1.79 - 2026-12-29

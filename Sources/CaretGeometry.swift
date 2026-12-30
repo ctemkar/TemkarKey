@@ -57,12 +57,10 @@ enum CaretGeometry {
     /// focused window, then to the bottom of the focused window, then the bottom of the screen.
     static func panelFrame(caret: CGRect?, panelSize: CGSize, screens: [Screen], window: CGRect?, mouse: CGPoint, gap: CGFloat = 6) -> CGRect {
         let w = panelSize.width
-        let h = panelSize.height
+        var h = panelSize.height
         var anchor: CGRect
         if let caret {
-            anchor = caret
-        } else if let window, window.width > 40, window.contains(mouse) {
-            anchor = CGRect(x: mouse.x, y: mouse.y - 10, width: 1, height: 20)
+            anchor = CGRect(x: caret.minX, y: caret.midY - 11, width: max(caret.width, 2), height: 22)
         } else if let window, window.width > 40 {
             anchor = CGRect(x: window.midX - w / 2, y: window.minY + 40, width: 1, height: 20)
         } else {
@@ -71,11 +69,17 @@ enum CaretGeometry {
         }
         let scr = screen(for: CGPoint(x: anchor.minX, y: anchor.midY), screens: screens)?.visible
             ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        var y = anchor.minY - gap - h
-        if y < scr.minY + 4 { y = anchor.maxY + gap }
+        // Never overlap caret/typing: wholly below, or wholly above; cap
+        // height to the larger side instead of clamping back over the line.
+        let below = anchor.minY - gap - (scr.minY + 4)
+        let above = (scr.maxY - 4) - (anchor.maxY + gap)
+        var y: CGFloat
+        if below >= h { y = anchor.minY - gap - h }
+        else if above >= h { y = anchor.maxY + gap }
+        else if below >= above { h = max(below, 0); y = anchor.minY - gap - h }
+        else { h = max(above, 0); y = anchor.maxY + gap }
         var x = anchor.minX - 10
         x = min(max(x, scr.minX + 4), scr.maxX - w - 4)
-        y = min(max(y, scr.minY + 4), scr.maxY - h - 4)
         anchor = CGRect(x: x, y: y, width: w, height: h)
         return anchor
     }

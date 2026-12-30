@@ -49,7 +49,7 @@ class MainActivity : AppCompatActivity() {
         var rootScroll: ScrollView? = null
 
         val title = TextView(this).apply {
-            text = "TemkarKeys"
+            text = "TemkarKeys " + BuildConfig.VERSION_NAME
             textSize = 26f
             setPadding(0, 0, 0, 24)
         }
