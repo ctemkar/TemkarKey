@@ -21,8 +21,8 @@ if [ -z "$TYPE" ] || [ -z "$RUNTIME" ]; then
   exit 1
 fi
 
-eval "$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and "iOS" in r["identifier"]]; rs.sort(key=lambda r:[int(x) for x in r["version"].split(".")]); r=rs[-1]; ts=[t for t in r["supportedDeviceTypes"] if t["name"].startswith("iPhone") and "mini" not in t["name"] and "Duo" not in t["name"] and t["name"][7:8].isdigit() and "SE" not in t["name"]]; print("TYPE="+ts[-1]["identifier"]); print("RUNTIME="+r["identifier"])')"; echo "Selected compatible simulator: $TYPE $RUNTIME"; NAME="TemkarKeys-UITest-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"
-UDID=""
+eval "$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and "iOS" in r["identifier"] and any(t["name"].startswith("iPhone") and "Duo" not in t["name"] and t["name"][7:8].isdigit() for t in r["supportedDeviceTypes"])]; rs.sort(key=lambda r:[int(x) for x in r["version"].split(".")]); r=rs[-1]; ts=[t for t in r["supportedDeviceTypes"] if t["name"].startswith("iPhone") and "mini" not in t["name"] and "Duo" not in t["name"] and t["name"][7:8].isdigit() and "SE" not in t["name"]]; print("TYPE="+ts[-1]["identifier"]); print("RUNTIME="+r["identifier"])')"; echo "Selected compatible simulator: $TYPE $RUNTIME"; NAME="TemkarKeys-UITest-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"
+NAME="TemkarKeys-UITest-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"; UDID=""
 HARDWARE_KEYBOARD_WAS_SET=false
 HARDWARE_KEYBOARD_VALUE=""
 if defaults read com.apple.iphonesimulator ConnectHardwareKeyboard >/dev/null 2>&1; then
