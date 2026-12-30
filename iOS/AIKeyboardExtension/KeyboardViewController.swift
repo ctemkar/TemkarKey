@@ -535,6 +535,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         refreshCandidateMenu()
         updateSizeButtonTitle()
 
+        view.accessibilityIdentifier = "temkar-keyboard"
+        candidateScrollView.accessibilityIdentifier = "candidate-bar"
+        phraseScrollView.accessibilityIdentifier = "phrase-bar"
         view.addSubview(phraseScrollView)
         view.addSubview(candidateScrollView)
         personaButton.backgroundColor = .clear
@@ -554,7 +557,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         let vertical = KeyboardLayout.vertical(container: view, phraseBar: phraseScrollView, wordBar: candidateScrollView,
                                                keys: keyboardStack, candidateHeight: keyboardSize.candidateHeight,
-                                               listMode: isPhraseListMode, keysHeight: keyboardSize.keyboardHeight)
+                                               listMode: isPhraseListMode)
+        // Bars are above the keys in z-order too, so a key row can never cover a suggestion.
+        [phraseScrollView, candidateScrollView, candidateMenuButton].forEach { view.bringSubviewToFront($0) }
         let totalHeight = KeyboardLayout.totalHeight(candidate: keyboardSize.candidateHeight, keys: keyboardSize.keyboardHeight, listMode: isPhraseListMode)
         let hostView: UIView = inputView ?? view
         let hostHeight = hostView.heightAnchor.constraint(equalToConstant: totalHeight)
@@ -565,7 +570,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         keyboardHeightConstraint = hostHeight
         preferredContentSize = CGSize(width: 0, height: totalHeight)
 
-        NSLayoutConstraint.activate(vertical.all + [
+        NSLayoutConstraint.activate([
             hostHeight,
             phraseScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
             phraseScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),

@@ -1,3 +1,9 @@
+## 1.81 - 2026-12-30
+- iPhone: address candidate/phrase bar clipping. Keys are below the bars in z-order, and phrase-list mode hides the keys and pins the list to the keyboard bottom. The empty-field fix still needs simulator and device verification.
+- Add a simulator UI test of the real keyboard extension for empty field, typing, phrase list and landscape; screenshot proof is pending (planned CI artifact `ios-keyboard-bar-proof`).
+- Docs: install the Mac app first, then the iPhone app/keyboard.
+- Not device-tested. Simulator/CI keyboard screenshot proof and the iPhone check are pending.
+
 ## 1.80 - 2026-12-30
 - iOS: candidate bar is now first/always visible (empty, typing a word or phrase); phrase list below it takes the keys area at the same total height, so it is fully visible and never pushed below the fold.
 - Mac: candidate panel never overlaps the caret/typing line (placed wholly below or above, clamping cannot pull it back over).
