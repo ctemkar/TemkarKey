@@ -35,7 +35,7 @@ import XCTest
         settings.launch()
 
         func tapSetting(_ label: String) throws {
-            let item = settings.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType != %d", label, XCUIElement.ElementType.navigationBar.rawValue)).firstMatch
+            let cell = settings.cells.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch; let item = cell.exists ? cell : settings.buttons[label].firstMatch
             for _ in 0..<5 {
                 if item.waitForExistence(timeout: 3) { break }
                 settings.swipeUp()
@@ -50,7 +50,7 @@ import XCTest
         if !keyboard.waitForExistence(timeout: 3) {
             settings.swipeUp(); let add = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add'")).firstMatch
             try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Add New Keyboard missing").tap()
-            try XCTUnwrap(keyboard.waitForExistence(timeout: 10) ? keyboard : nil, "TemkarKeys not available in Settings").tap()
+            try XCTUnwrap(keyboard.waitForExistence(timeout: 10) ? keyboard : nil, "TemkarKeys not available in Settings").tap().tap()
             try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Keyboard list did not return")
         }
         settings.terminate()
