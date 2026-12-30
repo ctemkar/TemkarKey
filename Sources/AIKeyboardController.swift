@@ -816,7 +816,7 @@ final class AIKeyboardController: IMKInputController {
     func refreshAfterSelection(sentence: String) {
         lastSentenceContext = sentence; lastWordPrefix = ""
         predictionGeneration &+= 1; let gen = predictionGeneration
-        PredictorEngine.shared.predictSentences(sentence: sentence, previousContext: [String](), prefix: "", previousWord: "") { [weak self] suggestions in
+        PredictorEngine.shared.predictSentences(sentence: sentence, previousContext: "", prefix: "", previousWord: "") { [weak self] suggestions in
             Task { @MainActor [weak self] in
                 guard let self, self.isServerActive, self.predictionGeneration == gen, !suggestions.isEmpty else { CandidatePanel.shared.hidePanel(); return }
                 self.currentCandidates = suggestions
