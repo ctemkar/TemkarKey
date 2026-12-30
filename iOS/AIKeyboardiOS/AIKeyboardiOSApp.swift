@@ -5,10 +5,38 @@ import UIKit
 struct AIKeyboardiOSApp: App {
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-kbTest") {
+                KeyboardTestView()
+            } else {
+                ContentView()
+            }
+            #else
             ContentView()
+            #endif
         }
     }
 }
+
+#if DEBUG
+/// One empty field so UI tests can show the real keyboard extension over an empty document.
+struct KeyboardTestView: View {
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack {
+            TextField("Keyboard test", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("kbTestField")
+                .focused($focused)
+                .padding()
+            Spacer()
+        }
+        .onAppear { focused = true }
+    }
+}
+#endif
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase

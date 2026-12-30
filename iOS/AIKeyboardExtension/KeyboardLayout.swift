@@ -23,32 +23,18 @@ enum KeyboardLayout {
     static let barGap: CGFloat = 3
     static let keysTopSpacing: CGFloat = 4
     static let bottomInset: CGFloat = 4
-    /// Kept for source compatibility; list height is derived below.
-    static let minListHeight: CGFloat = 132
-    static let minListKeysHeight: CGFloat = 0
     static let keysBottomPriority = KeyboardLayoutPriority(998)
 
     struct Vertical {
-        let phraseTop: NSLayoutConstraint
-        let phraseHeight: NSLayoutConstraint
-        let phraseMinHeight: NSLayoutConstraint?
         let wordTop: NSLayoutConstraint
         let wordHeight: NSLayoutConstraint
+        let phraseTop: NSLayoutConstraint
+        let phraseHeight: NSLayoutConstraint
+        /// List mode only: the list ends at the keyboard bottom, whatever height iOS granted.
+        let listBottom: NSLayoutConstraint
         let keysTop: NSLayoutConstraint
-        let keysMinHeight: NSLayoutConstraint?
         let keysBottom: NSLayoutConstraint
-        let keysHeight: CGFloat
-        var all: [NSLayoutConstraint] { [wordTop, wordHeight, phraseTop, phraseHeight, keysTop, keysBottom] }
-    }
-
-    /// Height of the keys area for a given candidate height is not needed:
-    /// callers pass the full keys height via totalHeight's keysHeight.
-    static func phraseHeight(listMode: Bool, keysHeight: CGFloat = 240) -> CGFloat {
-        listMode ? phraseListHeight(keysHeight: keysHeight) : phraseBarHeight
-    }
-    static func phraseListHeight(keysHeight: CGFloat) -> CGFloat {
-        // List occupies phrase bar + spacing + keys area: same total.
-        phraseBarHeight + keysTopSpacing + keysHeight
+        let keys: KeyboardLayoutView
     }
 
     static func totalHeight(candidate candidateHeight: CGFloat, keys keysHeight: CGFloat, listMode: Bool) -> CGFloat {
@@ -59,24 +45,33 @@ enum KeyboardLayout {
     }
 
     static func vertical(container: KeyboardLayoutView, phraseBar: KeyboardLayoutView, wordBar: KeyboardLayoutView,
-                         keys: KeyboardLayoutView, candidateHeight: CGFloat, listMode: Bool, keysHeight: CGFloat = 0) -> Vertical {
+                         keys: KeyboardLayoutView, candidateHeight: CGFloat, listMode: Bool) -> Vertical {
         let wordTop = wordBar.topAnchor.constraint(equalTo: container.topAnchor, constant: topInset)
         let wordHeight = wordBar.heightAnchor.constraint(equalToConstant: candidateHeight)
         let phraseTop = phraseBar.topAnchor.constraint(equalTo: wordBar.bottomAnchor, constant: barSpacing)
-        let phraseHeight = phraseBar.heightAnchor.constraint(equalToConstant: listMode ? phraseListHeight(keysHeight: keysHeight) : phraseBarHeight)
-        // In list mode the controller raises phraseHeight to cover the keys
-        // area and hides keys; keysTop stays anchored under the phrase bar.
+        let phraseHeight = phraseBar.heightAnchor.constraint(equalToConstant: phraseBarHeight)
+        let listBottom = phraseBar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -bottomInset)
+        listBottom.priority = keysBottomPriority
         let keysTop = keys.topAnchor.constraint(equalTo: phraseBar.bottomAnchor, constant: keysTopSpacing)
         let keysBottom = keys.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -bottomInset)
+        // Only the keys give way if iOS grants less height than requested; the bars never do.
         keysBottom.priority = keysBottomPriority
-        NSLayoutConstraint.activate([wordTop, wordHeight, phraseTop, phraseHeight, keysTop, keysBottom])
-        _ = listMode
-        return Vertical(phraseTop: phraseTop, phraseHeight: phraseHeight, phraseMinHeight: nil,
-                        wordTop: wordTop, wordHeight: wordHeight, keysTop: keysTop,
-                        keysMinHeight: nil, keysBottom: keysBottom, keysHeight: keysHeight)
+        NSLayoutConstraint.activate([wordTop, wordHeight, phraseTop, keysBottom])
+        let v = Vertical(wordTop: wordTop, wordHeight: wordHeight, phraseTop: phraseTop, phraseHeight: phraseHeight,
+                         listBottom: listBottom, keysTop: keysTop, keysBottom: keysBottom, keys: keys)
+        setListMode(listMode, v)
+        return v
     }
 
+    /// Phrase list mode: the keys are hidden and the list takes their area (same total height).
     static func setListMode(_ listMode: Bool, _ v: Vertical) {
-        v.phraseHeight.constant = listMode ? phraseListHeight(keysHeight: v.keysHeight) : phraseBarHeight
+        v.keys.isHidden = listMode
+        if listMode {
+            NSLayoutConstraint.deactivate([v.phraseHeight, v.keysTop])
+            NSLayoutConstraint.activate([v.listBottom])
+        } else {
+            NSLayoutConstraint.deactivate([v.listBottom])
+            NSLayoutConstraint.activate([v.phraseHeight, v.keysTop])
+        }
     }
 }

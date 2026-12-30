@@ -75,6 +75,29 @@ jobs:
           if otool -L "$bin" | grep -Ei 'llama|UIUtilities' ; then echo 'FAIL: llama/UIUtilities linked into keyboard extension' >&2; exit 1; fi
           echo "Extension link check OK (no llama/UIUtilities): $bin"
           xcodebuild -project iOS/AIKeyboardiOS.xcodeproj -target AIKeyboardiOS -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+  ios-keyboard-ui:
+    name: iOS keyboard UI screenshots (simulator)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: Deps
+          key: ios-deps-${{ runner.os }}-${{ runner.arch }}-macos26-${{ hashFiles('iOS/fetch_deps.sh') }}
+      - name: Fetch iOS build dependencies
+        run: command -v cmake || brew install cmake; bash iOS/fetch_deps.sh --ios-only
+      - name: Real-keyboard UI test (fails if the bar is clipped)
+        run: bash scripts/ios_keyboard_ui_test.sh
+      - name: Upload screenshots and xcresult
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-keyboard-bar-proof
+          path: |
+            build/ios-ui/screenshots
+            build/ios-ui/KeyboardBar.xcresult
+          if-no-files-found: error
   windows-core:
     name: Windows core harness
     if: github.event_name != 'workflow_dispatch' || !inputs.run_macos

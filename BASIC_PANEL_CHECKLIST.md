@@ -1,3 +1,17 @@
+# v1.81 iPhone bar checklist (Not device-tested: simulator + CI only, awaiting user's iPhone check)
+
+Simulator/CI (`scripts/ios_keyboard_ui_test.sh`, real keyboard extension, standard size):
+- [ ] Empty field: candidate and phrase bars fully visible above the Q row; phrase hittable
+- [ ] Typing: bars fully visible; no Q row overlap
+- [ ] Phrase list open: bars/list fully visible, phrase hittable, keys hidden; closing restores keys
+- [ ] Landscape, empty field: bars fully visible
+
+Real iPhone (PENDING, leave unchecked until tried on the phone):
+- [ ] Version shows 1.81
+- [ ] Empty field: bar fully visible, phrases tappable, Q row not overlapping
+- [ ] Typing: bar fully visible, Q row not overlapping
+- [ ] Phrase screen: fully visible, phrases tappable
+
 # v1.80 basics checklist (not device-tested; CI/simulator only)
 - [ ] iOS candidate bar visible empty/typing word/phrase; phrase list fully visible
 - [ ] Mac panel not overlapping caret; "Yes, do it ma" shows nothing wrong

@@ -24,6 +24,36 @@ The predictor, typo corrector, and personal-history rules are implemented
 per platform (Swift, Kotlin, C#) and kept in parity by shared test
 expectations. When you change a rule on one platform, check the others.
 
+## Install v1.81 (Mac FIRST, then iPhone)
+
+**Not device-tested:** v1.81 was checked on the iOS simulator and CI only, and is awaiting the iPhone check below.
+
+1. Get the v1.81 tag (available once it has been tagged):
+   ```sh
+   git clone https://github.com/ctemkar/TemkarKeys.git   # first time only
+   cd TemkarKeys
+   git fetch --tags && git checkout v1.81
+   ```
+2. **Build and install the Mac app first:**
+   ```sh
+   ./build.sh && ./install.sh
+   ```
+   Then enable TemkarKeys in System Settings > Keyboard > Input Sources.
+3. **Then the iPhone app and keyboard:**
+   ```sh
+   bash iOS/fetch_deps.sh
+   open iOS/AIKeyboardiOS.xcodeproj
+   ```
+   In Xcode: for targets `AIKeyboardiOS`, `AIKeyboardExtension` and `AIKeyboardShareExtension`, pick your Team under Signing & Capabilities. Connect, unlock and trust the iPhone. Select the `AIKeyboardiOS` scheme (if it is not listed: Product > Scheme > Manage Schemes > Autocreate Schemes Now), select your iPhone as the destination, and press Run.
+4. On the iPhone: Settings > General > Keyboard > Keyboards > Add New Keyboard… > **TemkarKeys**. Then tap TemkarKeys in that list and turn on **Allow Full Access** (needed for copied context, shared settings and cloud replies).
+5. Open Notes, tap an empty note, and hold the globe key to choose TemkarKeys.
+6. Check:
+   - The TemkarKeys app title reads **TemkarKeys 1.81**, and the empty-field phrase bar includes `ⓘ TemkarKeys v1.81` (scroll it sideways).
+   - In the empty field, both bars are **fully visible** above the Q row, and a phrase can be tapped.
+   - Still fully visible while typing. ☰ > Phrase list shows the list in place of the keys; ☰ > Phrase list again brings the keys back.
+
+`./install_all.sh` does the same Mac-then-iPhone order in one command.
+
 ## Install (Mac + iPhone, one line)
 ```sh
 git pull && ./install_all.sh
