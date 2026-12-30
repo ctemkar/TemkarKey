@@ -2,7 +2,7 @@ import XCTest
 
 /// Drives the REAL keyboard extension in the simulator (not a host-app copy) and proves
 /// the candidate + phrase bars are fully visible above the Q row. CI enables the keyboard
-/// first (scripts/ios_keyboard_ui_test.sh). Simulator only: this is not a device test.
+/// through Settings first. Simulator only: this is not a device test.
 @MainActor final class KeyboardBarTests: XCTestCase {
     // Standard size, the default on a fresh install.
     private let candidateHeight: CGFloat = 42
@@ -30,7 +30,34 @@ import XCTest
         add(tree)
     }
 
+    private func enableKeyboard() throws {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+
+        func tapSetting(_ label: String) throws {
+            let item = settings.staticTexts[label].firstMatch
+            for _ in 0..<5 {
+                if item.waitForExistence(timeout: 3) { break }
+                settings.swipeUp()
+            }
+            try XCTUnwrap(item.exists ? item : nil, "Settings item missing: \(label)").tap()
+        }
+
+        try tapSetting("General")
+        try tapSetting("Keyboard")
+        try tapSetting("Keyboards")
+        let keyboard = settings.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKeys'")).firstMatch
+        if !keyboard.waitForExistence(timeout: 3) {
+            let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+            try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Add New Keyboard missing").tap()
+            try XCTUnwrap(keyboard.waitForExistence(timeout: 10) ? keyboard : nil, "TemkarKeys not available in Settings").tap()
+            try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Keyboard list did not return")
+        }
+        settings.terminate()
+    }
+
     private func openKeyboard() throws {
+        try enableKeyboard()
         app = XCUIApplication()
         app.launchArguments = ["-kbTest"]
         app.launch()

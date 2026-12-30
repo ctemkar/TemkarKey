@@ -20,14 +20,9 @@ xcrun simctl bootstatus "$UDID" -b
 xcodebuild "${ARGS[@]}" build-for-testing -quiet
 xcrun simctl install "$UDID" "$OUT/dd/Build/Products/Debug-iphonesimulator/AIKeyboardiOS.app"
 
-# Enable the extension as the first keyboard, then reboot so it is picked up.
-xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
-  "com.local.inputmethod.TemkarKeysiOS.Keyboard" "en_US@sw=QWERTY;hw=Automatic"
+# The UI test enables the installed extension in simulator Settings.
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-xcrun simctl shutdown "$UDID"
-xcrun simctl boot "$UDID"
-xcrun simctl bootstatus "$UDID" -b
 
 status=0
 xcodebuild "${ARGS[@]}" test-without-building \
