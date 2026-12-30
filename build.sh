@@ -53,7 +53,7 @@ swiftc \
   "$SRC_DIR/PredictorEngine.swift" "$SRC_DIR/SentenceCapitalization.swift" \
   "$SRC_DIR/CaretGeometry.swift" \
   "$SRC_DIR/CandidatePanel.swift" \
-  "$SRC_DIR/CandidateAcceptance.swift" \
+  "$SRC_DIR/SentenceGate.swift" "$SRC_DIR/CandidateAcceptance.swift" \
   "$SRC_DIR/AIKeyboardController.swift" \
   -o "$MACOS_DIR/AIKeyboard"
 
