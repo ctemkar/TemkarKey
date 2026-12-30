@@ -66,3 +66,6 @@ credentials*
 # Model weights (downloaded dependencies)
 *.gguf
 Tests/r8/corpus.tsv
+
+# Local Apple team (one-time setup, never commit)
+iOS/Config/Local.xcconfig

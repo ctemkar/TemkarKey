@@ -14,6 +14,7 @@
 		AC1690000000000000000003 /* SentenceCapitalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1690000000000000000001 /* SentenceCapitalization.swift */; };
 		0A72AD7C95CA2741A38560C6 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 31934F6FFA0D2534CC9B4D98 /* Accelerate.framework */; };
 		AC1650000000000000000002 /* CandidateAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1650000000000000000001 /* CandidateAcceptance.swift */; };
+		AC1800000000000000000002 /* SentenceGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1800000000000000000001 /* SentenceGate.swift */; };
 		10A35164C084E7789C98B74A /* uncensored_words.zlib in Resources */ = {isa = PBXBuildFile; fileRef = B11AACFBE387ABD5475DA43F /* uncensored_words.zlib */; };
 		2954060EA5C19FAE2E53DEDA /* AIKeyboardExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 546E789DE5945C2C152F443C /* AIKeyboardExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		32EE72C45B826DA28B98BF3E /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CB860127254DA0584DF90A20 /* Metal.framework */; };
@@ -88,6 +89,7 @@ AA1111111111111111111102 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBu
 /* Begin PBXFileReference section */
 		0A732E0C3C1AD397A45484E9 /* PersonalHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalHistoryStore.swift; sourceTree = "<group>"; };
 		AC1650000000000000000001 /* CandidateAcceptance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateAcceptance.swift; sourceTree = "<group>"; };
+		AC1800000000000000000001 /* SentenceGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentenceGate.swift; sourceTree = "<group>"; };
 		139E42FA92B65525869CBC64 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		2B20FE36FE98284D2958490E /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
 		31934F6FFA0D2534CC9B4D98 /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
@@ -227,6 +229,7 @@ AA1111111111111111111101 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; 
 			children = (
 				0A732E0C3C1AD397A45484E9 /* PersonalHistoryStore.swift */,
 				AC1650000000000000000001 /* CandidateAcceptance.swift */,
+				AC1800000000000000000001 /* SentenceGate.swift */,
 				9EB9F4595319AE2B220D239B /* PredictorEngine.swift */,
 				AC1690000000000000000001 /* SentenceCapitalization.swift */,
 			);
@@ -493,6 +496,7 @@ AA1111111111111111111303 /* Resources */ = {
 				9291B15A334FFB493DF8BA28 /* PersonalHistoryStore.swift in Sources */,
 				AC1690000000000000000003 /* SentenceCapitalization.swift in Sources */, 
 				AC1650000000000000000002 /* CandidateAcceptance.swift in Sources */,
+				AC1800000000000000000002 /* SentenceGate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

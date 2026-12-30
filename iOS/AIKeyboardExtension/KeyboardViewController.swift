@@ -178,6 +178,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             preferredContentSize = CGSize(width: 0, height: total)
         }
         updateAutoShift()
+        updateCandidateBar()  // immediate refresh after selection (v1.80)
         schedulePredictions()
     }
 
@@ -554,7 +555,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         let vertical = KeyboardLayout.vertical(container: view, phraseBar: phraseScrollView, wordBar: candidateScrollView,
                                                keys: keyboardStack, candidateHeight: keyboardSize.candidateHeight,
-                                               listMode: isPhraseListMode)
+                                               listMode: isPhraseListMode, keysHeight: keyboardSize.keyboardHeight)
         let totalHeight = KeyboardLayout.totalHeight(candidate: keyboardSize.candidateHeight, keys: keyboardSize.keyboardHeight, listMode: isPhraseListMode)
         let hostView: UIView = inputView ?? view
         let hostHeight = hostView.heightAnchor.constraint(equalToConstant: totalHeight)

@@ -30,9 +30,8 @@ final class AIKeyboardController: IMKInputController {
         super.activateServer(sender)
         AppSuggester.shared.refreshInstalledApps()
         isServerActive = true
-        CandidatePanel.shared.hidePanel()
         rollingBuffer = ""
-        lastWordPrefix = ""
+                lastWordPrefix = ""
         suppressNextAutoCapital = false
         lastLetterWasAutoCapitalized = false
         rollingPreviousSentences = ""
@@ -813,6 +812,21 @@ final class AIKeyboardController: IMKInputController {
         return currentCandidates
     }
 
+    func refreshAfterSelection(sentence: String) {
+        lastSentenceContext = sentence; lastWordPrefix = ""
+        predictionGeneration &+= 1; let gen = predictionGeneration
+        PredictorEngine.shared.predictSentences(sentence: sentence, previousContext: [], prefix: "", previousWord: "") { [weak self] suggestions in
+            Task { @MainActor [weak self] in
+                guard let self, self.isServerActive, self.predictionGeneration == gen, !suggestions.isEmpty else { CandidatePanel.shared.hidePanel(); return }
+                self.currentCandidates = suggestions
+                let allPhrases = self.allRankedPhraseCandidates()
+                CandidatePanel.shared.show(candidates: suggestions, selectedIndex: self.initialTabIndex(for: suggestions), client: self.client(), rankedPhrases: self.rankedPhraseDisplays(), allRankedPhrases: allPhrases.map(\.display), allRankedPhraseValues: allPhrases.map(\.phrase), onPhraseSelect: { [weak self] display, phrase in self?.candidateSelected(NSAttributedString(string: display), rankedPhrase: phrase) }) { [weak self] idx in
+                    guard let self, idx >= 0, idx < self.currentCandidates.count else { return }
+                    self.candidateSelected(NSAttributedString(string: self.currentCandidates[idx]))
+                }
+            }
+        }
+    }
     override func candidateSelected(_ candidateString: NSAttributedString!) {
         candidateSelected(candidateString, rankedPhrase: nil)
     }
@@ -838,7 +852,7 @@ final class AIKeyboardController: IMKInputController {
             Self.testKeyLog("accepted search app")
             searchApps = false; rollingBuffer = selected; lastWordPrefix = ""; lastSentenceContext = selected
             currentCandidates = []; selectedIndex = 0; hasNavigatedCandidates = false
-            CandidatePanel.shared.hidePanel()
+            refreshAfterSelection(sentence: rollingBuffer)
             return
         }
         let preSel = client.selectedRange()

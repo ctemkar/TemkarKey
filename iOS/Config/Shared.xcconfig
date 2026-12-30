@@ -1,0 +1,5 @@
+// Committed, team-free. Your team lives ONLY in Local.xcconfig (gitignored,
+// created once by ./install_all.sh or scripts/setup_team.sh) so pulls and
+// XcodeGen regeneration can never reset it, and no team ID is committed.
+#include? "Local.xcconfig"
+CODE_SIGN_STYLE = Automatic

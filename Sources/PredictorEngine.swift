@@ -422,7 +422,7 @@ final class PredictorEngine: @unchecked Sendable {
             do {   // every phrase (also guessed ones) must join the typed text naturally
                 let jctx2 = prefix.isEmpty ? ctxSentence : String(ctxSentence.dropLast(prefix.count))
                 let joined = phraseCands.filter { self.store.junctionNatural(context: jctx2, phrase: $0, relaxed: true) }
-                if !joined.isEmpty || extPhrases.isEmpty { phraseCands = joined }
+                phraseCands = joined
             }
             // A phrase that is just the start of another one ("a few" next to "a few minutes") is dropped.
             func normP(_ x: String) -> String { x.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)) }
@@ -913,7 +913,7 @@ final class PredictorEngine: @unchecked Sendable {
     private func showable(_ items: [String], recalled: [String], prefix: String, context: String) -> [String] {
         let typoCompletions = store.typoPrefixFallback(prefix: prefix, existing: items)
         if !typoCompletions.isEmpty {
-            return Array(typoCompletions.prefix(6)).map {
+            return Array(typoCompletions.filter { SentenceGate.wordOK(typed: context, prefix: prefix, candidate: $0) }.prefix(6)).map {
                 CandidateCasing.normalize(candidate: $0, typedPrefix: prefix, context: context)
             }
         }
@@ -940,7 +940,7 @@ final class PredictorEngine: @unchecked Sendable {
         #endif
         var out = Array(deduped.map { CandidateCasing.normalize(candidate: $0, typedPrefix: prefix, context: context) }.prefix(6))
         if out.isEmpty { out = self.store.guessWords(prefix: prefix, previousWord: "", atStart: prefix.isEmpty, have: [], count: 3).filter { self.store.isShowablePill($0, typedPrefix: prefix) } }
-        if out.isEmpty { out = ["the", "a", "to"] }
+        out = out.filter { $0.contains(" ") ? SentenceGate.phraseOK(typed: context, prefix: prefix, phrase: $0) : SentenceGate.wordOK(typed: context, prefix: prefix, candidate: $0) }
         return out
     }
 
