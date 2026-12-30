@@ -199,7 +199,7 @@ struct ContentView: View {
                     }
                 }
                 }
-                .navigationTitle("TemkarKeys")
+                .navigationTitle("TemkarKeys \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase != .active {
                         PredictorEngine.shared.cancelPendingPredictions()
