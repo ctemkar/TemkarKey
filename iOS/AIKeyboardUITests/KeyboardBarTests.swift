@@ -35,7 +35,7 @@ import XCTest
         settings.launch()
 
         func tapSetting(_ label: String) throws {
-            let item = settings.descendants(matching: .any)[label].firstMatch
+            let item = settings.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType != %d", label, XCUIElementType.navigationBar.rawValue)).firstMatch
             for _ in 0..<5 {
                 if item.waitForExistence(timeout: 3) { break }
                 settings.swipeUp()
