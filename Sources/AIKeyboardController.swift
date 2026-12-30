@@ -1053,7 +1053,7 @@ final class AIKeyboardController: IMKInputController {
     }
 
     override func menu() -> NSMenu! {
-        let menu = NSMenu(title: "TemkarKeys")
+        let menu = NSMenu(title: "TemkarKeys \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
         let personaRoot = NSMenuItem(title: "Persona: \(PersonalHistoryStore.activePersona.label)", action: nil, keyEquivalent: "")
         let sub = NSMenu(title: "Persona")
         for p in PersonalHistoryStore.UserPersona.allCases {
@@ -1064,7 +1064,7 @@ final class AIKeyboardController: IMKInputController {
             sub.addItem(item)
         }
         personaRoot.submenu = sub
-        menu.addItem(personaRoot)
+        let stampTop = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"; let titleItem = NSMenuItem(title: "TemkarKeys \(stampTop)", action: nil, keyEquivalent: ""); titleItem.isEnabled = false; menu.addItem(titleItem); menu.addItem(NSMenuItem.separator()); menu.addItem(personaRoot)
         menu.addItem(NSMenuItem.separator())
         let cloudStatus = NSMenuItem(title: CloudAISettingsWindow.menuStatus, action: nil, keyEquivalent: "")
         cloudStatus.isEnabled = false
