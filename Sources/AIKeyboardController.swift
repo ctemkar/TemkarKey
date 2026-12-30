@@ -30,6 +30,7 @@ final class AIKeyboardController: IMKInputController {
         super.activateServer(sender)
         AppSuggester.shared.refreshInstalledApps()
         isServerActive = true
+        CandidatePanel.shared.hidePanel()
         rollingBuffer = ""
                 lastWordPrefix = ""
         suppressNextAutoCapital = false

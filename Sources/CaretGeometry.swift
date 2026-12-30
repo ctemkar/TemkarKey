@@ -55,23 +55,32 @@ enum CaretGeometry {
     /// Panel frame: just below the caret line (like the system candidate window), or just above it
     /// when there is no room below. Without a caret, fall back to the mouse if it is inside the
     /// focused window, then to the bottom of the focused window, then the bottom of the screen.
-    static func panelFrame(caret: NSRect, size: NSSize, screen: NSRect) -> NSRect {
-        // Expand a possibly 1pt-high caret to a full typing line, then place
-        // the panel wholly below it, or wholly above it if below does not
-        // fit. Clamping must never pull it back over the caret/typing.
-        let line = NSRect(x: caret.minX, y: caret.midY - 11, width: max(caret.width, 2), height: 22)
-        let gap: CGFloat = 6
-        var w = min(size.width, screen.width - 8)
-        var h = size.height
-        let spaceBelow = line.minY - gap - (screen.minY + 4)
-        let spaceAbove = (screen.maxY - 4) - (line.maxY + gap)
+    static func panelFrame(caret: CGRect?, panelSize: CGSize, screens: [Screen], window: CGRect?, mouse: CGPoint, gap: CGFloat = 6) -> CGRect {
+        let w = panelSize.width
+        var h = panelSize.height
+        var anchor: CGRect
+        if let caret {
+            anchor = CGRect(x: caret.minX, y: caret.midY - 11, width: max(caret.width, 2), height: 22)
+        } else if let window, window.width > 40 {
+            anchor = CGRect(x: window.midX - w / 2, y: window.minY + 40, width: 1, height: 20)
+        } else {
+            let s = screen(for: mouse, screens: screens)?.visible ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            anchor = CGRect(x: s.midX - w / 2, y: s.minY + 80, width: 1, height: 20)
+        }
+        let scr = screen(for: CGPoint(x: anchor.minX, y: anchor.midY), screens: screens)?.visible
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // Never overlap caret/typing: wholly below, or wholly above; cap
+        // height to the larger side instead of clamping back over the line.
+        let below = anchor.minY - gap - (scr.minY + 4)
+        let above = (scr.maxY - 4) - (anchor.maxY + gap)
         var y: CGFloat
-        if spaceBelow >= h { y = line.minY - gap - h }
-        else if spaceAbove >= h { y = line.maxY + gap }
-        else if spaceBelow >= spaceAbove { h = max(spaceBelow, 0); y = line.minY - gap - h }
-        else { h = max(spaceAbove, 0); y = line.maxY + gap }
-        var x = line.minX
-        x = min(max(x, screen.minX + 4), screen.maxX - w - 4)
-        return NSRect(x: x, y: y, width: w, height: h)
+        if below >= h { y = anchor.minY - gap - h }
+        else if above >= h { y = anchor.maxY + gap }
+        else if below >= above { h = max(below, 0); y = anchor.minY - gap - h }
+        else { h = max(above, 0); y = anchor.maxY + gap }
+        var x = anchor.minX - 10
+        x = min(max(x, scr.minX + 4), scr.maxX - w - 4)
+        anchor = CGRect(x: x, y: y, width: w, height: h)
+        return anchor
     }
 }
