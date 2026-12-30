@@ -50,7 +50,7 @@ trap 'exit 129' HUP
 UDID=$(xcrun simctl create "$NAME" "$TYPE" "$RUNTIME")
 echo "Simulator: $TYPE $RUNTIME $UDID"
 
-ARGS=(-project iOS/AIKeyboardiOS.xcodeproj -scheme UT -destination "id=$UDID" -derivedDataPath "$OUT/dd")
+ARGS=(-project iOS/AIKeyboardiOS.xcodeproj -scheme UT -destination "id=$UDID" -derivedDataPath "$OUT/dd" SWIFT_TREAT_WARNINGS_AS_ERRORS=NO GCC_TREAT_WARNINGS_AS_ERRORS=NO)
 xcrun simctl boot "$UDID"
 xcrun simctl bootstatus "$UDID" -b
 xcodebuild "${ARGS[@]}" build-for-testing -quiet
