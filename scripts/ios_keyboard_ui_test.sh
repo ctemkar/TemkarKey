@@ -11,18 +11,24 @@ command -v xcodebuild >/dev/null || { echo "ERROR: xcodebuild is unavailable" >&
 command -v xcrun >/dev/null || { echo "ERROR: xcrun is unavailable" >&2; exit 1; }
 xcodebuild -version
 
-TYPE=$(xcrun simctl list devicetypes | sed -n '/^iPhone 1[5-9] /{ /unavailable/! s/^iPhone [^(]* (\([^)]*\)).*$/\1/p; }' | tail -1)
-if [ -z "$TYPE" ]; then
-  TYPE=$(xcrun simctl list devicetypes | sed -n '/^iPhone /{ /unavailable/! s/^iPhone [^(]* (\([^)]*\)).*$/\1/p; }' | tail -1)
-fi
-RUNTIME=$(xcrun simctl list runtimes | awk '/^iOS / && !/unavailable/ {print $NF}' | tail -1)
-if [ -z "$TYPE" ] || [ -z "$RUNTIME" ]; then
-  echo "ERROR: no available iPhone simulator device type or iOS runtime in the selected Xcode" >&2
+# Pick an existing available iPhone simulator: its device type and runtime
+# are already a compatible pair. Picking newest type and newest runtime
+# separately can pair incompatible ones ("Incompatible device").
+UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+for runtime,devs in d.get("devices",{}).items():
+    if "iOS" not in runtime: continue
+    for dev in devs:
+        if dev.get("isAvailable") and dev.get("name","").startswith("iPhone"):
+            print(dev["udid"]); raise SystemExit
+')
+if [ -z "$UDID" ]; then
+  echo "ERROR: no available iPhone simulator in the selected Xcode" >&2
   exit 1
 fi
+echo "Simulator: $UDID"
 
-NAME="TemkarKeys-UITest-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"
-UDID=""
 HARDWARE_KEYBOARD_WAS_SET=false
 HARDWARE_KEYBOARD_VALUE=""
 if defaults read com.apple.iphonesimulator ConnectHardwareKeyboard >/dev/null 2>&1; then
@@ -37,21 +43,15 @@ cleanup() {
   else
     defaults delete com.apple.iphonesimulator ConnectHardwareKeyboard >/dev/null 2>&1 || true
   fi
-  if [ -n "$UDID" ]; then
-    xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
-    xcrun simctl delete "$UDID" >/dev/null 2>&1 || true
-  fi
   exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-UDID=$(xcrun simctl create "$NAME" "$TYPE" "$RUNTIME")
-echo "Simulator: $TYPE $RUNTIME $UDID"
 
 ARGS=(-project iOS/AIKeyboardiOS.xcodeproj -scheme UT -destination "id=$UDID" -derivedDataPath "$OUT/dd")
-xcrun simctl boot "$UDID"
+xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b
 xcodebuild "${ARGS[@]}" build-for-testing -quiet
 xcrun simctl install "$UDID" "$OUT/dd/Build/Products/Debug-iphonesimulator/AIKeyboardiOS.app"

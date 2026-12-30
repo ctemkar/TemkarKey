@@ -35,20 +35,25 @@ import XCTest
         settings.launch()
 
         func tapSetting(_ label: String) throws {
+            // Tap the row (cell), not the page title: on General > Keyboard the
+            // title is also "Keyboards", and tapping it goes nowhere, so
+            // "Add New Keyboard" never appears.
+            let cell = settings.cells.containing(.staticText, identifier: label).firstMatch
             let item = settings.staticTexts[label].firstMatch
             for _ in 0..<5 {
-                if item.waitForExistence(timeout: 3) { break }
+                if cell.exists || item.waitForExistence(timeout: 3) { break }
                 settings.swipeUp()
             }
+            if cell.exists { cell.tap(); return }
             try XCTUnwrap(item.exists ? item : nil, "Settings item missing: \(label)").tap()
         }
 
         try tapSetting("General")
         try tapSetting("Keyboard")
         try tapSetting("Keyboards")
-        let keyboard = settings.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKeys'")).firstMatch
+        let keyboard = settings.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'TemkarKeys'")).firstMatch
         if !keyboard.waitForExistence(timeout: 3) {
-            let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+            let add = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
             try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Add New Keyboard missing").tap()
             try XCTUnwrap(keyboard.waitForExistence(timeout: 10) ? keyboard : nil, "TemkarKeys not available in Settings").tap()
             try XCTUnwrap(add.waitForExistence(timeout: 10) ? add : nil, "Keyboard list did not return")

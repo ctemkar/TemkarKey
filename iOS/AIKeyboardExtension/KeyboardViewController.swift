@@ -527,6 +527,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
         sizeButton.translatesAutoresizingMaskIntoConstraints = false
         sizeButton.addTarget(self, action: #selector(cycleKeyboardSize), for: .touchUpInside)
+        candidateMenuButton.translatesAutoresizingMaskIntoConstraints = false
         candidateMenuButton.setTitle("\u{2630}", for: .normal)
         candidateMenuButton.titleLabel?.font = .systemFont(ofSize: 20, weight: .semibold)
         candidateMenuButton.accessibilityLabel = "Candidate menu"
