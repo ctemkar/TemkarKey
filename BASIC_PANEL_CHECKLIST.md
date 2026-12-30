@@ -1,4 +1,4 @@
-# v1.81 iPhone bar checklist (Not device-tested: simulator + CI only, awaiting user's iPhone check)
+# v1.81 iPhone bar checklist (Not device-tested; simulator/CI keyboard screenshot proof and iPhone check pending)
 
 Simulator/CI (`scripts/ios_keyboard_ui_test.sh`, real keyboard extension, standard size):
 - [ ] Empty field: candidate and phrase bars fully visible above the Q row; phrase hittable

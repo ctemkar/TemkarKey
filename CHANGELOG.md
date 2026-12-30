@@ -1,8 +1,8 @@
 ## 1.81 - 2026-12-30
-- iPhone: fix the candidate/phrase bar being clipped or covered by the key rows. Keys are now below the bars in z-order, and phrase-list mode really hides the keys (they were squeezed under the list before) and ends the list at the keyboard bottom, even if iOS grants less height than requested.
-- New simulator UI test of the real keyboard extension with screenshots for empty field, typing, phrase list and landscape (CI artifact `ios-keyboard-bar-proof`).
+- iPhone: address candidate/phrase bar clipping. Keys are below the bars in z-order, and phrase-list mode hides the keys and pins the list to the keyboard bottom. The empty-field fix still needs simulator and device verification.
+- Add a simulator UI test of the real keyboard extension for empty field, typing, phrase list and landscape; screenshot proof is pending (planned CI artifact `ios-keyboard-bar-proof`).
 - Docs: install the Mac app first, then the iPhone app/keyboard.
-- Not device-tested: simulator + CI only, awaiting iPhone check.
+- Not device-tested. Simulator/CI keyboard screenshot proof and the iPhone check are pending.
 
 ## 1.80 - 2026-12-30
 - iOS: candidate bar is now first/always visible (empty, typing a word or phrase); phrase list below it takes the keys area at the same total height, so it is fully visible and never pushed below the fold.

@@ -8,13 +8,12 @@ typealias KeyboardLayoutView = NSView
 typealias KeyboardLayoutPriority = NSLayoutConstraint.Priority
 #endif
 
-/// v1.80 basics layout. One fixed stack, top to bottom, in every mode:
+/// One fixed stack, top to bottom:
 ///   candidate (word) bar -> phrase bar/list -> keys
-/// The candidate bar is first so nothing can push it off the top or clip it.
+/// The candidate bar is pinned to the top at its designed height.
 /// Phrase-list mode does NOT change the total keyboard height: the list
-/// takes the keys' area (keys are hidden by the controller), so iOS never
-/// has to re-grant a taller keyboard mid-toggle -- that re-grant is what
-/// left the phrase screen below the fold / the candidate bar clipped.
+/// takes the keys' area (keys are hidden), so iOS does not need to grant
+/// a taller keyboard mid-toggle.
 enum KeyboardLayout {
     static let candidateBarHeight: CGFloat = 42
     static let phraseBarHeight: CGFloat = 40
@@ -54,7 +53,7 @@ enum KeyboardLayout {
         listBottom.priority = keysBottomPriority
         let keysTop = keys.topAnchor.constraint(equalTo: phraseBar.bottomAnchor, constant: keysTopSpacing)
         let keysBottom = keys.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -bottomInset)
-        // Only the keys give way if iOS grants less height than requested; the bars never do.
+        // Keep the bars and their separation required; key content compresses before this bottom pin yields.
         keysBottom.priority = keysBottomPriority
         NSLayoutConstraint.activate([wordTop, wordHeight, phraseTop, keysBottom])
         let v = Vertical(wordTop: wordTop, wordHeight: wordHeight, phraseTop: phraseTop, phraseHeight: phraseHeight,

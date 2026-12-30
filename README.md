@@ -26,7 +26,7 @@ expectations. When you change a rule on one platform, check the others.
 
 ## Install v1.81 (Mac FIRST, then iPhone)
 
-**Not device-tested:** v1.81 was checked on the iOS simulator and CI only, and is awaiting the iPhone check below.
+**Not device-tested.** Simulator/CI keyboard screenshot proof is pending, as is the iPhone check below. See `BASIC_FUNCTIONALITY_CHECKLIST.md`; unchecked boxes are not yet proven.
 
 1. Get the v1.81 tag (available once it has been tagged):
    ```sh

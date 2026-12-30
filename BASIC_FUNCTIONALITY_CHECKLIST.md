@@ -1,8 +1,8 @@
 # Basic functionality checklist (v1.81)
 
-**Not device-tested.** Simulator + CI only, awaiting the user's iPhone check.
+**Not device-tested.** Simulator/CI keyboard screenshot proof and the user's iPhone check are pending.
 
-A box is checked only once that run has passed. Nothing is proven yet: the v1.81 UI test has not run.
+A box is checked only once that run has passed. The v1.81 keyboard UI test has not run.
 
 ## Simulator / CI (real keyboard extension, `scripts/ios_keyboard_ui_test.sh`)
 - [ ] Empty field: phrase/candidate bars fully visible
