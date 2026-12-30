@@ -49,8 +49,8 @@ echo "=== iOS panel harness (SUBSTITUTE: shared candidate-bar logic + source gua
 swiftc -O -target arm64-apple-macosx14.0 Sources/PersonalHistoryStore.swift Sources/PredictorEngine.swift Sources/SentenceCapitalization.swift Sources/SentenceGate.swift Sources/CandidateAcceptance.swift Sources/WindowContextReader.swift Tests/iOSPanelHarness.swift -o "$TMP/ios_panel_harness"
 HOME="$TMP" "$TMP/ios_panel_harness"
 echo "=== iOS keyboard height / clipping (AppKit Auto Layout) ==="
-swiftc -target arm64-apple-macosx14.0 iOS/AIKeyboardExtension/KeyboardLayout.swift Tests/ios_layout.swift -o "$TMP/ios_layout"
-swiftc -target arm64-apple-macosx14.0 Sources/SentenceGate.swift Tests/sentence_gate.swift -o "$TMP/sentence_gate"
+cp Tests/ios_layout.swift "$TMP/main.swift" && swiftc -target arm64-apple-macosx14.0 iOS/AIKeyboardExtension/KeyboardLayout.swift "$TMP/main.swift" -o "$TMP/ios_layout"
+cp Tests/sentence_gate.swift "$TMP/main.swift" && swiftc -target arm64-apple-macosx14.0 Sources/SentenceGate.swift "$TMP/main.swift" -o "$TMP/sentence_gate"
 "$TMP/sentence_gate"
 bash Tests/tcc_guard.sh
 # Team must be local-only: gitignored, no team ID in committed files.
