@@ -178,7 +178,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             preferredContentSize = CGSize(width: 0, height: total)
         }
         updateAutoShift()
-        updateCandidateBar()  // immediate refresh after selection (v1.80)
         schedulePredictions()
     }
 
