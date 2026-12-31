@@ -88,6 +88,7 @@ check("tense has+gone ok, has+go/went no", SentenceGate.wordOK(typed: "She has "
 check("agreement he+goes ok, he+go/are no", SentenceGate.wordOK(typed: "He ", prefix: "", candidate: "goes") && !SentenceGate.wordOK(typed: "He ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "He ", prefix: "", candidate: "are"))
 check("agreement I+am ok, I+is/are no", SentenceGate.wordOK(typed: "I ", prefix: "", candidate: "am") && !SentenceGate.wordOK(typed: "I ", prefix: "", candidate: "is") && !SentenceGate.wordOK(typed: "I ", prefix: "", candidate: "are"))
 check("tense to+go ok, to+went/going no", SentenceGate.wordOK(typed: "I want to ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "I want to ", prefix: "", candidate: "went") && !SentenceGate.wordOK(typed: "I want to ", prefix: "", candidate: "going"))
+check("nice+to+meet ok, nice+meet no", SentenceGate.wordOK(typed: "Hey nice ", prefix: "", candidate: "to") && !SentenceGate.wordOK(typed: "Hey nice ", prefix: "", candidate: "meet") && SentenceGate.wordOK(typed: "Hey nice to ", prefix: "", candidate: "meet"))
 check("literal clear first", store.withLiteralAndPossessives(["clears","clearly","clearing"], prefix: "clear").first == "clear")
 check("no space after ??", CandidateAcceptance.punctuationReplacement("?", hasAutoSpace: true, before: " ", after: "") == "?")
 print(failures == 0 ? "BASIC REGRESSION: ALL PASS" : "BASIC REGRESSION: \(failures) FAILURES")

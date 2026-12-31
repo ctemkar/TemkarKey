@@ -59,7 +59,13 @@ enum SentenceGate {
     }
     private static func tenseOK(before: [String], cand: String) -> Bool {
         guard let prev = before.last else { return true }
-        if !tenseOK(before: before, cand: cand) { return false }
+        // Adjective + infinitive frame: "nice to meet you", never
+        // "nice meet you". After nice/glad/happy/pleased/great/good a
+        // bare base verb is rejected; "to" (then base verb) is required.
+        if ["nice","glad","happy","pleased","great","good","ready","sorry","able"].contains(prev),
+           irregular[cand] != nil || ["meet","see","hear","know","go","come","send","make","take","do","have","get","say","help","talk","speak","work"].contains(cand) {
+            return false
+        }
         let modals: Set<String> = ["will","would","can","could","shall","should","may","might","must"]
         // modal / do-support / to + base form only: never went/going/goes
         if modals.contains(prev) || ["do","does","did","to"].contains(prev) {
