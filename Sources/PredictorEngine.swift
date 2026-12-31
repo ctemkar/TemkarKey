@@ -631,7 +631,7 @@ final class PredictorEngine: @unchecked Sendable {
             #endif
         }
         pendingWorkItem = workItem
-        let debounceMs = Double(ProcessInfo.processInfo.environment["AIKEYBOARD_DEBOUNCE_MS"] ?? "") ?? 220
+        let debounceMs = Double(ProcessInfo.processInfo.environment["AIKEYBOARD_DEBOUNCE_MS"] ?? "") ?? 50
         inferenceQueue.asyncAfter(deadline: .now() + debounceMs / 1000, execute: workItem)
     }
 

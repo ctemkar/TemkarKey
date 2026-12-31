@@ -80,6 +80,16 @@ check("v179-empty-no-predict", !CandidatePanelDecision.shouldPredict(prefix: "",
 check("v179-difi-case", CandidateCasing.normalize(candidate: "difficult", typedPrefix: "Difi", context: "Difi") == "Difficult")
 check("v179-pla-case", CandidateCasing.normalize(candidate: "Plan", typedPrefix: "pla", context: "pla") == "plan")
 check("v179-Pla-case", CandidateCasing.normalize(candidate: "plan", typedPrefix: "Pla", context: "Pla") == "Plan")
+// v1.82 tense/agreement gate
+check("tense will+go ok, will+went/goes/going no", SentenceGate.wordOK(typed: "I will ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "I will ", prefix: "", candidate: "went") && !SentenceGate.wordOK(typed: "I will ", prefix: "", candidate: "goes") && !SentenceGate.wordOK(typed: "I will ", prefix: "", candidate: "going"))
+check("tense did+go ok, did+went no", SentenceGate.wordOK(typed: "Did you ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "You did ", prefix: "", candidate: "went"))
+check("tense is+going ok, is+go no", SentenceGate.wordOK(typed: "He is ", prefix: "", candidate: "going") && !SentenceGate.wordOK(typed: "He is ", prefix: "", candidate: "go"))
+check("tense has+gone ok, has+go/went no", SentenceGate.wordOK(typed: "She has ", prefix: "", candidate: "gone") && !SentenceGate.wordOK(typed: "She has ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "She has ", prefix: "", candidate: "went"))
+check("agreement he+goes ok, he+go/are no", SentenceGate.wordOK(typed: "He ", prefix: "", candidate: "goes") && !SentenceGate.wordOK(typed: "He ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "He ", prefix: "", candidate: "are"))
+check("agreement I+am ok, I+is/are no", SentenceGate.wordOK(typed: "I ", prefix: "", candidate: "am") && !SentenceGate.wordOK(typed: "I ", prefix: "", candidate: "is") && !SentenceGate.wordOK(typed: "I ", prefix: "", candidate: "are"))
+check("tense to+go ok, to+went/going no", SentenceGate.wordOK(typed: "I want to ", prefix: "", candidate: "go") && !SentenceGate.wordOK(typed: "I want to ", prefix: "", candidate: "went") && !SentenceGate.wordOK(typed: "I want to ", prefix: "", candidate: "going"))
+check("literal clear first", store.withLiteralAndPossessives(["clears","clearly","clearing"], prefix: "clear").first == "clear")
+check("no space after ??", CandidateAcceptance.punctuationReplacement("?", hasAutoSpace: true, before: " ", after: "") == "?")
 print(failures == 0 ? "BASIC REGRESSION: ALL PASS" : "BASIC REGRESSION: \(failures) FAILURES")
 if failures > 0 { exit(1) }
 } }

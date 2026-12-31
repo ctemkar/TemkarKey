@@ -4651,7 +4651,8 @@ final class PersonalHistoryStore: @unchecked Sendable {
                 (Self.commonNextWordBigrams[prev] ?? []).forEach(add)
                 prefixMatches(prefix: "", previousWord: prev, limit: 6, includeUncensoredFallback: false).forEach(add)
             }
-            topWords(limit: 10).forEach(add)
+            // No personal top-words here: a frequent place/name ("Vietnam")
+            // otherwise appears in every empty-field row regardless of context.
             Self.fillerWords.forEach(add)
         } else {
             TypoCorrector.shared.topCompletions(prefix, limit: 6).forEach(add)

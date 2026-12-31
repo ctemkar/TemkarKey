@@ -5,9 +5,10 @@ import Foundation
 enum CandidateAcceptance {
     static func punctuationReplacement(_ typed: String, hasAutoSpace: Bool, before: String, after: String) -> String? {
         guard hasAutoSpace, before.hasSuffix(" "), typed.count == 1, "?.,!;:%)]".contains(typed) else { return nil }
-        let nextIsSeparator = after.first.map { $0.isWhitespace || "?.,!;:%)]".contains($0) } ?? false
-        let trailing = ".!?".contains(typed) && !nextIsSeparator ? " " : ""
-        return typed + trailing
+        _ = after
+        // Never auto-add a space after punctuation: typing "??" must stay "??",
+        // and a space appears only when he types it.
+        return typed
     }
 
     static func nextIsSeparator(_ character: Character?) -> Bool {

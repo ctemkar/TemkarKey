@@ -22,6 +22,78 @@ enum SentenceGate {
     private static let auxiliaries: Set<String> = ["is","are","was","were","am","be","been","being","will","would","can","could","shall","should","may","might","must","do","does","did","have","has","had"]
     private static let pronouns: Set<String> = ["i","you","he","she","it","we","they","me","him","her","us","them"]
 
+
+    // Tense/agreement: common irregular verbs base -> (past, participle)
+    private static let irregular: [String:(String,String)] = [
+        "go":("went","gone"),"come":("came","come"),"see":("saw","seen"),"do":("did","done"),
+        "have":("had","had"),"make":("made","made"),"take":("took","taken"),"give":("gave","given"),
+        "get":("got","got"),"send":("sent","sent"),"bring":("brought","brought"),"buy":("bought","bought"),
+        "think":("thought","thought"),"know":("knew","known"),"say":("said","said"),"tell":("told","told"),
+        "meet":("met","met"),"leave":("left","left"),"feel":("felt","felt"),"keep":("kept","kept"),
+        "sleep":("slept","slept"),"eat":("ate","eaten"),"drink":("drank","drunk"),"drive":("drove","driven"),
+        "write":("wrote","written"),"speak":("spoke","spoken"),"break":("broke","broken"),"choose":("chose","chosen"),
+        "forget":("forgot","forgotten"),"begin":("began","begun"),"run":("ran","run"),"sit":("sat","sat"),
+        "stand":("stood","stood"),"win":("won","won"),"lose":("lost","lost"),"pay":("paid","paid"),
+        "find":("found","found"),"hear":("heard","heard"),"read":("read","read"),"teach":("taught","taught"),
+        "catch":("caught","caught"),"sell":("sold","sold"),"build":("built","built"),"grow":("grew","grown"),
+        "show":("showed","shown"),"fly":("flew","flown"),"wear":("wore","worn"),"become":("became","become"),
+        "understand":("understood","understood"),"spend":("spent","spent"),"rise":("rose","risen"),
+        "fall":("fell","fallen"),"cut":("cut","cut"),"put":("put","put"),"set":("set","set"),"hit":("hit","hit"),
+        "let":("let","let"),"hold":("held","held"),"draw":("drew","drawn"),"sing":("sang","sung"),
+        "swim":("swam","swum"),"throw":("threw","thrown"),"wake":("woke","woken"),"hide":("hid","hidden"),
+        "ride":("rode","ridden"),"shake":("shook","shaken"),"steal":("stole","stolen"),"tear":("tore","torn"),
+        "bite":("bit","bitten"),"blow":("blew","blown"),"deal":("dealt","dealt"),"fight":("fought","fought"),
+        "hang":("hung","hung"),"lead":("led","led"),"lend":("lent","lent"),"lie":("lay","lain"),
+        "ring":("rang","rung"),"seek":("sought","sought"),"shine":("shone","shone"),"shoot":("shot","shot"),
+        "stick":("stuck","stuck"),"strike":("struck","struck"),"sweep":("swept","swept"),"swing":("swung","swung"),
+        "weep":("wept","wept"),"wind":("wound","wound"),"withdraw":("withdrew","withdrawn")
+    ]
+    private static var pastForms: Set<String> { Set(irregular.values.map { $0.0 }) }
+    private static var participleForms: Set<String> { Set(irregular.values.map { $0.1 }) }
+    private static func isPast(_ w: String) -> Bool { pastForms.contains(w) || (w.hasSuffix("ed") && w.count > 3) }
+    private static func isParticiple(_ w: String) -> Bool { participleForms.contains(w) || (w.hasSuffix("ed") && w.count > 3) }
+    private static func isThirdSingular(_ w: String) -> Bool {
+        if ["is","has","does","was"].contains(w) { return true }
+        if irregular[w] != nil || auxiliaries.contains(w) { return false }
+        return w.hasSuffix("s") && !w.hasSuffix("ss") && w.count > 2 && !["this","yes","please","always","news"].contains(w)
+    }
+    private static func tenseOK(before: [String], cand: String) -> Bool {
+        guard let prev = before.last else { return true }
+        if !tenseOK(before: before, cand: cand) { return false }
+        let modals: Set<String> = ["will","would","can","could","shall","should","may","might","must"]
+        // modal / do-support / to + base form only: never went/going/goes
+        if modals.contains(prev) || ["do","does","did","to"].contains(prev) {
+            if cand == "be" || cand == "have" { return true }
+            return !isPast(cand) && !cand.hasSuffix("ing") && !isThirdSingular(cand)
+        }
+        // be + -ing / participle / adjective, never base verb ("is go", "was send")
+        if ["am","is","are","was","were","be","been","being"].contains(prev) {
+            if irregular[cand] != nil { return false }
+            if ["go","come","send","make","take","do","have","get","see","say","know"].contains(cand) { return false }
+        }
+        // have/has/had + participle, never base or simple past ("has go", "have went")
+        if ["have","has","had"].contains(prev) {
+            if irregular[cand] != nil { return false }
+            if pastForms.contains(cand) && !participleForms.contains(cand) { return false }
+            if cand.hasSuffix("ing") { return false }
+        }
+        // subject agreement
+        if ["he","she","it"].contains(prev) {
+            if ["are","were","have","do"].contains(cand) { return false }
+            if irregular[cand] != nil { return false } // he go / she send
+        }
+        if ["i","you","we","they"].contains(prev) {
+            if ["is","has","does"].contains(cand) { return false }
+            if prev != "i" && cand == "was" { return false }
+            if isThirdSingular(cand) && irregular[String(cand.dropLast())] != nil { return false }
+        }
+        if prev == "i" && ["are","were"].contains(cand) { return false }
+        // time adverbs already typed
+        if before.contains("yesterday") && ["will","is","are","am"].contains(cand) { return false }
+        if before.contains("tomorrow") && (["was","were","did"].contains(cand) || isPast(cand)) { return false }
+        return true
+    }
+
     /// typed = full sentence typed so far including the partial last word
     /// (prefix). candidate = one word proposed to replace/complete prefix,
     /// or the next word when prefix is empty.
@@ -37,6 +109,7 @@ enum SentenceGate {
         var before = tokens(typed)
         if !p.isEmpty, let last = before.last, last == p { before.removeLast() }
         guard let prev = before.last else { return true }
+        if !tenseOK(before: before, cand: cand) { return false }
         let prev2 = before.count >= 2 ? before[before.count - 2] : ""
         // verb + object pronoun + X: X must be adverb/preposition/conjunction
         // or -ly/-ing, never a bare noun/adjective ("do it prices").

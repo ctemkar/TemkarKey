@@ -1609,7 +1609,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
             phrases.append("ⓘ TemkarKeys v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"))
         }
         if isPhraseListMode && !secure && !searchApps && !isAction {
-            let all = sharedStore.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true, limit: .max)
+            phrases.removeAll { $0.hasPrefix("ⓘ") } // version pill is not a phrase row
+            let all = sharedStore.phrasePromptSentences(sentence: lastSentenceContext, prefix: lastWordPrefix, allowPersonal: true, limit: 10)
+            rankedListSentences.removeAll()
             var seen = Set(phrases.map { $0.lowercased() })
             for full in all {
                 let display = PersonalHistoryStore.rankedPhraseDisplay(full, context: completionContext)
@@ -1618,6 +1620,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                     phrases.append(display)
                 }
             }
+            phrases = Array(phrases.prefix(10)) // never more than 10 phrase rows
         }
         if allWordCandidates != words { expandedWordMore = false }
         allWordCandidates = words

@@ -11,12 +11,13 @@ typealias KeyboardLayoutPriority = NSLayoutConstraint.Priority
 /// One fixed stack, top to bottom:
 ///   candidate (word) bar -> phrase bar/list -> keys
 /// The candidate bar is pinned to the top at its designed height.
-/// Phrase-list mode does NOT change the total keyboard height: the list
-/// takes the keys' area (keys are hidden), so iOS does not need to grant
-/// a taller keyboard mid-toggle.
+/// Phrase-list mode keeps the keys visible below a taller scrollable
+/// list; total height grows by the list's extra height. Hiding the keys
+/// (v1.81) read as 'the keyboard disappeared' on device.
 enum KeyboardLayout {
     static let candidateBarHeight: CGFloat = 42
     static let phraseBarHeight: CGFloat = 40
+    static let phraseListHeight: CGFloat = 150
     static let topInset: CGFloat = 3
     static let barSpacing: CGFloat = 3
     static let barGap: CGFloat = 3
@@ -37,10 +38,8 @@ enum KeyboardLayout {
     }
 
     static func totalHeight(candidate candidateHeight: CGFloat, keys keysHeight: CGFloat, listMode: Bool) -> CGFloat {
-        // Identical in both modes by construction.
-        _ = listMode
         return topInset + candidateHeight + barSpacing
-            + phraseBarHeight + keysTopSpacing + keysHeight + bottomInset
+            + (listMode ? phraseListHeight : phraseBarHeight) + keysTopSpacing + keysHeight + bottomInset
     }
 
     static func vertical(container: KeyboardLayoutView, phraseBar: KeyboardLayoutView, wordBar: KeyboardLayoutView,
@@ -62,15 +61,11 @@ enum KeyboardLayout {
         return v
     }
 
-    /// Phrase list mode: the keys are hidden and the list takes their area (same total height).
+    /// Phrase list mode: taller scrollable list, keys stay visible below it.
     static func setListMode(_ listMode: Bool, _ v: Vertical) {
-        v.keys.isHidden = listMode
-        if listMode {
-            NSLayoutConstraint.deactivate([v.phraseHeight, v.keysTop])
-            NSLayoutConstraint.activate([v.listBottom])
-        } else {
-            NSLayoutConstraint.deactivate([v.listBottom])
-            NSLayoutConstraint.activate([v.phraseHeight, v.keysTop])
-        }
+        v.keys.isHidden = false
+        v.phraseHeight.constant = listMode ? phraseListHeight : phraseBarHeight
+        NSLayoutConstraint.deactivate([v.listBottom])
+        NSLayoutConstraint.activate([v.phraseHeight, v.keysTop])
     }
 }

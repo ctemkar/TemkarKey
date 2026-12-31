@@ -113,7 +113,7 @@ import XCTest
             let space = app.buttons.matching(identifier: "space").firstMatch
             XCTAssertLessThanOrEqual(space.frame.maxY, root.frame.maxY + epsilon, "bottom row cut off. \(frames)")
         } else {
-            XCTAssertFalse(q.exists && q.isHittable, "keys drawn over phrase list. \(frames)")
+            XCTAssertTrue(q.exists && q.isHittable, "keys hidden in phrase list. \(frames)")
         }
     }
 
@@ -136,7 +136,7 @@ import XCTest
         assertBars("b-typing")
 
         setPhraseList()
-        assertBars("c-phrase-list", keysShown: false)
+        assertBars("c-phrase-list", keysShown: true) // keys must stay visible below the list
         setPhraseList()
         assertBars("d-phrase-list-closed")
     }
